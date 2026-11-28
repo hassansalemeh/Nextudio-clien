@@ -291,7 +291,7 @@ model invoice_disbursements {
   created_by_user_id BigInt?
   created_at         DateTime   @default(now()) @db.Timestamptz(6)
   app_users          app_users? @relation(fields: [created_by_user_id], references: [id], onUpdate: NoAction)
-  invoices           invoices   @relation(fields: [invoice_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  invoices           invoices   @relation(fields: [invoice_id], references: [id], onUpdate: NoAction)
 
   @@index([invoice_id, disbursement_date], map: "invoice_disbursements_invoice_id_idx")
 }
