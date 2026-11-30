@@ -1,4 +1,4 @@
-import { withTransaction } from '../../db'
+import { prisma } from '../../db'
 import { HttpError } from '../../shared'
 import * as pendingWorkRepository from './pending-work.repository'
 
@@ -30,12 +30,12 @@ export async function approvePendingWorkEntry(
   end_date: string | null,
   description: string | null
 ) {
-  await withTransaction(async (client) => {
-    const entry = await pendingWorkRepository.selectWorkEntryForApproval(client, organizationId, id)
+  await prisma.$transaction(async (tx) => {
+    const entry = await pendingWorkRepository.selectWorkEntryForApproval(tx, organizationId, id)
     if (!entry) throw new HttpError(404, 'Work entry not found')
     if (entry.status !== 'pending') throw new HttpError(400, 'This request was already reviewed')
 
-    const covered = await pendingWorkRepository.selectAssignmentCoversDate(client, entry.employee_id, entry.project_id, entry.entry_date)
+    const covered = await pendingWorkRepository.selectAssignmentCoversDate(tx, entry.employee_id, entry.project_id, entry.entry_date)
 
     if (!covered) {
       // Not covered yet: create the assignment now, exactly as "Assign Work" would. Format is already
@@ -47,9 +47,9 @@ export async function approvePendingWorkEntry(
       if (start_date > entry.entry_date || end_date < entry.entry_date) {
         throw new HttpError(400, 'This assignment does not cover the selected date')
       }
-      await pendingWorkRepository.insertWorkAssignmentForApproval(client, entry.project_id, entry.employee_id, start_date, end_date, description)
+      await pendingWorkRepository.insertWorkAssignmentForApproval(tx, entry.project_id, entry.employee_id, start_date, end_date, description)
     }
 
-    await pendingWorkRepository.markTimeEntryApproved(client, entry.id)
+    await pendingWorkRepository.markTimeEntryApproved(tx, entry.id)
   })
 }
