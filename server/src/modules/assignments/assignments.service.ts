@@ -28,29 +28,11 @@ export async function addProjectAssignment(organizationId: string, projectId: st
 }
 
 export async function listWorkAssignments(organizationId: string, projectId: string | null, employeeId: string | null, date: string | null) {
-  const conditions: string[] = []
-  const params: string[] = []
-
-  if (projectId) {
-    params.push(projectId)
-    conditions.push(`work_assignments.project_id = $${params.length + 1}`)
-  }
-
-  if (employeeId) {
-    params.push(employeeId)
-    conditions.push(`work_assignments.employee_id = $${params.length + 1}`)
-  }
-
-  if (date) {
-    params.push(date)
-    conditions.push(`work_assignments.start_date <= $${params.length + 1} AND work_assignments.end_date >= $${params.length + 1}`)
-  }
-
   if (!projectId && !employeeId) {
     throw new HttpError(400, 'project_id or employee_id is required')
   }
 
-  return assignmentsRepository.selectWorkAssignments(organizationId, conditions, params)
+  return assignmentsRepository.selectWorkAssignments(organizationId, { projectId, employeeId, date })
 }
 
 export async function createWorkAssignment(

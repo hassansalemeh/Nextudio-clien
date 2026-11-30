@@ -1,7 +1,7 @@
 import type express from 'express'
-import type { PoolClient } from 'pg'
+import type { Prisma } from '../../generated/prisma/client'
 import { hourlyRateOf } from '../../config'
-import { withTransaction } from '../../db'
+import { prisma } from '../../db'
 import { HttpError } from '../../shared'
 import * as timeTrackingRepository from './time-tracking.repository'
 
@@ -14,13 +14,24 @@ export function computeHours(startTime: string, endTime: string): number {
   return (timeToMinutes(endTime) - timeToMinutes(startTime)) / 60
 }
 
+// Prisma re-wraps a raw pg error behind its own P-code, moving the real Postgres code to
+// err.meta.driverAdapterError.cause.originalCode (empirically confirmed against @prisma/adapter-pg
+// 7.10.1 - Prisma's own code varies: P2010 for a $queryRaw/$executeRaw failure, P2002 for a unique
+// violation it recognises from a model call, P2039 for one it doesn't, like the GIST exclusion
+// constraint below). A plain pg error (still thrown directly by the hand-written SQL in admin
+// corrections and the legacy work_entries functions) has the real code directly on `.code`.
+function postgresErrorCode(err: unknown): string | undefined {
+  const meta = (err as { meta?: { driverAdapterError?: { cause?: { originalCode?: string } } } } | undefined)?.meta
+  return meta?.driverAdapterError?.cause?.originalCode ?? (err as { code?: string } | undefined)?.code
+}
+
 // Used across several modules (time-tracking, pending-work, projects) for the two Postgres error codes
 // that arise from time_entries' overlap-exclusion constraint and attendance's one-open-per-employee index.
 export function sendTimeError(res: express.Response, err: unknown, fallback: string) {
   if (err instanceof HttpError) {
     return res.status(err.status).json({ error: err.message })
   }
-  const code = (err as { code?: string }).code
+  const code = postgresErrorCode(err)
   if (code === '23P01') {
     return res.status(400).json({ error: 'This overlaps another time entry for this employee' })
   }
@@ -31,12 +42,12 @@ export function sendTimeError(res: express.Response, err: unknown, fallback: str
 }
 
 // Locks the employee's open clock-in row (serialises double clicks) and returns it plus one consistent "now"
-async function lockOpenSession(client: PoolClient, organizationId: string, employeeId: string) {
-  const session = await timeTrackingRepository.lockOpenAttendanceSession(client, organizationId, employeeId)
+async function lockOpenSession(tx: Prisma.TransactionClient, organizationId: string, employeeId: string) {
+  const session = await timeTrackingRepository.lockOpenAttendanceSession(tx, organizationId, employeeId)
   if (!session) {
     throw new HttpError(400, 'Clock in first')
   }
-  const now = await timeTrackingRepository.selectClockTimestamp(client)
+  const now = await timeTrackingRepository.selectClockTimestamp(tx)
   return { sessionId: session.id as string, now }
 }
 
@@ -66,35 +77,35 @@ export async function clockIn(organizationId: string, employeeId: string | null)
 
 export async function startWork(organizationId: string, employeeId: string | null, projectId: string, date: string) {
   if (!employeeId) throw new HttpError(400, 'employee_id is required')
-  await withTransaction(async (client) => {
-    const { now } = await lockOpenSession(client, organizationId, employeeId)
+  await prisma.$transaction(async (tx) => {
+    const { now } = await lockOpenSession(tx, organizationId, employeeId)
 
     // The client sends its local date; it may only differ from the server date by timezone (at most a day)
-    const dateOk = await timeTrackingRepository.selectDateWithinOneDayOfToday(client, date)
+    const dateOk = await timeTrackingRepository.selectDateWithinOneDayOfToday(tx, date)
     if (!dateOk) {
       throw new HttpError(400, 'Invalid date')
     }
 
-    const assigned = await timeTrackingRepository.selectWorkAssignmentCoversDate(client, employeeId, projectId, date)
+    const assigned = await timeTrackingRepository.selectWorkAssignmentCoversDate(tx, employeeId, projectId, date)
     if (!assigned) {
       throw new HttpError(400, 'This project is not assigned to you today')
     }
 
-    const active = await timeTrackingRepository.selectActiveTimeEntryForUpdate(client, organizationId, employeeId)
+    const active = await timeTrackingRepository.selectActiveTimeEntryForUpdate(tx, organizationId, employeeId)
     if (active) {
       if (String(active.project_id) === String(projectId)) {
         throw new HttpError(400, 'You are already working on this project')
       }
       // Switching projects: stop the current one at exactly the moment the next one starts
-      await timeTrackingRepository.updateTimeEntryEndedAtById(client, active.id, now)
+      await timeTrackingRepository.updateTimeEntryEndedAtById(tx, active.id, now)
     }
 
     // Freeze the hourly labor rate on the entry so later salary edits don't change past costs
-    const salary = await timeTrackingRepository.selectEmployeeSalary(client, organizationId, employeeId)
+    const salary = await timeTrackingRepository.selectEmployeeSalary(tx, organizationId, employeeId)
     if (!salary) throw new HttpError(400, 'Employee does not exist')
     const rate = hourlyRateOf(salary)
 
-    await timeTrackingRepository.insertTimeEntryStart(client, employeeId, projectId, now, rate)
+    await timeTrackingRepository.insertTimeEntryStart(tx, employeeId, projectId, now, rate)
   })
 }
 
@@ -126,17 +137,17 @@ export async function addManualWork(
   if (dayHours < 23 || dayHours > 25) throw new HttpError(400, 'Invalid date')
   if (startAt < dayStartAt || endAt > dayEndAt) throw new HttpError(400, 'The start and end times must be on the selected date')
 
-  return withTransaction(async (client) => {
-    const now = await timeTrackingRepository.selectClockTimestamp(client)
+  return prisma.$transaction(async (tx) => {
+    const now = await timeTrackingRepository.selectClockTimestamp(tx)
     if (endAt > now) throw new HttpError(400, 'Work cannot be added in the future')
 
     // Projects assigned to this employee on the selected date save normally. A project they are not
     // assigned to is still allowed, as long as it exists and is open for work, but is held as 'pending'
     // until an admin approves it (see the pending-work module) - it bypasses only this check.
-    const assigned = await timeTrackingRepository.selectWorkAssignmentCoversDate(client, employeeId, projectId, date)
+    const assigned = await timeTrackingRepository.selectWorkAssignmentCoversDate(tx, employeeId, projectId, date)
     let status: 'approved' | 'pending' = 'approved'
     if (!assigned) {
-      const project = await timeTrackingRepository.selectProjectStatus(client, organizationId, projectId)
+      const project = await timeTrackingRepository.selectProjectStatus(tx, organizationId, projectId)
       if (!project) throw new HttpError(400, 'Project does not exist')
       if (!['planning', 'in_progress'].includes(project.status)) {
         throw new HttpError(400, 'Choose an active project')
@@ -146,7 +157,7 @@ export async function addManualWork(
 
     // never overlap another entry, including a project timer that is running right now
     // (a rejected entry never really happened, so it doesn't block a new submission)
-    const overlap = await timeTrackingRepository.selectOverlappingTimeEntry(client, organizationId, employeeId, startAt, endAt)
+    const overlap = await timeTrackingRepository.selectOverlappingTimeEntry(tx, organizationId, employeeId, startAt, endAt)
     if (overlap) {
       throw new HttpError(
         400,
@@ -161,20 +172,20 @@ export async function addManualWork(
     // inside - or even have - a Clock In/Out session in this app.
 
     // same frozen hourly rate as a timer entry
-    const salary = await timeTrackingRepository.selectEmployeeSalary(client, organizationId, employeeId)
+    const salary = await timeTrackingRepository.selectEmployeeSalary(tx, organizationId, employeeId)
     if (!salary) throw new HttpError(400, 'Employee does not exist')
     const rate = hourlyRateOf(salary)
 
-    await timeTrackingRepository.insertManualTimeEntry(client, employeeId, projectId, startAt, endAt, rate, description, status)
+    await timeTrackingRepository.insertManualTimeEntry(tx, employeeId, projectId, startAt, endAt, rate, description, status)
     return status
   })
 }
 
 export async function stopWork(organizationId: string, employeeId: string | null) {
   if (!employeeId) throw new HttpError(400, 'employee_id is required')
-  await withTransaction(async (client) => {
-    const { now } = await lockOpenSession(client, organizationId, employeeId)
-    const stoppedCount = await timeTrackingRepository.stopActiveTimeEntry(client, organizationId, employeeId, now)
+  await prisma.$transaction(async (tx) => {
+    const { now } = await lockOpenSession(tx, organizationId, employeeId)
+    const stoppedCount = await timeTrackingRepository.stopActiveTimeEntry(tx, organizationId, employeeId, now)
     if (stoppedCount === 0) {
       throw new HttpError(400, 'No project is running')
     }
@@ -183,10 +194,10 @@ export async function stopWork(organizationId: string, employeeId: string | null
 
 export async function clockOut(organizationId: string, employeeId: string | null) {
   if (!employeeId) throw new HttpError(400, 'employee_id is required')
-  await withTransaction(async (client) => {
-    const { sessionId, now } = await lockOpenSession(client, organizationId, employeeId)
-    await timeTrackingRepository.updateActiveTimeEntryEndedAtTx(client, organizationId, employeeId, now)
-    await timeTrackingRepository.updateAttendanceClockOut(client, sessionId, now)
+  await prisma.$transaction(async (tx) => {
+    const { sessionId, now } = await lockOpenSession(tx, organizationId, employeeId)
+    await timeTrackingRepository.updateActiveTimeEntryEndedAtTx(tx, organizationId, employeeId, now)
+    await timeTrackingRepository.updateAttendanceClockOut(tx, sessionId, now)
   })
 }
 

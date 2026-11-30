@@ -1,186 +1,207 @@
-import type { PoolClient } from 'pg'
-import { pool,prisma } from '../../db'
+import type { Prisma } from '../../generated/prisma/client'
+import { pool, prisma } from '../../db'
 
 // Neither attendance nor time_entries carries its own organization_id, so every query here reaches them
 // through employees (and, for time entries, projects), which do.
 
+// Postgres represents a plain `date` column as midnight UTC of that day - this turns a 'YYYY-MM-DD' string
+// into the Date Prisma expects for one, matching to_char's old round trip the other way (see the
+// to_char(...) usages still kept as raw SQL below, for queries where the real DB clock also matters).
+function dateOnly(dateString: string): Date {
+  return new Date(`${dateString}T00:00:00Z`)
+}
+
 // ---- attendance / time status ----
 
 export async function selectOpenAttendanceSession(organizationId: string, employeeId: string) {
-  const result = await pool.query(
-    `SELECT attendance.id, attendance.clock_in FROM attendance
-     JOIN employees ON employees.id = attendance.employee_id AND employees.organization_id = $2
-     WHERE attendance.employee_id = $1 AND attendance.clock_out IS NULL`,
-    [employeeId, organizationId]
-  )
-  return result.rows[0] ?? null
+  const row = await prisma.attendance.findFirst({
+    where: { employee_id: BigInt(employeeId), clock_out: null, employees: { organization_id: BigInt(organizationId) } },
+    select: { id: true, clock_in: true },
+  })
+  return row ? { id: row.id.toString(), clock_in: row.clock_in } : null
 }
 
 export async function selectActiveTimeEntry(organizationId: string, employeeId: string) {
-  const result = await pool.query(
-    `SELECT time_entries.id, time_entries.project_id, projects.name AS project_name, time_entries.started_at
-     FROM time_entries
-     JOIN employees ON employees.id = time_entries.employee_id AND employees.organization_id = $2
-     JOIN projects ON projects.id = time_entries.project_id
-     WHERE time_entries.employee_id = $1 AND time_entries.ended_at IS NULL`,
-    [employeeId, organizationId]
-  )
-  return result.rows[0] ?? null
+  const row = await prisma.time_entries.findFirst({
+    where: { employee_id: BigInt(employeeId), ended_at: null, employees: { organization_id: BigInt(organizationId) } },
+    select: { id: true, project_id: true, started_at: true, projects: { select: { name: true } } },
+  })
+  return row ? { id: row.id.toString(), project_id: row.project_id.toString(), project_name: row.projects.name, started_at: row.started_at } : null
 }
 
 export async function selectAttendanceSessionsInRange(organizationId: string, employeeId: string, from: string, to: string) {
-  const result = await pool.query(
-    `SELECT attendance.id, attendance.clock_in, attendance.clock_out FROM attendance
-     JOIN employees ON employees.id = attendance.employee_id AND employees.organization_id = $4
-     WHERE attendance.employee_id = $1 AND attendance.clock_in >= $2 AND attendance.clock_in < $3
-     ORDER BY attendance.clock_in`,
-    [employeeId, from, to, organizationId]
-  )
-  return result.rows
+  const rows = await prisma.attendance.findMany({
+    where: { employee_id: BigInt(employeeId), employees: { organization_id: BigInt(organizationId) }, clock_in: { gte: new Date(from), lt: new Date(to) } },
+    select: { id: true, clock_in: true, clock_out: true },
+    orderBy: { clock_in: 'asc' },
+  })
+  return rows.map((row) => ({ id: row.id.toString(), clock_in: row.clock_in, clock_out: row.clock_out }))
 }
 
 export async function selectTimeEntriesInRange(organizationId: string, employeeId: string, from: string, to: string) {
-  const result = await pool.query(
-    `SELECT time_entries.id, time_entries.project_id, projects.name AS project_name,
-            time_entries.started_at, time_entries.ended_at, time_entries.description, time_entries.status
-     FROM time_entries
-     JOIN employees ON employees.id = time_entries.employee_id AND employees.organization_id = $4
-     JOIN projects ON projects.id = time_entries.project_id
-     WHERE time_entries.employee_id = $1 AND time_entries.started_at >= $2 AND time_entries.started_at < $3
-     ORDER BY time_entries.started_at`,
-    [employeeId, from, to, organizationId]
-  )
-  return result.rows
+  const rows = await prisma.time_entries.findMany({
+    where: { employee_id: BigInt(employeeId), employees: { organization_id: BigInt(organizationId) }, started_at: { gte: new Date(from), lt: new Date(to) } },
+    select: {
+      id: true,
+      project_id: true,
+      started_at: true,
+      ended_at: true,
+      description: true,
+      status: true,
+      projects: { select: { name: true } },
+    },
+    orderBy: { started_at: 'asc' },
+  })
+  return rows.map((row) => ({
+    id: row.id.toString(),
+    project_id: row.project_id.toString(),
+    project_name: row.projects.name,
+    started_at: row.started_at,
+    ended_at: row.ended_at,
+    description: row.description,
+    status: row.status,
+  }))
 }
 
 // Earliest activity this employee has ever logged, across both tables - used to tell "before they
-// started" apart from "missed" on a calendar that can show months before their first entry.
+// started" apart from "missed" on a calendar that can show months before their first entry. Two
+// aggregates compared in JS instead of the old single UNION ALL query: Prisma has no cross-model UNION,
+// but MIN() across two independent tables is simple enough to combine client-side with no behavioral risk.
 export async function selectFirstActivityDate(organizationId: string, employeeId: string) {
-  const result = await pool.query(
-    `SELECT MIN(first_at) AS first_at FROM (
-       SELECT MIN(attendance.clock_in) AS first_at FROM attendance
-       JOIN employees ON employees.id = attendance.employee_id AND employees.organization_id = $2
-       WHERE attendance.employee_id = $1
-       UNION ALL
-       SELECT MIN(time_entries.started_at) AS first_at FROM time_entries
-       JOIN employees ON employees.id = time_entries.employee_id AND employees.organization_id = $2
-       WHERE time_entries.employee_id = $1
-     ) AS first_activity`,
-    [employeeId, organizationId]
-  )
-  return (result.rows[0]?.first_at as string | null) ?? null
+  const [attendanceMin, entryMin] = await Promise.all([
+    prisma.attendance.aggregate({
+      _min: { clock_in: true },
+      where: { employee_id: BigInt(employeeId), employees: { organization_id: BigInt(organizationId) } },
+    }),
+    prisma.time_entries.aggregate({
+      _min: { started_at: true },
+      where: { employee_id: BigInt(employeeId), employees: { organization_id: BigInt(organizationId) } },
+    }),
+  ])
+  const a = attendanceMin._min.clock_in
+  const b = entryMin._min.started_at
+  if (!a) return b ?? null
+  if (!b) return a
+  return a < b ? a : b
 }
 
 export async function selectActiveEmployee(organizationId: string, employeeId: string) {
-  const result = await pool.query('SELECT id FROM employees WHERE id = $1 AND organization_id = $2 AND is_active = true', [employeeId, organizationId])
-  return result.rows[0] ?? null
+  const row = await prisma.employees.findFirst({
+    where: { id: BigInt(employeeId), organization_id: BigInt(organizationId), is_active: true },
+    select: { id: true },
+  })
+  return row ? { id: row.id.toString() } : null
 }
 
+// clock_timestamp() is the DATABASE server's clock, not the app server's - kept as raw SQL (still through
+// the shared pool via prisma.$executeRaw) so a clock-in timestamp is never computed on the wrong machine's
+// clock. Prisma's query builder has no way to ask the DB to evaluate a function for a column's value.
 export async function insertAttendanceClockIn(employeeId: string) {
-  await pool.query('INSERT INTO attendance (employee_id, clock_in) VALUES ($1, clock_timestamp())', [employeeId])
+  await prisma.$executeRaw`INSERT INTO attendance (employee_id, clock_in) VALUES (${BigInt(employeeId)}, clock_timestamp())`
 }
 
-export async function lockOpenAttendanceSession(client: PoolClient, organizationId: string, employeeId: unknown) {
-  const result = await client.query(
-    `SELECT attendance.id FROM attendance
-     JOIN employees ON employees.id = attendance.employee_id AND employees.organization_id = $2
-     WHERE attendance.employee_id = $1 AND attendance.clock_out IS NULL FOR UPDATE OF attendance`,
-    [employeeId, organizationId]
-  )
-  return result.rows[0] ?? null
+// ---- transactional flows: every function below runs inside prisma.$transaction(async (tx) => ...) and
+// takes that interactive client as `tx` - never mix a raw PoolClient and prisma in the same flow. ----
+
+export async function lockOpenAttendanceSession(tx: Prisma.TransactionClient, organizationId: string, employeeId: unknown) {
+  const rows = await tx.$queryRaw<{ id: bigint }[]>`
+    SELECT attendance.id FROM attendance
+    JOIN employees ON employees.id = attendance.employee_id AND employees.organization_id = ${BigInt(organizationId)}
+    WHERE attendance.employee_id = ${BigInt(employeeId as string)} AND attendance.clock_out IS NULL FOR UPDATE OF attendance`
+  const row = rows[0]
+  return row ? { id: row.id.toString() } : null
 }
 
-export async function selectClockTimestamp(client: PoolClient) {
-  const result = await client.query('SELECT clock_timestamp() AS now')
-  return result.rows[0].now as Date
+export async function selectClockTimestamp(tx: Prisma.TransactionClient) {
+  const rows = await tx.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`
+  return rows[0].now
 }
 
-export async function selectDateWithinOneDayOfToday(client: PoolClient, date: string) {
-  const result = await client.query(`SELECT abs($1::date - current_date) <= 1 AS ok`, [date])
-  return result.rows[0].ok as boolean
+export async function selectDateWithinOneDayOfToday(tx: Prisma.TransactionClient, date: string) {
+  const rows = await tx.$queryRaw<{ ok: boolean }[]>`SELECT abs(${date}::date - current_date) <= 1 AS ok`
+  return rows[0].ok
 }
 
-export async function selectWorkAssignmentCoversDate(client: PoolClient, employeeId: unknown, projectId: unknown, date: string) {
-  const result = await client.query(
-    `SELECT 1 FROM work_assignments
-     WHERE employee_id = $1 AND project_id = $2 AND start_date <= $3 AND end_date >= $3 LIMIT 1`,
-    [employeeId, projectId, date]
-  )
-  return result.rows.length > 0
+export async function selectWorkAssignmentCoversDate(tx: Prisma.TransactionClient, employeeId: unknown, projectId: unknown, date: string) {
+  const count = await tx.work_assignments.count({
+    where: {
+      employee_id: BigInt(employeeId as string),
+      project_id: BigInt(projectId as string),
+      start_date: { lte: dateOnly(date) },
+      end_date: { gte: dateOnly(date) },
+    },
+  })
+  return count > 0
 }
 
-export async function selectActiveTimeEntryForUpdate(client: PoolClient, organizationId: string, employeeId: unknown) {
-  const result = await client.query(
-    `SELECT time_entries.id, time_entries.project_id FROM time_entries
-     JOIN employees ON employees.id = time_entries.employee_id AND employees.organization_id = $2
-     WHERE time_entries.employee_id = $1 AND time_entries.ended_at IS NULL`,
-    [employeeId, organizationId]
-  )
-  return result.rows[0] ?? null
+// Needs FOR UPDATE (to serialise concurrent start/stop/clock-out calls for the same employee) - kept raw.
+export async function selectActiveTimeEntryForUpdate(tx: Prisma.TransactionClient, organizationId: string, employeeId: unknown) {
+  const rows = await tx.$queryRaw<{ id: bigint; project_id: bigint }[]>`
+    SELECT time_entries.id, time_entries.project_id FROM time_entries
+    JOIN employees ON employees.id = time_entries.employee_id AND employees.organization_id = ${BigInt(organizationId)}
+    WHERE time_entries.employee_id = ${BigInt(employeeId as string)} AND time_entries.ended_at IS NULL
+    FOR UPDATE OF time_entries`
+  const row = rows[0]
+  return row ? { id: row.id.toString(), project_id: row.project_id.toString() } : null
 }
 
-export async function updateTimeEntryEndedAtById(client: PoolClient, entryId: string, now: Date) {
-  await client.query('UPDATE time_entries SET ended_at = $2 WHERE id = $1', [entryId, now])
+export async function updateTimeEntryEndedAtById(tx: Prisma.TransactionClient, entryId: string, now: Date) {
+  await tx.time_entries.update({ where: { id: BigInt(entryId) }, data: { ended_at: now } })
 }
 
-export async function selectEmployeeSalary(client: PoolClient, organizationId: string, employeeId: unknown) {
-  const result = await client.query('SELECT kind, monthly_salary, hourly_rate FROM employees WHERE id = $1 AND organization_id = $2', [
-    employeeId,
-    organizationId,
-  ])
-  return result.rows[0] ?? null
+export async function selectEmployeeSalary(tx: Prisma.TransactionClient, organizationId: string, employeeId: unknown) {
+  const row = await tx.employees.findFirst({
+    where: { id: BigInt(employeeId as string), organization_id: BigInt(organizationId) },
+    select: { kind: true, monthly_salary: true, hourly_rate: true },
+  })
+  return row ? { kind: row.kind, monthly_salary: row.monthly_salary.toString(), hourly_rate: row.hourly_rate ? row.hourly_rate.toString() : null } : null
 }
 
-export async function insertTimeEntryStart(client: PoolClient, employeeId: unknown, projectId: unknown, now: Date, rate: number) {
-  await client.query(
-    'INSERT INTO time_entries (employee_id, project_id, started_at, hourly_rate_snapshot) VALUES ($1, $2, $3, $4)',
-    [employeeId, projectId, now, rate]
-  )
+export async function insertTimeEntryStart(tx: Prisma.TransactionClient, employeeId: unknown, projectId: unknown, now: Date, rate: number) {
+  await tx.time_entries.create({
+    data: { employee_id: BigInt(employeeId as string), project_id: BigInt(projectId as string), started_at: now, hourly_rate_snapshot: rate },
+  })
 }
 
 // Used by /time/stop: throws if nothing was actually running, so the caller must check the returned count
-export async function stopActiveTimeEntry(client: PoolClient, organizationId: string, employeeId: unknown, now: Date) {
-  const result = await client.query(
-    `UPDATE time_entries SET ended_at = $2
-     WHERE employee_id = $1 AND ended_at IS NULL
-       AND employee_id IN (SELECT id FROM employees WHERE organization_id = $3)`,
-    [employeeId, now, organizationId]
-  )
-  return result.rowCount ?? 0
+export async function stopActiveTimeEntry(tx: Prisma.TransactionClient, organizationId: string, employeeId: unknown, now: Date) {
+  const result = await tx.time_entries.updateMany({
+    where: { employee_id: BigInt(employeeId as string), ended_at: null, employees: { organization_id: BigInt(organizationId) } },
+    data: { ended_at: now },
+  })
+  return result.count
 }
 
 // Used by /time/clock-out: unconditional - it's fine if no project timer was running
-export async function updateActiveTimeEntryEndedAtTx(client: PoolClient, organizationId: string, employeeId: unknown, now: Date) {
-  await client.query(
-    `UPDATE time_entries SET ended_at = $2
-     WHERE employee_id = $1 AND ended_at IS NULL
-       AND employee_id IN (SELECT id FROM employees WHERE organization_id = $3)`,
-    [employeeId, now, organizationId]
-  )
+export async function updateActiveTimeEntryEndedAtTx(tx: Prisma.TransactionClient, organizationId: string, employeeId: unknown, now: Date) {
+  await tx.time_entries.updateMany({
+    where: { employee_id: BigInt(employeeId as string), ended_at: null, employees: { organization_id: BigInt(organizationId) } },
+    data: { ended_at: now },
+  })
 }
 
-export async function updateAttendanceClockOut(client: PoolClient, sessionId: string, now: Date) {
-  await client.query('UPDATE attendance SET clock_out = $2 WHERE id = $1', [sessionId, now])
+export async function updateAttendanceClockOut(tx: Prisma.TransactionClient, sessionId: string, now: Date) {
+  await tx.attendance.update({ where: { id: BigInt(sessionId) }, data: { clock_out: now } })
 }
 
-export async function selectProjectStatus(client: PoolClient, organizationId: string, projectId: unknown) {
-  const result = await client.query(`SELECT status FROM projects WHERE id = $1 AND organization_id = $2`, [projectId, organizationId])
-  return result.rows[0] ?? null
+export async function selectProjectStatus(tx: Prisma.TransactionClient, organizationId: string, projectId: unknown) {
+  const row = await tx.projects.findFirst({ where: { id: BigInt(projectId as string), organization_id: BigInt(organizationId) }, select: { status: true } })
+  return row ? { status: row.status } : null
 }
 
-export async function selectOverlappingTimeEntry(client: PoolClient, organizationId: string, employeeId: unknown, startAt: Date, endAt: Date) {
-  const result = await client.query(
-    `SELECT time_entries.ended_at FROM time_entries
-     JOIN employees ON employees.id = time_entries.employee_id AND employees.organization_id = $4
-     WHERE time_entries.employee_id = $1 AND time_entries.status <> 'rejected'
-       AND tstzrange(time_entries.started_at, time_entries.ended_at) && tstzrange($2, $3) LIMIT 1`,
-    [employeeId, startAt, endAt, organizationId]
-  )
-  return result.rows[0] ?? null
+// The tstzrange(...) && tstzrange(...) overlap test has no Prisma query-builder equivalent - kept raw.
+export async function selectOverlappingTimeEntry(tx: Prisma.TransactionClient, organizationId: string, employeeId: unknown, startAt: Date, endAt: Date) {
+  const rows = await tx.$queryRaw<{ ended_at: Date | null }[]>`
+    SELECT time_entries.ended_at FROM time_entries
+    JOIN employees ON employees.id = time_entries.employee_id AND employees.organization_id = ${BigInt(organizationId)}
+    WHERE time_entries.employee_id = ${BigInt(employeeId as string)} AND time_entries.status <> 'rejected'
+      AND tstzrange(time_entries.started_at, time_entries.ended_at) && tstzrange(${startAt}, ${endAt})
+    LIMIT 1`
+  return rows[0] ?? null
 }
 
 export async function insertManualTimeEntry(
-  client: PoolClient,
+  tx: Prisma.TransactionClient,
   employeeId: unknown,
   projectId: unknown,
   startAt: Date,
@@ -189,21 +210,26 @@ export async function insertManualTimeEntry(
   description: string,
   status: 'approved' | 'pending'
 ) {
-  await client.query(
-    `INSERT INTO time_entries (employee_id, project_id, started_at, ended_at, hourly_rate_snapshot, description, source, status)
-     VALUES ($1, $2, $3, $4, $5, $6, 'manual', $7)`,
-    [employeeId, projectId, startAt, endAt, rate, description, status]
-  )
+  await tx.time_entries.create({
+    data: {
+      employee_id: BigInt(employeeId as string),
+      project_id: BigInt(projectId as string),
+      started_at: startAt,
+      ended_at: endAt,
+      hourly_rate_snapshot: rate,
+      description,
+      source: 'manual',
+      status,
+    },
+  })
 }
 
 export async function updateTimeEntryTimes(organizationId: string, id: string, start: Date, end: Date | null) {
-  const result = await pool.query(
-    `UPDATE time_entries SET started_at = $2, ended_at = $3
-     WHERE id = $1 AND employee_id IN (SELECT id FROM employees WHERE organization_id = $4)
-     RETURNING id`,
-    [id, start, end, organizationId]
-  )
-  return result.rowCount ?? 0
+  const result = await prisma.time_entries.updateMany({
+    where: { id: BigInt(id), employees: { organization_id: BigInt(organizationId) } },
+    data: { started_at: start, ended_at: end },
+  })
+  return result.count
 }
 
 // Deletes one FINISHED time entry of this company. A running timer (ended_at null) is never deleted,
@@ -221,16 +247,15 @@ export async function deleteFinishedTimeEntry(organizationId: string, id: string
 }
 
 export async function updateAttendanceTimes(organizationId: string, id: string, start: Date, end: Date | null) {
-  const result = await pool.query(
-    `UPDATE attendance SET clock_in = $2, clock_out = $3
-     WHERE id = $1 AND employee_id IN (SELECT id FROM employees WHERE organization_id = $4)
-     RETURNING id`,
-    [id, start, end, organizationId]
-  )
-  return result.rowCount ?? 0
+  const result = await prisma.attendance.updateMany({
+    where: { id: BigInt(id), employees: { organization_id: BigInt(organizationId) } },
+    data: { clock_in: start, clock_out: end },
+  })
+  return result.count
 }
 
 // ---- legacy work_entries (v1 time tracking, left in place but unreachable from the UI) ----
+// Unreachable from the UI, per TECH-06 step 2 instructions - left as hand-written pool SQL, untouched.
 
 export async function selectWorkEntries(projectId: unknown) {
   const result = await pool.query(
