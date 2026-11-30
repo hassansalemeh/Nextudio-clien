@@ -112,6 +112,11 @@ async function main() {
 
   const db = new PGlite({ extensions: { btree_gist } })
   await db.waitReady
+  // PGlite defaults its session TimeZone to the host machine's local zone, not UTC. Supabase's real
+  // Postgres defaults to UTC (the app never SETs it), and the whole codebase assumes a UTC DB/server
+  // clock (see server/src/shared/companyTime.ts) - without this, @prisma/adapter-pg's timezone-naive
+  // DateTime parameter formatting would shift every Prisma-bound timestamp by the host's UTC offset.
+  await db.exec("SET TIME ZONE 'UTC'")
 
   const PG_BIGINT_OID = 20
 
