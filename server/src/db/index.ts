@@ -1,5 +1,5 @@
 export { pool } from './pool'
 export { prisma } from './prisma'
 export { withTransaction } from './withTransaction'
-export { lockForNumbering } from './advisoryLock'
+export { lockForNumbering, lockForNumberingTx } from './advisoryLock'
 export { retryOnUniqueViolation } from './retryOnUniqueViolation'
