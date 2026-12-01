@@ -1,38 +1,85 @@
-import { pool } from '../../db'
+import type { Prisma } from '../../generated/prisma/client'
+import { prisma } from '../../db'
 
-const DISBURSEMENT_SELECT = `
-  SELECT id, invoice_id, to_char(disbursement_date, 'YYYY-MM-DD') AS disbursement_date, payee, description,
-         category, amount, reference, created_at
-  FROM invoice_disbursements WHERE invoice_id = $1 ORDER BY disbursement_date DESC, id DESC`
+// pg returns bigint/numeric/date columns as strings (never native bigint or Decimal, which res.json()
+// can't serialize); Prisma returns native BigInt/Decimal/Date instead, so every read below converts
+// back to the same shape the hand-written SQL produced.
+function dateOnly(value: Date): string {
+  return value.toISOString().slice(0, 10)
+}
+function dateOnlyInput(value: string): Date {
+  return new Date(`${value}T00:00:00Z`)
+}
+
+const DISBURSEMENT_SELECT = {
+  id: true,
+  invoice_id: true,
+  disbursement_date: true,
+  payee: true,
+  description: true,
+  category: true,
+  amount: true,
+  reference: true,
+  created_at: true,
+} satisfies Prisma.invoice_disbursementsSelect
+
+function mapDisbursement(row: Prisma.invoice_disbursementsGetPayload<{ select: typeof DISBURSEMENT_SELECT }>) {
+  return {
+    id: row.id.toString(),
+    invoice_id: row.invoice_id.toString(),
+    disbursement_date: dateOnly(row.disbursement_date),
+    payee: row.payee,
+    description: row.description,
+    category: row.category,
+    amount: row.amount.toString(),
+    reference: row.reference,
+    created_at: row.created_at,
+  }
+}
 
 export async function selectDisbursements(invoiceId: string) {
-  const result = await pool.query(DISBURSEMENT_SELECT, [invoiceId])
-  return result.rows
+  const rows = await prisma.invoice_disbursements.findMany({
+    where: { invoice_id: BigInt(invoiceId) },
+    select: DISBURSEMENT_SELECT,
+    orderBy: [{ disbursement_date: 'desc' }, { id: 'desc' }],
+  })
+  return rows.map(mapDisbursement)
 }
 
 // invoice_disbursements has no organization_id of its own, so every caller reaches it through its
 // invoice, which does - this is the one place that check happens.
 export async function selectInvoiceTypeById(organizationId: string, invoiceId: string) {
-  const result = await pool.query('SELECT invoice_type FROM invoices WHERE id = $1 AND organization_id = $2', [invoiceId, organizationId])
-  return result.rows[0] ?? null
+  const row = await prisma.invoices.findFirst({
+    where: { id: BigInt(invoiceId), organization_id: BigInt(organizationId) },
+    select: { invoice_type: true },
+  })
+  return row ?? null
 }
 
 export async function insertDisbursement(
   invoiceId: string,
-  input: { disbursement_date: unknown; payee: string; description: string | null; category: string | null; amount: number; reference: string | null },
+  input: { disbursement_date: string; payee: string; description: string | null; category: string | null; amount: number; reference: string | null },
   userId: string
 ) {
-  const result = await pool.query(
-    `INSERT INTO invoice_disbursements (invoice_id, disbursement_date, payee, description, category, amount, reference, created_by_user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-     RETURNING id, invoice_id, to_char(disbursement_date, 'YYYY-MM-DD') AS disbursement_date, payee, description,
-               category, amount, reference, created_at`,
-    [invoiceId, input.disbursement_date, input.payee, input.description, input.category, input.amount, input.reference, userId]
-  )
-  return result.rows[0]
+  const row = await prisma.invoice_disbursements.create({
+    data: {
+      invoice_id: BigInt(invoiceId),
+      disbursement_date: dateOnlyInput(input.disbursement_date),
+      payee: input.payee,
+      description: input.description,
+      category: input.category,
+      amount: input.amount,
+      reference: input.reference,
+      created_by_user_id: BigInt(userId),
+    },
+    select: DISBURSEMENT_SELECT,
+  })
+  return mapDisbursement(row)
 }
 
 export async function deleteDisbursement(invoiceId: string, disbursementId: string) {
-  const result = await pool.query('DELETE FROM invoice_disbursements WHERE id = $1 AND invoice_id = $2', [disbursementId, invoiceId])
-  return result.rowCount ?? 0
+  const result = await prisma.invoice_disbursements.deleteMany({
+    where: { id: BigInt(disbursementId), invoice_id: BigInt(invoiceId) },
+  })
+  return result.count
 }
