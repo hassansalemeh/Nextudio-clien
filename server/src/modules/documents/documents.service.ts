@@ -51,7 +51,9 @@ export async function quotationDocument(organizationId: string, estimateId: stri
     },
     projectLocation: estimate.project_location,
     introduction: estimate.introduction,
-    items: estimate.items,
+    // amount is nullable in the schema but always populated in practice (a generated column) - same
+    // trust the hand-written SQL's untyped pg row gave this field before.
+    items: estimate.items as DocItem[],
     pricingMethod: estimate.pricing_method,
     subtotal: estimate.subtotal,
     discount: estimate.discount,
