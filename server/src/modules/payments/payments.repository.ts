@@ -12,6 +12,11 @@ function dateOnly(value: Date): string {
 function dateOnlyInput(value: string): Date {
   return new Date(`${value}T00:00:00Z`)
 }
+// Prisma.Decimal#toString() drops trailing zeros (1000.00 -> "1000"), unlike Postgres's numeric-to-text
+// cast or node-pg's own numeric parsing - toFixed(2) matches the column's fixed Decimal(_, 2) scale.
+function decimalToString(value: Prisma.Decimal): string {
+  return value.toFixed(2)
+}
 
 const PAYMENT_SELECT = {
   id: true,
@@ -44,7 +49,7 @@ function mapPaymentRow(row: PaymentRow) {
     invoice_number: row.invoices?.invoice_number ?? null,
     invoice_type: row.invoices?.invoice_type ?? null,
     payment_date: dateOnly(row.payment_date),
-    amount: row.amount.toString(),
+    amount: decimalToString(row.amount),
     reason: row.reason,
     method: row.method,
     reference: row.reference,
@@ -92,7 +97,7 @@ export async function selectInvoiceForPaymentCheck(tx: Prisma.TransactionClient,
     WHERE invoices.id = ${BigInt(invoiceId)} AND invoices.project_id = ${BigInt(projectId)} AND invoices.organization_id = ${BigInt(organizationId)}
     FOR UPDATE OF invoices`
   const row = rows[0]
-  return row ? { id: row.id.toString(), total: row.total.toString() } : null
+  return row ? { id: row.id.toString(), total: decimalToString(row.total) } : null
 }
 
 export async function selectOtherPaymentsTotalForInvoice(tx: Prisma.TransactionClient, invoiceId: string, excludePaymentId: string | null) {

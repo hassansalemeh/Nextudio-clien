@@ -16,8 +16,13 @@ function dateOnlyInput(value: string): Date {
 function idOrNull(value: bigint | null): string | null {
   return value === null ? null : value.toString()
 }
+// Prisma.Decimal#toString() drops trailing zeros (1000.00 -> "1000"), unlike Postgres's numeric-to-text
+// cast or node-pg's own numeric parsing - toFixed(2) matches every Decimal column here, all Decimal(_, 2).
+function decimalToString(value: Prisma.Decimal): string {
+  return value.toFixed(2)
+}
 function decimalOrNull(value: Prisma.Decimal | null): string | null {
-  return value === null ? null : value.toString()
+  return value === null ? null : decimalToString(value)
 }
 
 const ZERO = new Prisma.Decimal(0)
@@ -95,13 +100,13 @@ function mapInvoiceRow(row: InvoiceRow, paid: Prisma.Decimal) {
     project_location: row.project_location,
     introduction: row.introduction,
     document_language: row.document_language as DocumentLanguage,
-    subtotal: row.subtotal.toString(),
+    subtotal: decimalToString(row.subtotal),
     discount_type: row.discount_type,
-    discount_value: row.discount_value.toString(),
-    discount: row.discount.toString(),
-    total: row.total.toString(),
+    discount_value: decimalToString(row.discount_value),
+    discount: decimalToString(row.discount),
+    total: decimalToString(row.total),
     pricing_method: row.pricing_method as 'itemized' | 'lump_sum',
-    lump_sum_fee: row.lump_sum_fee.toString(),
+    lump_sum_fee: decimalToString(row.lump_sum_fee),
     contract_terms: row.contract_terms,
     client_representative_name: row.client_representative_name,
     client_representative_title: row.client_representative_title,
@@ -111,7 +116,7 @@ function mapInvoiceRow(row: InvoiceRow, paid: Prisma.Decimal) {
     estimate_number: row.estimates?.estimate_number ?? null,
     project_id: idOrNull(row.project_id) ?? idOrNull(reverseProject?.id ?? null),
     project_name: forwardProject?.name ?? reverseProject?.name ?? null,
-    paid: paid.toString(),
+    paid: decimalToString(paid),
   }
 }
 
@@ -148,9 +153,9 @@ export async function selectInvoiceItems(invoiceId: string | number) {
     position: row.position,
     name: row.name,
     description: row.description,
-    quantity: row.quantity.toString(),
+    quantity: decimalToString(row.quantity),
     unit: row.unit,
-    unit_price: row.unit_price.toString(),
+    unit_price: decimalToString(row.unit_price),
     amount: decimalOrNull(row.amount),
   }))
 }
@@ -164,7 +169,7 @@ export async function selectInvoicePayments(invoiceId: string | number) {
   return rows.map((row) => ({
     id: row.id.toString(),
     payment_date: dateOnly(row.payment_date),
-    amount: row.amount.toString(),
+    amount: decimalToString(row.amount),
     reason: row.reason,
     method: row.method,
     reference: row.reference,
@@ -296,7 +301,7 @@ export async function selectInvoiceForUpdate(tx: Prisma.TransactionClient, organ
     client_email: row.client_email,
     client_phone: row.client_phone,
     client_address: row.client_address,
-    paid: row.paid.toString(),
+    paid: decimalToString(row.paid),
   }
 }
 

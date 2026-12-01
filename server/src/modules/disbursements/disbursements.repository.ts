@@ -10,6 +10,11 @@ function dateOnly(value: Date): string {
 function dateOnlyInput(value: string): Date {
   return new Date(`${value}T00:00:00Z`)
 }
+// Prisma.Decimal#toString() drops trailing zeros (1000.00 -> "1000"), unlike Postgres's numeric-to-text
+// cast or node-pg's own numeric parsing - toFixed(2) matches the column's fixed Decimal(_, 2) scale.
+function decimalToString(value: Prisma.Decimal): string {
+  return value.toFixed(2)
+}
 
 const DISBURSEMENT_SELECT = {
   id: true,
@@ -31,7 +36,7 @@ function mapDisbursement(row: Prisma.invoice_disbursementsGetPayload<{ select: t
     payee: row.payee,
     description: row.description,
     category: row.category,
-    amount: row.amount.toString(),
+    amount: decimalToString(row.amount),
     reference: row.reference,
     created_at: row.created_at,
   }

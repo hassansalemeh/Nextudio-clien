@@ -16,8 +16,13 @@ function dateOnlyInput(value: string): Date {
 function idOrNull(value: bigint | null): string | null {
   return value === null ? null : value.toString()
 }
+// Prisma.Decimal#toString() drops trailing zeros (1000.00 -> "1000"), unlike Postgres's numeric-to-text
+// cast or node-pg's own numeric parsing - toFixed(2) matches every Decimal column here, all Decimal(_, 2).
+function decimalToString(value: Prisma.Decimal): string {
+  return value.toFixed(2)
+}
 function decimalOrNull(value: Prisma.Decimal | null): string | null {
-  return value === null ? null : value.toString()
+  return value === null ? null : decimalToString(value)
 }
 
 const ESTIMATE_SELECT = {
@@ -82,13 +87,13 @@ function mapEstimateRow(row: EstimateRow) {
     project_location: row.project_location,
     introduction: row.introduction,
     document_language: row.document_language as DocumentLanguage,
-    subtotal: row.subtotal.toString(),
-    discount: row.discount.toString(),
+    subtotal: decimalToString(row.subtotal),
+    discount: decimalToString(row.discount),
     discount_type: row.discount_type,
-    discount_value: row.discount_value.toString(),
-    total: row.total.toString(),
+    discount_value: decimalToString(row.discount_value),
+    total: decimalToString(row.total),
     pricing_method: row.pricing_method as 'itemized' | 'lump_sum',
-    lump_sum_fee: row.lump_sum_fee.toString(),
+    lump_sum_fee: decimalToString(row.lump_sum_fee),
     project_id: idOrNull(row.project_id),
     approved_at: row.approved_at,
     invoice_id: idOrNull(row.invoices?.id ?? null),
@@ -113,9 +118,9 @@ export async function selectEstimateItemsByEstimateId(estimateId: string | numbe
     position: row.position,
     name: row.name,
     description: row.description,
-    quantity: row.quantity.toString(),
+    quantity: decimalToString(row.quantity),
     unit: row.unit,
-    unit_price: row.unit_price.toString(),
+    unit_price: decimalToString(row.unit_price),
     amount: decimalOrNull(row.amount),
   }))
 }

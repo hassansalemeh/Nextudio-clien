@@ -16,6 +16,11 @@ function dateOnlyInput(value: string): Date {
 function idOrNull(value: bigint | null): string | null {
   return value === null ? null : value.toString()
 }
+// Prisma.Decimal#toString() drops trailing zeros (1000.00 -> "1000"), unlike Postgres's numeric-to-text
+// cast or node-pg's own numeric parsing - toFixed(2) matches the column's fixed Decimal(_, 2) scale.
+function decimalToString(value: Prisma.Decimal): string {
+  return value.toFixed(2)
+}
 
 const RECEIPT_SELECT = {
   id: true,
@@ -49,7 +54,7 @@ function mapReceipt(row: Prisma.receiptsGetPayload<{ select: typeof RECEIPT_SELE
     project_id: idOrNull(row.project_id),
     receiver_name: row.receiver_name,
     receiver_email: row.receiver_email,
-    amount: row.amount.toString(),
+    amount: decimalToString(row.amount),
     currency: row.currency,
     reason: row.reason,
     issued_by_admin: row.issued_by_admin,
@@ -123,7 +128,7 @@ export async function lockPaymentForLinking(tx: Prisma.TransactionClient, organi
     WHERE payments.id = ${BigInt(paymentId)} AND payments.organization_id = ${BigInt(organizationId)} FOR UPDATE OF payments`
   const row = rows[0]
   return row
-    ? { id: row.id.toString(), project_id: row.project_id.toString(), client_id: row.client_id.toString(), amount: row.amount.toString(), cancelled_at: row.cancelled_at, payment_date: row.payment_date }
+    ? { id: row.id.toString(), project_id: row.project_id.toString(), client_id: row.client_id.toString(), amount: decimalToString(row.amount), cancelled_at: row.cancelled_at, payment_date: row.payment_date }
     : null
 }
 
@@ -222,7 +227,7 @@ export async function lockReceiptForUpdate(tx: Prisma.TransactionClient, organiz
     ? {
         id: row.id.toString(),
         payment_id: idOrNull(row.payment_id),
-        amount: row.amount.toString(),
+        amount: decimalToString(row.amount),
         receipt_date: row.receipt_date,
         project_id: idOrNull(row.project_id),
         client_id: idOrNull(row.client_id),
