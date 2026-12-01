@@ -1,3 +1,5 @@
+import { postgresErrorCode } from '../shared/http'
+
 // A safety net for auto-generated, per-company numbers (estimate/invoice numbers): lockForNumbering()
 // (see advisoryLock.ts) is what actually prevents two concurrent requests for the same company from
 // picking the same number, on a real connection pool where each request gets its own Postgres session.
@@ -9,7 +11,7 @@ export async function retryOnUniqueViolation<T>(attempt: () => Promise<T>, maxAt
     try {
       return await attempt()
     } catch (err) {
-      if ((err as { code?: string }).code === '23505' && i < maxAttempts) continue
+      if (postgresErrorCode(err) === '23505' && i < maxAttempts) continue
       throw err
     }
   }

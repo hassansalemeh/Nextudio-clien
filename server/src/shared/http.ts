@@ -13,12 +13,23 @@ export function isIsoDate(value: unknown): value is string {
 
 export const roundMoney = (amount: number) => Math.round(amount * 100) / 100
 
+// Prisma re-wraps a raw pg error behind its own P-code, moving the real Postgres code to
+// err.meta.driverAdapterError.cause.originalCode (empirically confirmed against @prisma/adapter-pg
+// 7.10.1 - Prisma's own code varies: P2010 for a $queryRaw/$executeRaw failure, P2002 for a unique
+// violation it recognises from a model call, P2039 for one it doesn't, like a GIST exclusion
+// constraint). A plain pg error (still thrown directly by any hand-written SQL) has the real code
+// directly on `.code`.
+export function postgresErrorCode(err: unknown): string | undefined {
+  const meta = (err as { meta?: { driverAdapterError?: { cause?: { originalCode?: string } } } } | undefined)?.meta
+  return meta?.driverAdapterError?.cause?.originalCode ?? (err as { code?: string } | undefined)?.code
+}
+
 // Sends an HttpError as-is; anything else is a 500 with a generic message. `uniqueMessage` maps a unique violation to a 400.
 export function sendError(res: express.Response, err: unknown, fallback: string, uniqueMessage?: string) {
   if (err instanceof HttpError) {
     return res.status(err.status).json({ error: err.message })
   }
-  if (uniqueMessage && (err as { code?: string }).code === '23505') {
+  if (uniqueMessage && postgresErrorCode(err) === '23505') {
     return res.status(400).json({ error: uniqueMessage })
   }
   console.error(fallback, err)
