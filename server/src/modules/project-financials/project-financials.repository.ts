@@ -14,7 +14,8 @@ export async function selectProjectsForFinancials(organizationId: string) {
     name: row.name,
     fee_status: row.fee_status,
     status: row.status,
-    total_fee: row.total_fee === null ? null : row.total_fee.toString(),
+    // total_fee is Decimal(12, 2) - Decimal#toString() drops trailing zeros ("1000.00" -> "1000"), toFixed(2) doesn't.
+    total_fee: row.total_fee === null ? null : row.total_fee.toFixed(2),
   }))
 }
 

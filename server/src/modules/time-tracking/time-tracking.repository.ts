@@ -154,7 +154,11 @@ export async function selectEmployeeSalary(tx: Prisma.TransactionClient, organiz
     where: { id: BigInt(employeeId as string), organization_id: BigInt(organizationId) },
     select: { kind: true, monthly_salary: true, hourly_rate: true },
   })
-  return row ? { kind: row.kind, monthly_salary: row.monthly_salary.toString(), hourly_rate: row.hourly_rate ? row.hourly_rate.toString() : null } : null
+  // monthly_salary is Decimal(_, 2), hourly_rate is Decimal(_, 4) - toFixed matches each column's own scale
+  // (Decimal#toString() would drop trailing zeros, e.g. "1000.00" -> "1000").
+  return row
+    ? { kind: row.kind, monthly_salary: row.monthly_salary.toFixed(2), hourly_rate: row.hourly_rate ? row.hourly_rate.toFixed(4) : null }
+    : null
 }
 
 export async function insertTimeEntryStart(tx: Prisma.TransactionClient, employeeId: unknown, projectId: unknown, now: Date, rate: number) {
