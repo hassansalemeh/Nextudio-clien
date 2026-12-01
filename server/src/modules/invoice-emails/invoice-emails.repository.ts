@@ -1,13 +1,29 @@
-import { pool } from '../../db'
-import type { PoolClient } from 'pg'
+import type { Prisma } from '../../generated/prisma/client'
+import { prisma } from '../../db'
 
-const EMAIL_HISTORY_SELECT = `
-  SELECT id, recipient, cc, subject, message, status, error, sent_by_email, sent_at
-  FROM invoice_emails WHERE invoice_id = $1 ORDER BY sent_at DESC, id DESC`
+const EMAIL_SELECT = {
+  id: true,
+  recipient: true,
+  cc: true,
+  subject: true,
+  message: true,
+  status: true,
+  error: true,
+  sent_by_email: true,
+  sent_at: true,
+} satisfies Prisma.invoice_emailsSelect
+
+function mapEmail(row: Prisma.invoice_emailsGetPayload<{ select: typeof EMAIL_SELECT }>) {
+  return { ...row, id: row.id.toString() }
+}
 
 export async function selectInvoiceEmailHistory(invoiceId: string) {
-  const result = await pool.query(EMAIL_HISTORY_SELECT, [invoiceId])
-  return result.rows
+  const rows = await prisma.invoice_emails.findMany({
+    where: { invoice_id: BigInt(invoiceId) },
+    select: EMAIL_SELECT,
+    orderBy: [{ sent_at: 'desc' }, { id: 'desc' }],
+  })
+  return rows.map(mapEmail)
 }
 
 export async function insertFailedInvoiceEmail(
@@ -20,28 +36,36 @@ export async function insertFailedInvoiceEmail(
   sentByUserId: string,
   sentByEmail: string
 ) {
-  await pool.query(
-    `INSERT INTO invoice_emails (invoice_id, recipient, cc, subject, message, status, error, sent_by_user_id, sent_by_email)
-     VALUES ($1, $2, $3, $4, $5, 'failed', $6, $7, $8)`,
-    [id, to, cc, subject, message, error, sentByUserId, sentByEmail]
-  )
+  await prisma.invoice_emails.create({
+    data: {
+      invoice_id: BigInt(id),
+      recipient: to,
+      cc,
+      subject,
+      message,
+      status: 'failed',
+      error,
+      sent_by_user_id: BigInt(sentByUserId),
+      sent_by_email: sentByEmail,
+    },
+  })
 }
 
-export async function insertSentInvoiceEmail(
-  client: PoolClient,
-  id: string,
-  to: string,
-  cc: string | null,
-  subject: string,
-  message: string,
-  sentByUserId: string,
-  sentByEmail: string
-) {
-  const inserted = await client.query(
-    `INSERT INTO invoice_emails (invoice_id, recipient, cc, subject, message, status, sent_by_user_id, sent_by_email)
-     VALUES ($1, $2, $3, $4, $5, 'sent', $6, $7)
-     RETURNING id, recipient, cc, subject, message, status, error, sent_by_email, sent_at`,
-    [id, to, cc, subject, message, sentByUserId, sentByEmail]
-  )
-  return inserted.rows[0]
+// A single insert is already atomic on its own - no transaction needed here (unlike estimate-emails'
+// equivalent, which also advances the estimate's status in the same write).
+export async function insertSentInvoiceEmail(id: string, to: string, cc: string | null, subject: string, message: string, sentByUserId: string, sentByEmail: string) {
+  const row = await prisma.invoice_emails.create({
+    data: {
+      invoice_id: BigInt(id),
+      recipient: to,
+      cc,
+      subject,
+      message,
+      status: 'sent',
+      sent_by_user_id: BigInt(sentByUserId),
+      sent_by_email: sentByEmail,
+    },
+    select: EMAIL_SELECT,
+  })
+  return mapEmail(row)
 }
