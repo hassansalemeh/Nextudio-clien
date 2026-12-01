@@ -5,21 +5,12 @@ import { prisma } from '../../db'
 import { HttpError } from '../../shared'
 import * as timeTrackingRepository from './time-tracking.repository'
 
-export function timeToMinutes(time: string): number {
-  const [hours, minutes] = time.split(':').map(Number)
-  return hours * 60 + minutes
-}
-
-export function computeHours(startTime: string, endTime: string): number {
-  return (timeToMinutes(endTime) - timeToMinutes(startTime)) / 60
-}
-
 // Prisma re-wraps a raw pg error behind its own P-code, moving the real Postgres code to
 // err.meta.driverAdapterError.cause.originalCode (empirically confirmed against @prisma/adapter-pg
 // 7.10.1 - Prisma's own code varies: P2010 for a $queryRaw/$executeRaw failure, P2002 for a unique
 // violation it recognises from a model call, P2039 for one it doesn't, like the GIST exclusion
 // constraint below). A plain pg error (still thrown directly by the hand-written SQL in admin
-// corrections and the legacy work_entries functions) has the real code directly on `.code`.
+// corrections) has the real code directly on `.code`.
 function postgresErrorCode(err: unknown): string | undefined {
   const meta = (err as { meta?: { driverAdapterError?: { cause?: { originalCode?: string } } } } | undefined)?.meta
   return meta?.driverAdapterError?.cause?.originalCode ?? (err as { code?: string } | undefined)?.code
@@ -230,55 +221,5 @@ export async function correctAttendanceSession(organizationId: string, id: strin
   const rowCount = await timeTrackingRepository.updateAttendanceTimes(organizationId, id, start, end)
   if (rowCount === 0) {
     throw new HttpError(404, 'Clock-in record not found')
-  }
-}
-
-// ---- legacy work_entries (v1 time tracking, left in place but unreachable from the UI) ----
-
-export async function listWorkEntries(organizationId: string, projectId: string) {
-  const projectExists = await timeTrackingRepository.selectProjectExistsForWorkEntry(organizationId, projectId)
-  if (!projectExists) throw new HttpError(400, 'Project does not exist')
-  const rows = await timeTrackingRepository.selectWorkEntries(projectId)
-  return rows.map((row) => {
-    const hours = computeHours(row.start_time, row.end_time)
-    const hourlyRate = Number(row.hourly_rate_snapshot)
-    return {
-      ...row,
-      hours_worked: hours,
-      labor_cost: Math.round(hours * hourlyRate * 100) / 100,
-    }
-  })
-}
-
-export async function createWorkEntry(
-  organizationId: string,
-  projectId: string,
-  employeeId: string,
-  workDate: string,
-  startTime: string,
-  endTime: string
-) {
-  const projectExists = await timeTrackingRepository.selectProjectExistsForWorkEntry(organizationId, projectId)
-  if (!projectExists) throw new HttpError(400, 'Project does not exist')
-
-  const employee = await timeTrackingRepository.selectEmployeeForWorkEntry(organizationId, employeeId)
-  if (!employee) throw new HttpError(400, 'Employee does not exist')
-
-  const assignment = await timeTrackingRepository.selectActiveAssignmentForWorkEntry(projectId, employeeId)
-  if (!assignment) throw new HttpError(400, 'Employee is not actively assigned to this project')
-
-  const overlap = await timeTrackingRepository.selectOverlappingWorkEntry(employeeId, workDate, startTime, endTime)
-  if (overlap) throw new HttpError(400, 'This employee already has an overlapping work entry on this date')
-
-  const hourlyRate = hourlyRateOf(employee)
-
-  const entry = await timeTrackingRepository.insertWorkEntry(projectId, employeeId, workDate, startTime, endTime, hourlyRate)
-  const hours = computeHours(entry.start_time, entry.end_time)
-
-  return {
-    ...entry,
-    employee_name: employee.full_name,
-    hours_worked: hours,
-    labor_cost: Math.round(hours * hourlyRate * 100) / 100,
   }
 }
