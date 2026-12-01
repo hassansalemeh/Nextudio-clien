@@ -1,5 +1,5 @@
 import type { Prisma } from '../../generated/prisma/client'
-import { pool, prisma } from '../../db'
+import { prisma } from '../../db'
 
 // Neither attendance nor time_entries carries its own organization_id, so every query here reaches them
 // through employees (and, for time entries, projects), which do.
@@ -189,15 +189,20 @@ export async function selectProjectStatus(tx: Prisma.TransactionClient, organiza
   return row ? { status: row.status } : null
 }
 
-// The tstzrange(...) && tstzrange(...) overlap test has no Prisma query-builder equivalent - kept raw.
+// Two ranges overlap when the existing entry starts before the new end AND (it ends after the new
+// start OR it has not ended yet) - the open-ended-range equivalent of tstzrange(...) && tstzrange(...).
 export async function selectOverlappingTimeEntry(tx: Prisma.TransactionClient, organizationId: string, employeeId: unknown, startAt: Date, endAt: Date) {
-  const rows = await tx.$queryRaw<{ ended_at: Date | null }[]>`
-    SELECT time_entries.ended_at FROM time_entries
-    JOIN employees ON employees.id = time_entries.employee_id AND employees.organization_id = ${BigInt(organizationId)}
-    WHERE time_entries.employee_id = ${BigInt(employeeId as string)} AND time_entries.status <> 'rejected'
-      AND tstzrange(time_entries.started_at, time_entries.ended_at) && tstzrange(${startAt}, ${endAt})
-    LIMIT 1`
-  return rows[0] ?? null
+  const row = await tx.time_entries.findFirst({
+    where: {
+      employee_id: BigInt(employeeId as string),
+      status: { not: 'rejected' },
+      employees: { organization_id: BigInt(organizationId) },
+      started_at: { lt: endAt },
+      OR: [{ ended_at: { gt: startAt } }, { ended_at: null }],
+    },
+    select: { ended_at: true },
+  })
+  return row ?? null
 }
 
 export async function insertManualTimeEntry(
@@ -252,74 +257,4 @@ export async function updateAttendanceTimes(organizationId: string, id: string, 
     data: { clock_in: start, clock_out: end },
   })
   return result.count
-}
-
-// ---- legacy work_entries (v1 time tracking, left in place but unreachable from the UI) ----
-// Unreachable from the UI, per TECH-06 step 2 instructions - left as hand-written pool SQL, untouched.
-
-export async function selectWorkEntries(projectId: unknown) {
-  const result = await pool.query(
-    `SELECT work_entries.id, work_entries.employee_id, employees.full_name AS employee_name,
-            to_char(work_entries.work_date, 'YYYY-MM-DD') AS work_date,
-            to_char(work_entries.start_time, 'HH24:MI') AS start_time,
-            to_char(work_entries.end_time, 'HH24:MI') AS end_time,
-            work_entries.hourly_rate_snapshot, work_entries.created_at
-     FROM work_entries
-     JOIN employees ON employees.id = work_entries.employee_id
-     WHERE work_entries.project_id = $1
-     ORDER BY work_entries.work_date DESC, work_entries.start_time DESC`,
-    [projectId]
-  )
-  return result.rows
-}
-
-export async function selectProjectExistsForWorkEntry(organizationId: string, projectId: unknown) {
-  const result = await pool.query('SELECT id FROM projects WHERE id = $1 AND organization_id = $2', [projectId, organizationId])
-  return result.rows.length > 0
-}
-
-export async function selectEmployeeForWorkEntry(organizationId: string, employeeId: unknown) {
-  const result = await pool.query('SELECT id, full_name, kind, monthly_salary, hourly_rate FROM employees WHERE id = $1 AND organization_id = $2', [
-    employeeId,
-    organizationId,
-  ])
-  return result.rows[0] ?? null
-}
-
-export async function selectActiveAssignmentForWorkEntry(projectId: unknown, employeeId: unknown) {
-  const result = await pool.query(
-    'SELECT id FROM project_assignments WHERE project_id = $1 AND employee_id = $2 AND is_active = true',
-    [projectId, employeeId]
-  )
-  return result.rows[0] ?? null
-}
-
-export async function selectOverlappingWorkEntry(employeeId: unknown, workDate: string, startTime: string, endTime: string) {
-  const result = await pool.query(
-    `SELECT id FROM work_entries
-     WHERE employee_id = $1 AND work_date = $2
-       AND start_time < $4 AND end_time > $3
-     LIMIT 1`,
-    [employeeId, workDate, startTime, endTime]
-  )
-  return result.rows[0] ?? null
-}
-
-export async function insertWorkEntry(
-  projectId: unknown,
-  employeeId: unknown,
-  workDate: string,
-  startTime: string,
-  endTime: string,
-  hourlyRate: number
-) {
-  const result = await pool.query(
-    `INSERT INTO work_entries (project_id, employee_id, work_date, start_time, end_time, hourly_rate_snapshot)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING id, employee_id, to_char(work_date, 'YYYY-MM-DD') AS work_date,
-               to_char(start_time, 'HH24:MI') AS start_time, to_char(end_time, 'HH24:MI') AS end_time,
-               hourly_rate_snapshot, created_at`,
-    [projectId, employeeId, workDate, startTime, endTime, hourlyRate]
-  )
-  return result.rows[0]
 }

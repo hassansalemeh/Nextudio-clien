@@ -3,7 +3,6 @@ import { allow, organizationIdOf, resolveEmployeeId } from '../../middleware/aut
 import { Role } from '../../shared'
 import { validate } from '../../middleware/validate'
 import {
-  createWorkEntryBody,
   employeeIdBody,
   employeeIdQuery,
   manualWorkBody,
@@ -11,33 +10,10 @@ import {
   timeCorrectionBody,
   timeCorrectionParams,
   timeDayQuery,
-  workEntriesListQuery,
 } from './time-tracking.schemas'
 import * as timeTrackingService from './time-tracking.service'
 
 export function registerTimeTrackingRoutes(app: Express) {
-  app.get('/api/work-entries', allow(Role.Admin), validate({ query: workEntriesListQuery }), async (req, res) => {
-    try {
-      res.json(await timeTrackingService.listWorkEntries(organizationIdOf(req), req.query.project_id as string))
-    } catch (err) {
-      timeTrackingService.sendTimeError(res, err, 'Failed to fetch work entries')
-    }
-  })
-
-  app.post('/api/work-entries', allow(Role.Admin), validate({ body: createWorkEntryBody }), async (req, res) => {
-    const { project_id, employee_id, work_date, start_time, end_time } = req.body
-    if (timeTrackingService.timeToMinutes(end_time) <= timeTrackingService.timeToMinutes(start_time)) {
-      return res.status(400).json({ error: 'end_time must be after start_time' })
-    }
-
-    try {
-      const entry = await timeTrackingService.createWorkEntry(organizationIdOf(req), project_id, employee_id, work_date, start_time, end_time)
-      res.status(201).json(entry)
-    } catch (err) {
-      timeTrackingService.sendTimeError(res, err, 'Failed to create work entry')
-    }
-  })
-
   app.get('/api/time/status', allow(Role.Admin, Role.Employee), validate({ query: employeeIdQuery }), async (req, res) => {
     const employee_id = resolveEmployeeId(req, req.query.employee_id) as string | null
     if (!employee_id) {
