@@ -6,7 +6,7 @@ import { loadReceipt } from '../receipts/receipts.service'
 import { loadLetter } from '../letters/letters.service'
 import { signerSignatureDataUri } from '../signatures-and-stamps/document-signers.service'
 import { stampDataUri } from '../signatures-and-stamps/organization-stamps.service'
-import { DocumentData } from './documents.layout'
+import { DocumentData, DocItem } from './documents.layout'
 
 export { renderPdf, checkPdfEngine } from './documents.pdf'
 
@@ -84,10 +84,13 @@ export async function invoiceDocument(organizationId: string, invoiceId: string)
     secondDateLabel: t.paymentDue,
     secondDate: invoice.due_date,
     currency: invoice.currency,
-    billTo: { name: invoice.client_name, contact: invoice.contact_name, phone: invoice.client_phone, email: invoice.client_email, address: invoice.client_address },
+    // client_name/items[].amount are nullable in the schema but always populated in practice (the
+    // client snapshot is taken at creation/approval; amount is a generated column) - same trust the
+    // hand-written SQL's untyped pg row gave these fields before.
+    billTo: { name: invoice.client_name as string, contact: invoice.contact_name, phone: invoice.client_phone, email: invoice.client_email, address: invoice.client_address },
     projectLocation: invoice.project_location,
     introduction: invoice.introduction,
-    items: invoice.items,
+    items: invoice.items as DocItem[],
     pricingMethod: invoice.pricing_method,
     subtotal: invoice.subtotal,
     discount: invoice.discount,
@@ -96,7 +99,7 @@ export async function invoiceDocument(organizationId: string, invoiceId: string)
     total: invoice.total,
     sections: sectionsOf(invoice),
     // A cancelled payment no longer counts - don't print it on a document the client sees
-    payments: invoice.payments.filter((payment: { cancelled_at: string | null }) => !payment.cancelled_at),
+    payments: invoice.payments.filter((payment: { cancelled_at: Date | null }) => !payment.cancelled_at),
     amountDue: invoice.amount_due,
     contract: isClientFunds
       ? null
