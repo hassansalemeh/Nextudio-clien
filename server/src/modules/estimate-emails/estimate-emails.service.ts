@@ -1,5 +1,4 @@
 import type { z } from 'zod'
-import { withTransaction } from '../../db'
 import { describeError, HttpError } from '../../shared'
 import { redactCredentials, sendMail } from '../../shared/mail'
 import { loadEstimate } from '../estimates/estimates.service'
@@ -44,9 +43,7 @@ export async function sendEstimateEmail(
     throw new HttpError(502, reason)
   }
 
-  const emailRow = await withTransaction((client) =>
-    estimateEmailsRepository.insertSentEstimateEmailAndAdvanceStatus(client, id, to as string, cc, subject, message, sentByUserId, sentByEmail)
-  )
+  const emailRow = await estimateEmailsRepository.insertSentEstimateEmailAndAdvanceStatus(id, to as string, cc, subject, message, sentByUserId, sentByEmail)
 
   return { estimate: await loadEstimate(organizationId, id), email: emailRow }
 }

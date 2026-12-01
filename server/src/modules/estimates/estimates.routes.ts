@@ -1,6 +1,6 @@
 import type { Express } from 'express'
 import { allow, organizationIdOf } from '../../middleware/auth'
-import { HttpError, Role, sendError } from '../../shared'
+import { HttpError, postgresErrorCode, Role, sendError } from '../../shared'
 import { validate } from '../../middleware/validate'
 import { createEstimateBody, estimateIdParams, reuseTextQuery, updateEstimateBody } from './estimates.schemas'
 import * as estimatesService from './estimates.service'
@@ -109,7 +109,7 @@ export function registerEstimateRoutes(app: Express) {
       res.json({ ok: true })
     } catch (err) {
       // Safety net: any other reference we didn't anticipate still blocks deletion instead of cascading
-      if ((err as { code?: string }).code === '23503') {
+      if (postgresErrorCode(err) === '23503') {
         return res.status(409).json({ error: 'This estimate is still referenced by other records and cannot be deleted.' })
       }
       sendError(res, err, 'Failed to delete estimate')

@@ -2,19 +2,8 @@ import type express from 'express'
 import type { Prisma } from '../../generated/prisma/client'
 import { hourlyRateOf } from '../../config'
 import { prisma } from '../../db'
-import { HttpError } from '../../shared'
+import { HttpError, postgresErrorCode } from '../../shared'
 import * as timeTrackingRepository from './time-tracking.repository'
-
-// Prisma re-wraps a raw pg error behind its own P-code, moving the real Postgres code to
-// err.meta.driverAdapterError.cause.originalCode (empirically confirmed against @prisma/adapter-pg
-// 7.10.1 - Prisma's own code varies: P2010 for a $queryRaw/$executeRaw failure, P2002 for a unique
-// violation it recognises from a model call, P2039 for one it doesn't, like the GIST exclusion
-// constraint below). A plain pg error (still thrown directly by the hand-written SQL in admin
-// corrections) has the real code directly on `.code`.
-function postgresErrorCode(err: unknown): string | undefined {
-  const meta = (err as { meta?: { driverAdapterError?: { cause?: { originalCode?: string } } } } | undefined)?.meta
-  return meta?.driverAdapterError?.cause?.originalCode ?? (err as { code?: string } | undefined)?.code
-}
 
 // Used across several modules (time-tracking, pending-work, projects) for the two Postgres error codes
 // that arise from time_entries' overlap-exclusion constraint and attendance's one-open-per-employee index.

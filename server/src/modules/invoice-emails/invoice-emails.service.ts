@@ -1,5 +1,4 @@
 import type { z } from 'zod'
-import { withTransaction } from '../../db'
 import { describeError, HttpError } from '../../shared'
 import { redactCredentials, sendMail } from '../../shared/mail'
 import { loadInvoice } from '../invoices/invoices.service'
@@ -45,7 +44,7 @@ export async function sendInvoiceEmail(
     throw new HttpError(502, reason)
   }
 
-  const emailRow = await withTransaction((client) => invoiceEmailsRepository.insertSentInvoiceEmail(client, id, to as string, cc, subject, message, sentByUserId, sentByEmail))
+  const emailRow = await invoiceEmailsRepository.insertSentInvoiceEmail(id, to as string, cc, subject, message, sentByUserId, sentByEmail)
 
   return { invoice: await loadInvoice(organizationId, id), email: emailRow }
 }

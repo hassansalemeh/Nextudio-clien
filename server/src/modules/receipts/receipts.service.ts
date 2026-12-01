@@ -1,11 +1,10 @@
-import type { PoolClient } from 'pg'
 import type { z } from 'zod'
+import type { Prisma } from '../../generated/prisma/client'
 import { RECEIPT_PREFIX } from '../../config'
-import { lockForNumbering, pool, retryOnUniqueViolation, withTransaction } from '../../db'
+import { lockForNumberingTx, prisma, retryOnUniqueViolation } from '../../db'
 import { HttpError, roundMoney } from '../../shared'
 import { createPaymentWithinTransaction } from '../payments/payments.service'
 import * as paymentsRepository from '../payments/payments.repository'
-import * as signersRepository from '../signatures-and-stamps/document-signers.repository'
 import type { createReceiptBody } from './receipts.schemas'
 import * as receiptsRepository from './receipts.repository'
 
@@ -14,8 +13,8 @@ type ReceiptInput = Omit<z.infer<typeof createReceiptBody>, 'receipt_number'> & 
 // Resolves a signer id to its current display_name, and fails unless that signer is active and belongs
 // to this organization (the DB's composite FK also guarantees "same organization" at insert/update time,
 // but "active" can only be checked here - is_active is a mutable flag, not something a FK can enforce).
-async function resolveActiveSignerName(client: PoolClient, organizationId: string, signerId: string, label: string): Promise<string> {
-  const name = await signersRepository.selectSignerNameIfActive(client, organizationId, signerId)
+async function resolveActiveSignerName(tx: Prisma.TransactionClient, organizationId: string, signerId: string, label: string): Promise<string> {
+  const name = await receiptsRepository.selectActiveSignerName(tx, organizationId, signerId)
   if (!name) throw new HttpError(400, `Choose an active ${label}`)
   return name
 }
@@ -24,13 +23,13 @@ export async function listReceipts(organizationId: string) {
   return receiptsRepository.selectReceipts(organizationId)
 }
 
-export async function loadReceipt(organizationId: string, id: string | number, db: { query: PoolClient['query'] } = pool) {
+export async function loadReceipt(organizationId: string, id: string | number, db: typeof prisma | Prisma.TransactionClient = prisma) {
   return receiptsRepository.selectReceiptById(organizationId, id, db)
 }
 
 // The next free receipt number (within this company): the highest trailing number in this company's
 // existing receipt numbers, plus one. Mirrors nextEstimateNumber() - no shared, cross-company DB sequence to race on.
-export async function nextReceiptNumber(organizationId: string, db: { query: PoolClient['query'] } = pool): Promise<string> {
+export async function nextReceiptNumber(organizationId: string, db: typeof prisma | Prisma.TransactionClient = prisma): Promise<string> {
   const rows = await receiptsRepository.selectAllReceiptNumbers(organizationId, db)
   let highest = 0
   for (const row of rows) {
@@ -53,15 +52,15 @@ export async function nextReceiptNumber(organizationId: string, db: { query: Poo
 export async function createReceipt(organizationId: string, fields: ReceiptInput, autoNumber: boolean) {
   return retryOnUniqueViolation(
     () =>
-      withTransaction(async (client) => {
+      prisma.$transaction(async (tx) => {
         let moneyFields: { receipt_date: string; amount: number; project_id: string | null; client_id: string | null }
         let payment_id: string
 
         if (fields.payment_id) {
-          const payment = await receiptsRepository.lockPaymentForLinking(client, organizationId, fields.payment_id)
+          const payment = await receiptsRepository.lockPaymentForLinking(tx, organizationId, fields.payment_id)
           if (!payment) throw new HttpError(400, 'Payment not found')
           if (payment.cancelled_at) throw new HttpError(400, 'This payment is cancelled and cannot get a receipt')
-          const alreadyLinked = await receiptsRepository.selectReceiptForPayment(client, fields.payment_id)
+          const alreadyLinked = await receiptsRepository.selectReceiptForPayment(tx, fields.payment_id)
           if (alreadyLinked) throw new HttpError(400, `This payment already has receipt ${alreadyLinked.receipt_number}`)
           moneyFields = {
             receipt_date: payment.payment_date,
@@ -74,10 +73,10 @@ export async function createReceipt(organizationId: string, fields: ReceiptInput
           // Only for a brand-new receipt that is NOT linking to an existing payment: a project is required,
           // because these fields become the new payment's own project_id/payment_date/amount.
           if (!fields.project_id) throw new HttpError(400, 'Choose a project')
-          const client_id = await receiptsRepository.selectClientIdForProject(client, organizationId, fields.project_id)
+          const client_id = await receiptsRepository.selectClientIdForProject(tx, organizationId, fields.project_id)
           if (client_id === null) throw new HttpError(400, 'Project does not exist')
           const amount = roundMoney(fields.amount)
-          payment_id = await createPaymentWithinTransaction(client, organizationId, {
+          payment_id = await createPaymentWithinTransaction(tx, organizationId, {
             project_id: fields.project_id,
             invoice_id: null,
             payment_date: fields.receipt_date,
@@ -89,16 +88,16 @@ export async function createReceipt(organizationId: string, fields: ReceiptInput
           moneyFields = { receipt_date: fields.receipt_date, amount, project_id: fields.project_id, client_id }
         }
 
-        const issuedByName = await resolveActiveSignerName(client, organizationId, fields.issued_by_signer_id, 'issuing signer')
-        const receivedByName = await resolveActiveSignerName(client, organizationId, fields.received_by_signer_id, 'receiving signer')
+        const issuedByName = await resolveActiveSignerName(tx, organizationId, fields.issued_by_signer_id, 'issuing signer')
+        const receivedByName = await resolveActiveSignerName(tx, organizationId, fields.received_by_signer_id, 'receiving signer')
 
         let receipt_number = fields.receipt_number
         if (autoNumber) {
-          await lockForNumbering(client, organizationId, 'receipt_number')
-          receipt_number = await nextReceiptNumber(organizationId, client)
+          await lockForNumberingTx(tx, organizationId, 'receipt_number')
+          receipt_number = await nextReceiptNumber(organizationId, tx)
         }
 
-        return receiptsRepository.insertReceipt(client, organizationId, {
+        return receiptsRepository.insertReceipt(tx, organizationId, {
           receipt_number,
           receipt_date: moneyFields.receipt_date,
           client_id: moneyFields.client_id,
@@ -126,8 +125,8 @@ export async function createReceipt(organizationId: string, fields: ReceiptInput
 // payment itself can't be corrected while this receipt exists (see payments.service.correctPayment).
 // Every other field (receiver name/email, reason, issuing admin, language) stays freely editable.
 export async function updateReceiptById(organizationId: string, id: string, fields: ReceiptInput) {
-  await withTransaction(async (client) => {
-    const existing = await receiptsRepository.lockReceiptForUpdate(client, organizationId, id)
+  await prisma.$transaction(async (tx) => {
+    const existing = await receiptsRepository.lockReceiptForUpdate(tx, organizationId, id)
     if (!existing) throw new HttpError(404, 'Receipt not found')
     if (existing.cancelled_at) throw new HttpError(400, 'This receipt is cancelled and can no longer be edited')
     if (fields.payment_id && fields.payment_id !== String(existing.payment_id ?? '')) {
@@ -148,19 +147,19 @@ export async function updateReceiptById(organizationId: string, id: string, fiel
     } else {
       // Only for updating the one receipt that predates payment-linking (payment_id is null): keeps the
       // original, fully optional-project validation so that grandfathered row isn't forced to gain one.
-      if (!(await receiptsRepository.assertClientExists(client, organizationId, fields.client_id))) {
+      if (!(await receiptsRepository.assertClientExists(tx, organizationId, fields.client_id))) {
         throw new HttpError(400, 'Client does not exist')
       }
-      if (!(await receiptsRepository.assertProjectExists(client, organizationId, fields.project_id))) {
+      if (!(await receiptsRepository.assertProjectExists(tx, organizationId, fields.project_id))) {
         throw new HttpError(400, 'Project does not exist')
       }
       moneyFields = { receipt_date: fields.receipt_date, amount: roundMoney(fields.amount), client_id: fields.client_id, project_id: fields.project_id }
     }
 
-    const issuedByName = await resolveActiveSignerName(client, organizationId, fields.issued_by_signer_id, 'issuing signer')
-    const receivedByName = await resolveActiveSignerName(client, organizationId, fields.received_by_signer_id, 'receiving signer')
+    const issuedByName = await resolveActiveSignerName(tx, organizationId, fields.issued_by_signer_id, 'issuing signer')
+    const receivedByName = await resolveActiveSignerName(tx, organizationId, fields.received_by_signer_id, 'receiving signer')
 
-    await receiptsRepository.updateReceipt(client, organizationId, id, {
+    await receiptsRepository.updateReceipt(tx, organizationId, id, {
       receipt_number: fields.receipt_number,
       receipt_date: moneyFields.receipt_date,
       client_id: moneyFields.client_id,
@@ -186,14 +185,14 @@ export async function updateReceiptById(organizationId: string, id: string, fiel
 // the only way to cancel a payment that has an active receipt (payments.service.cancelPayment refuses
 // that; it's only for a payment without one).
 export async function cancelReceipt(organizationId: string, id: string, reason: string, cancelledBy: string) {
-  await withTransaction(async (client) => {
-    const receipt = await receiptsRepository.lockReceiptForCancel(client, organizationId, id)
+  await prisma.$transaction(async (tx) => {
+    const receipt = await receiptsRepository.lockReceiptForCancel(tx, organizationId, id)
     if (!receipt) throw new HttpError(404, 'Receipt not found')
     if (receipt.cancelled_at) throw new HttpError(400, 'This receipt is already cancelled')
 
-    await receiptsRepository.updateReceiptCancelled(client, id, cancelledBy, reason)
+    await receiptsRepository.updateReceiptCancelled(tx, id, cancelledBy, reason)
     if (receipt.payment_id) {
-      await paymentsRepository.updatePaymentCancelled(client, receipt.payment_id, cancelledBy, reason)
+      await paymentsRepository.updatePaymentCancelled(tx, receipt.payment_id, cancelledBy, reason)
     }
   })
 }

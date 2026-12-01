@@ -1,9 +1,9 @@
-import type { PoolClient } from 'pg'
 import type { z } from 'zod'
+import type { Prisma } from '../../generated/prisma/client'
 import { ESTIMATE_PREFIX, INVOICE_PAYMENT_TERM_DAYS, invoiceNumber } from '../../config'
-import { lockForNumbering, pool, retryOnUniqueViolation, withTransaction } from '../../db'
+import { lockForNumberingTx, prisma, retryOnUniqueViolation } from '../../db'
 import { HttpError, roundMoney } from '../../shared'
-import { loadClientSnapshot } from '../clients/clients.service'
+import { loadClientSnapshotTx } from '../clients/clients.service'
 import type { ClientSnapshot } from '../clients/clients.service'
 import type { createEstimateBody, estimateHeaderBody } from './estimates.schemas'
 import { UNITS } from './estimates.schemas'
@@ -15,7 +15,7 @@ export const REUSE_TEXT_FIELDS = ['introduction', 'notes', 'payment_terms', 'tim
 
 export type { ClientSnapshot }
 
-async function assertProjectReference(db: { query: PoolClient['query'] }, organizationId: string, projectId: string | null) {
+async function assertProjectReference(db: typeof prisma | Prisma.TransactionClient, organizationId: string, projectId: string | null) {
   if (!projectId) return
   const exists = await estimatesRepository.assertProjectExists(db, organizationId, projectId)
   if (!exists) throw new HttpError(400, 'Project does not exist')
@@ -91,7 +91,7 @@ export function finalizeItems(rawItems: RawEstimateItem[], pricingMethod: string
   })
 }
 
-export async function loadEstimate(organizationId: string, estimateId: string | number, db: { query: PoolClient['query'] } = pool) {
+export async function loadEstimate(organizationId: string, estimateId: string | number, db: typeof prisma | Prisma.TransactionClient = prisma) {
   const header = await estimatesRepository.selectEstimateHeaderById(organizationId, estimateId, db)
   if (!header) return null
   const items = await estimatesRepository.selectEstimateItemsByEstimateId(estimateId, db)
@@ -111,7 +111,7 @@ export async function listReuseText(organizationId: string, field: string, searc
 
 // Replaces all line items of an estimate and stores the backend-calculated totals
 async function saveItemsAndTotals(
-  client: PoolClient,
+  tx: Prisma.TransactionClient,
   estimateId: string | number,
   items: ItemInput[],
   discountType: string,
@@ -120,16 +120,16 @@ async function saveItemsAndTotals(
   lumpSumFee: number
 ) {
   const totals = computeTotals(items, discountType, discountValue, pricingMethod, lumpSumFee)
-  await estimatesRepository.deleteEstimateItems(client, estimateId)
+  await estimatesRepository.deleteEstimateItems(tx, estimateId)
   for (const [index, item] of items.entries()) {
-    await estimatesRepository.insertEstimateItem(client, estimateId, index, item)
+    await estimatesRepository.insertEstimateItem(tx, estimateId, index, item)
   }
-  await estimatesRepository.updateEstimateTotals(client, estimateId, totals)
+  await estimatesRepository.updateEstimateTotals(tx, estimateId, totals)
 }
 
 // The next free estimate number (within this company): the highest trailing number in this company's
 // existing estimate numbers, plus one.
-export async function nextEstimateNumber(organizationId: string, db: { query: PoolClient['query'] } = pool): Promise<string> {
+export async function nextEstimateNumber(organizationId: string, db: typeof prisma | Prisma.TransactionClient = prisma): Promise<string> {
   const rows = await estimatesRepository.selectAllEstimateNumbers(organizationId, db)
   let highest = 0
   for (const row of rows) {
@@ -148,7 +148,7 @@ export async function nextEstimateNumber(organizationId: string, db: { query: Po
 
 // The next free invoice number (within this company), used when an estimate is approved. Mirrors
 // nextEstimateNumber() above - no shared, cross-company DB sequence to race on.
-async function nextInvoiceNumber(organizationId: string, db: { query: PoolClient['query'] }): Promise<string> {
+async function nextInvoiceNumber(organizationId: string, db: typeof prisma | Prisma.TransactionClient): Promise<string> {
   const rows = await estimatesRepository.selectInvoiceNumbers(organizationId, db)
   let highest = 0
   for (const row of rows) {
@@ -173,17 +173,17 @@ async function nextInvoiceNumber(organizationId: string, db: { query: PoolClient
 export async function createEstimate(organizationId: string, header: EstimateHeader, items: ItemInput[], autoNumber: boolean) {
   return retryOnUniqueViolation(
     () =>
-      withTransaction(async (client) => {
-        await assertProjectReference(client, organizationId, header.project_id)
+      prisma.$transaction(async (tx) => {
+        await assertProjectReference(tx, organizationId, header.project_id)
         // A brand-new estimate always takes a fresh snapshot of the chosen client (if any)
-        const snapshot = await loadClientSnapshot(client, organizationId, header.client_id)
+        const snapshot = await loadClientSnapshotTx(tx, organizationId, header.client_id)
         let finalHeader = header
         if (autoNumber) {
-          await lockForNumbering(client, organizationId, 'estimate_number')
-          finalHeader = { ...header, estimate_number: await nextEstimateNumber(organizationId, client) }
+          await lockForNumberingTx(tx, organizationId, 'estimate_number')
+          finalHeader = { ...header, estimate_number: await nextEstimateNumber(organizationId, tx) }
         }
-        const id = await estimatesRepository.insertEstimate(client, organizationId, finalHeader, snapshot)
-        await saveItemsAndTotals(client, id, items, finalHeader.discount_type, finalHeader.discount_value, finalHeader.pricing_method, finalHeader.lump_sum_fee)
+        const id = await estimatesRepository.insertEstimate(tx, organizationId, finalHeader, snapshot)
+        await saveItemsAndTotals(tx, id, items, finalHeader.discount_type, finalHeader.discount_value, finalHeader.pricing_method, finalHeader.lump_sum_fee)
         return id
       }),
     autoNumber ? 5 : 1
@@ -191,8 +191,8 @@ export async function createEstimate(organizationId: string, header: EstimateHea
 }
 
 export async function updateEstimateById(organizationId: string, id: string, header: EstimateHeader, items: ItemInput[]) {
-  await withTransaction(async (client) => {
-    const current = await estimatesRepository.selectCurrentEstimateForUpdate(client, organizationId, id)
+  await prisma.$transaction(async (tx) => {
+    const current = await estimatesRepository.selectCurrentEstimateForUpdate(tx, organizationId, id)
     if (!current) throw new HttpError(404, 'Estimate not found')
     // An approved estimate has produced an invoice and a project; editing it must not rewrite them
     if (current.status === 'approved') {
@@ -200,20 +200,20 @@ export async function updateEstimateById(organizationId: string, id: string, hea
     }
     if (header.status === 'approved') throw new HttpError(400, 'Use the approve action to approve an estimate')
 
-    await assertProjectReference(client, organizationId, header.project_id)
+    await assertProjectReference(tx, organizationId, header.project_id)
     // Only a genuine change of client refreshes the snapshot; saving the same client again (e.g. after
     // editing items/discount) must not silently pull in whatever the client record looks like today.
     const clientChanged = String(current.client_id ?? '') !== String(header.client_id ?? '')
     const snapshot: ClientSnapshot = clientChanged
-      ? await loadClientSnapshot(client, organizationId, header.client_id)
+      ? await loadClientSnapshotTx(tx, organizationId, header.client_id)
       : {
           client_name: current.client_name,
           client_email: current.client_email,
           client_phone: current.client_phone,
           client_address: current.client_address,
         }
-    await estimatesRepository.updateEstimate(client, organizationId, id, header, snapshot)
-    await saveItemsAndTotals(client, id, items, header.discount_type, header.discount_value, header.pricing_method, header.lump_sum_fee)
+    await estimatesRepository.updateEstimate(tx, organizationId, id, header, snapshot)
+    await saveItemsAndTotals(tx, id, items, header.discount_type, header.discount_value, header.pricing_method, header.lump_sum_fee)
   })
 }
 
@@ -222,12 +222,12 @@ export async function updateEstimateById(organizationId: string, id: string, hea
 export async function approveEstimate(organizationId: string, estimateId: string) {
   return retryOnUniqueViolation(
     () =>
-      withTransaction(async (client) => {
+      prisma.$transaction(async (tx) => {
         // Lock the row so two simultaneous approvals of THIS estimate run one after the other
-        const locked = await estimatesRepository.lockEstimateForApproval(client, organizationId, estimateId)
+        const locked = await estimatesRepository.lockEstimateForApproval(tx, organizationId, estimateId)
         if (!locked) throw new HttpError(404, 'Estimate not found')
 
-        const existing = await estimatesRepository.selectInvoiceIdForEstimate(client, estimateId)
+        const existing = await estimatesRepository.selectInvoiceIdForEstimate(tx, estimateId)
         if (existing) {
           return { created: false }
         }
@@ -235,34 +235,34 @@ export async function approveEstimate(organizationId: string, estimateId: string
           throw new HttpError(400, 'A rejected estimate must be set back to Draft or Pending before it can be approved')
         }
 
-        const estimate = await loadEstimate(organizationId, estimateId, client)
+        // Never actually null: the row lock above already confirmed this id exists in this organization.
+        const estimate = (await loadEstimate(organizationId, estimateId, tx))!
         if (!estimate.client_id) throw new HttpError(400, 'Choose a customer before approving')
         if (estimate.items.length === 0) throw new HttpError(400, 'Add at least one item before approving')
 
-        const invoiceDate = await estimatesRepository.selectCurrentDate(client)
         // Two DIFFERENT estimates of the same company can be approved at the same moment, so the invoice
         // number - unlike the row lock above - needs its own per-company lock across all estimates.
-        await lockForNumbering(client, organizationId, 'invoice_number')
-        const number = await nextInvoiceNumber(organizationId, client)
+        await lockForNumberingTx(tx, organizationId, 'invoice_number')
+        const number = await nextInvoiceNumber(organizationId, tx)
 
-        const invoice = await estimatesRepository.insertInvoiceFromEstimate(client, organizationId, estimateId, number, estimate, INVOICE_PAYMENT_TERM_DAYS)
+        const invoice = await estimatesRepository.insertInvoiceFromEstimate(tx, organizationId, estimateId, number, estimate, INVOICE_PAYMENT_TERM_DAYS)
 
         // The invoice keeps its own copy of every line, so later changes never rewrite it
-        await estimatesRepository.copyEstimateItemsToInvoice(client, invoice.id, estimateId)
+        await estimatesRepository.copyEstimateItemsToInvoice(tx, invoice.id, estimateId)
 
         let projectId: string
         if (estimate.project_id) {
           // Existing project (e.g. Pending): confirm it with the approved amount. Its time entries and labor cost are untouched.
-          const linked = await estimatesRepository.lockProjectForApproval(client, organizationId, estimate.project_id)
+          const linked = await estimatesRepository.lockProjectForApproval(tx, organizationId, estimate.project_id)
           if (!linked) throw new HttpError(400, 'The linked project no longer exists')
           if (linked.source_estimate_id) throw new HttpError(400, 'The linked project already belongs to another estimate')
-          await estimatesRepository.confirmExistingProjectForEstimate(client, estimate.project_id, estimate.total, estimateId, invoice.id, estimate.project_location)
+          await estimatesRepository.confirmExistingProjectForEstimate(tx, estimate.project_id, estimate.total, estimateId, invoice.id, estimate.project_location)
           projectId = estimate.project_id
         } else {
-          projectId = await estimatesRepository.insertProjectFromEstimate(client, organizationId, estimate, estimateId, invoice.id)
+          projectId = await estimatesRepository.insertProjectFromEstimate(tx, organizationId, estimate, estimateId, invoice.id)
         }
 
-        await estimatesRepository.markEstimateApproved(client, estimateId, projectId)
+        await estimatesRepository.markEstimateApproved(tx, estimateId, projectId)
         return { created: true }
       }),
     5
@@ -277,15 +277,15 @@ export async function approveEstimate(organizationId: string, estimateId: string
 export async function duplicateEstimate(organizationId: string, estimateId: string) {
   return retryOnUniqueViolation(
     () =>
-      withTransaction(async (client) => {
-        const source = await loadEstimate(organizationId, estimateId, client)
+      prisma.$transaction(async (tx) => {
+        const source = await loadEstimate(organizationId, estimateId, tx)
         if (!source) throw new HttpError(404, 'Estimate not found')
 
         // The number is always auto-generated here (never typed by the admin), so it needs the same
         // per-company lock as createEstimate's auto-number path.
-        await lockForNumbering(client, organizationId, 'estimate_number')
-        const newNumber = await nextEstimateNumber(organizationId, client)
-        const today = await estimatesRepository.selectCurrentDate(client)
+        await lockForNumberingTx(tx, organizationId, 'estimate_number')
+        const newNumber = await nextEstimateNumber(organizationId, tx)
+        const today = await estimatesRepository.selectCurrentDate(tx)
 
         // Preserve the original validity duration (e.g. 14 days), not the original (possibly expired) dates
         let validUntil: string | null = null
@@ -293,13 +293,13 @@ export async function duplicateEstimate(organizationId: string, estimateId: stri
           const durationDays = Math.round(
             (new Date(`${source.valid_until}T00:00:00Z`).getTime() - new Date(`${source.estimate_date}T00:00:00Z`).getTime()) / 86400000
           )
-          validUntil = await estimatesRepository.selectDatePlusDays(client, durationDays)
+          validUntil = await estimatesRepository.selectDatePlusDays(tx, durationDays)
         }
 
-        const newId = await estimatesRepository.insertDuplicateEstimate(client, organizationId, newNumber, source, today, validUntil)
+        const newId = await estimatesRepository.insertDuplicateEstimate(tx, organizationId, newNumber, source, today, validUntil)
 
         for (const [index, item] of source.items.entries()) {
-          await estimatesRepository.insertEstimateItem(client, newId, index, item)
+          await estimatesRepository.insertEstimateItem(tx, newId, index, item)
         }
 
         const totals = computeTotals(
@@ -309,7 +309,7 @@ export async function duplicateEstimate(organizationId: string, estimateId: stri
           source.pricing_method,
           Number(source.lump_sum_fee)
         )
-        await estimatesRepository.updateEstimateTotals(client, newId, totals)
+        await estimatesRepository.updateEstimateTotals(tx, newId, totals)
 
         return newId
       }),
@@ -321,18 +321,18 @@ export async function duplicateEstimate(organizationId: string, estimateId: stri
 // it - those are important business records and must be removed deliberately (delete the project instead;
 // that already removes its invoice and source estimate together, see DELETE /api/projects/:projectId).
 export async function deleteEstimate(organizationId: string, id: string) {
-  await withTransaction(async (client) => {
-    const locked = await estimatesRepository.lockEstimateForDelete(client, organizationId, id)
+  await prisma.$transaction(async (tx) => {
+    const locked = await estimatesRepository.lockEstimateForDelete(tx, organizationId, id)
     if (!locked) throw new HttpError(404, 'Estimate not found')
 
-    const invoice = await estimatesRepository.selectInvoiceNumberForEstimate(client, id)
+    const invoice = await estimatesRepository.selectInvoiceNumberForEstimate(tx, id)
     if (invoice) {
       throw new HttpError(
         409,
         `This estimate was already converted to Invoice ${invoice.invoice_number} and cannot be deleted directly. Delete that invoice's project instead if you need to remove it entirely.`
       )
     }
-    const project = await estimatesRepository.selectProjectNameForEstimate(client, id)
+    const project = await estimatesRepository.selectProjectNameForEstimate(tx, id)
     if (project) {
       throw new HttpError(
         409,
@@ -341,6 +341,6 @@ export async function deleteEstimate(organizationId: string, id: string) {
     }
 
     // estimate_items and estimate_emails are removed automatically (ON DELETE CASCADE)
-    await estimatesRepository.deleteEstimateById(client, id)
+    await estimatesRepository.deleteEstimateById(tx, id)
   })
 }

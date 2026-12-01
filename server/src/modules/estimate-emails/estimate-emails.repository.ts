@@ -1,13 +1,29 @@
-import { pool } from '../../db'
-import type { PoolClient } from 'pg'
+import type { Prisma } from '../../generated/prisma/client'
+import { prisma } from '../../db'
 
-const EMAIL_HISTORY_SELECT = `
-  SELECT id, recipient, cc, subject, message, status, error, sent_by_email, sent_at
-  FROM estimate_emails WHERE estimate_id = $1 ORDER BY sent_at DESC, id DESC`
+const EMAIL_SELECT = {
+  id: true,
+  recipient: true,
+  cc: true,
+  subject: true,
+  message: true,
+  status: true,
+  error: true,
+  sent_by_email: true,
+  sent_at: true,
+} satisfies Prisma.estimate_emailsSelect
+
+function mapEmail(row: Prisma.estimate_emailsGetPayload<{ select: typeof EMAIL_SELECT }>) {
+  return { ...row, id: row.id.toString() }
+}
 
 export async function selectEstimateEmailHistory(estimateId: string) {
-  const result = await pool.query(EMAIL_HISTORY_SELECT, [estimateId])
-  return result.rows
+  const rows = await prisma.estimate_emails.findMany({
+    where: { estimate_id: BigInt(estimateId) },
+    select: EMAIL_SELECT,
+    orderBy: [{ sent_at: 'desc' }, { id: 'desc' }],
+  })
+  return rows.map(mapEmail)
 }
 
 export async function insertFailedEstimateEmail(
@@ -20,16 +36,24 @@ export async function insertFailedEstimateEmail(
   sentByUserId: string,
   sentByEmail: string
 ) {
-  await pool.query(
-    `INSERT INTO estimate_emails (estimate_id, recipient, cc, subject, message, status, error, sent_by_user_id, sent_by_email)
-     VALUES ($1, $2, $3, $4, $5, 'failed', $6, $7, $8)`,
-    [id, to, cc, subject, message, error, sentByUserId, sentByEmail]
-  )
+  await prisma.estimate_emails.create({
+    data: {
+      estimate_id: BigInt(id),
+      recipient: to,
+      cc,
+      subject,
+      message,
+      status: 'failed',
+      error,
+      sent_by_user_id: BigInt(sentByUserId),
+      sent_by_email: sentByEmail,
+    },
+  })
 }
 
-// Success: record it, and move Draft -> Pending (never auto-approve). Both happen together.
+// Success: record it, and move Draft -> Pending (never auto-approve). Both happen together, so this is
+// the one email-history insert of the three that still needs a real transaction.
 export async function insertSentEstimateEmailAndAdvanceStatus(
-  client: PoolClient,
   id: string,
   to: string,
   cc: string | null,
@@ -38,12 +62,21 @@ export async function insertSentEstimateEmailAndAdvanceStatus(
   sentByUserId: string,
   sentByEmail: string
 ) {
-  const inserted = await client.query(
-    `INSERT INTO estimate_emails (estimate_id, recipient, cc, subject, message, status, sent_by_user_id, sent_by_email)
-     VALUES ($1, $2, $3, $4, $5, 'sent', $6, $7)
-     RETURNING id, recipient, cc, subject, message, status, error, sent_by_email, sent_at`,
-    [id, to, cc, subject, message, sentByUserId, sentByEmail]
-  )
-  await client.query(`UPDATE estimates SET status = 'pending', updated_at = now() WHERE id = $1 AND status = 'draft'`, [id])
-  return inserted.rows[0]
+  return prisma.$transaction(async (tx) => {
+    const inserted = await tx.estimate_emails.create({
+      data: {
+        estimate_id: BigInt(id),
+        recipient: to,
+        cc,
+        subject,
+        message,
+        status: 'sent',
+        sent_by_user_id: BigInt(sentByUserId),
+        sent_by_email: sentByEmail,
+      },
+      select: EMAIL_SELECT,
+    })
+    await tx.estimates.updateMany({ where: { id: BigInt(id), status: 'draft' }, data: { status: 'pending', updated_at: new Date() } })
+    return mapEmail(inserted)
+  })
 }

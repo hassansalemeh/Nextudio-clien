@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
-import { pool } from '../../db'
+import type { Prisma } from '../../generated/prisma/client'
+import { pool, prisma } from '../../db'
 
 export async function selectClients(organizationId: string) {
   const result = await pool.query(
@@ -44,4 +45,13 @@ export async function updateClient(
 export async function selectClientSnapshotSource(db: { query: PoolClient['query'] }, organizationId: string, clientId: unknown) {
   const result = await db.query('SELECT name, email, phone, address FROM clients WHERE id = $1 AND organization_id = $2', [clientId, organizationId])
   return result.rows[0] ?? null
+}
+
+// Same as selectClientSnapshotSource, for a caller running inside a Prisma interactive transaction
+// (estimates/invoices, since TECH-06 step 3) instead of a raw PoolClient - never mix the two.
+export async function selectClientSnapshotSourceTx(tx: typeof prisma | Prisma.TransactionClient, organizationId: string, clientId: unknown) {
+  return tx.clients.findFirst({
+    where: { id: BigInt(clientId as string), organization_id: BigInt(organizationId) },
+    select: { name: true, email: true, phone: true, address: true },
+  })
 }

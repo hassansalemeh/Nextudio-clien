@@ -1,9 +1,9 @@
-import type { PoolClient } from 'pg'
 import type { z } from 'zod'
+import type { Prisma } from '../../generated/prisma/client'
 import { clientFundsInvoiceNumber } from '../../config'
-import { lockForNumbering, pool, retryOnUniqueViolation, withTransaction } from '../../db'
+import { lockForNumberingTx, prisma, retryOnUniqueViolation } from '../../db'
 import { HttpError, roundMoney } from '../../shared'
-import { loadClientSnapshot } from '../clients/clients.service'
+import { loadClientSnapshotTx } from '../clients/clients.service'
 import type { ClientSnapshot } from '../clients/clients.service'
 import { computeTotals } from '../estimates/estimates.service'
 import type { ItemInput } from '../estimates/estimates.service'
@@ -40,18 +40,18 @@ export async function loadInvoice(organizationId: string, invoiceId: string | nu
 type ClientFundsHeader = Omit<z.infer<typeof clientFundsHeaderShape>, 'invoice_number'> & { invoice_number: string }
 
 // The project must exist and belong to the chosen client (and to this company); its own location is used when none was typed in
-async function loadClientFundsProject(db: { query: PoolClient['query'] }, organizationId: string, clientId: string, projectId: string) {
+async function loadClientFundsProject(db: typeof prisma | Prisma.TransactionClient, organizationId: string, clientId: string, projectId: string) {
   const row = await invoicesRepository.selectProjectForClientFunds(db, organizationId, projectId)
   if (!row) throw new HttpError(400, 'Project does not exist')
   if (String(row.client_id) !== String(clientId)) {
     throw new HttpError(400, "That project does not belong to the selected client")
   }
-  return row as { id: string; client_id: string; location: string | null }
+  return row
 }
 
 // Per-company numbering: the highest trailing number already used by this company, plus one. Mirrors
 // estimates.service's nextEstimateNumber() - there is no shared, cross-company DB sequence to race on.
-export async function nextClientFundsInvoiceNumber(organizationId: string, db: { query: PoolClient['query'] } = pool): Promise<string> {
+export async function nextClientFundsInvoiceNumber(organizationId: string, db: typeof prisma | Prisma.TransactionClient = prisma): Promise<string> {
   const rows = await invoicesRepository.selectClientFundsInvoiceNumbers(organizationId, db)
   let highest = 0
   for (const row of rows) {
@@ -67,17 +67,17 @@ export async function nextClientFundsInvoiceNumber(organizationId: string, db: {
   }
 }
 
-async function saveClientFundsItemsAndTotals(client: PoolClient, invoiceId: string | number, items: ItemInput[], discountType: string, discountValue: number) {
+async function saveClientFundsItemsAndTotals(tx: Prisma.TransactionClient, invoiceId: string | number, items: ItemInput[], discountType: string, discountValue: number) {
   const totals = computeTotals(items, discountType, discountValue)
-  await invoicesRepository.deleteInvoiceItems(client, invoiceId)
+  await invoicesRepository.deleteInvoiceItems(tx, invoiceId)
   for (const [index, item] of items.entries()) {
-    await invoicesRepository.insertInvoiceItem(client, invoiceId, index, item)
+    await invoicesRepository.insertInvoiceItem(tx, invoiceId, index, item)
   }
-  await invoicesRepository.updateInvoiceTotals(client, invoiceId, totals)
+  await invoicesRepository.updateInvoiceTotals(tx, invoiceId, totals)
 }
 
-async function requireClientFundsInvoice(client: PoolClient, organizationId: string, invoiceId: string) {
-  const current = await invoicesRepository.selectInvoiceForUpdate(client, organizationId, invoiceId)
+async function requireClientFundsInvoice(tx: Prisma.TransactionClient, organizationId: string, invoiceId: string) {
+  const current = await invoicesRepository.selectInvoiceForUpdate(tx, organizationId, invoiceId)
   if (!current) throw new HttpError(404, 'Invoice not found')
   if (current.invoice_type !== 'client_funds') {
     throw new HttpError(400, 'Only a Client Funds invoice can be edited directly')
@@ -106,18 +106,18 @@ export async function createClientFundsInvoice(organizationId: string, body: z.i
 
   return retryOnUniqueViolation(
     () =>
-      withTransaction(async (client) => {
-        const project = await loadClientFundsProject(client, organizationId, header.client_id, header.project_id)
+      prisma.$transaction(async (tx) => {
+        const project = await loadClientFundsProject(tx, organizationId, header.client_id, header.project_id)
         const projectLocation = header.project_location ?? project.location
         // Created directly (not from an estimate), so it takes a fresh snapshot of the client right now
-        const snapshot = await loadClientSnapshot(client, organizationId, header.client_id)
+        const snapshot = await loadClientSnapshotTx(tx, organizationId, header.client_id)
         let finalHeader = header
         if (autoNumber) {
-          await lockForNumbering(client, organizationId, 'client_funds_invoice_number')
-          finalHeader = { ...header, invoice_number: await nextClientFundsInvoiceNumber(organizationId, client) }
+          await lockForNumberingTx(tx, organizationId, 'client_funds_invoice_number')
+          finalHeader = { ...header, invoice_number: await nextClientFundsInvoiceNumber(organizationId, tx) }
         }
-        const id = await invoicesRepository.insertClientFundsInvoice(client, organizationId, finalHeader, projectLocation, snapshot)
-        await saveClientFundsItemsAndTotals(client, id, items, finalHeader.discount_type, finalHeader.discount_value)
+        const id = await invoicesRepository.insertClientFundsInvoice(tx, organizationId, finalHeader, projectLocation, snapshot)
+        await saveClientFundsItemsAndTotals(tx, id, items, finalHeader.discount_type, finalHeader.discount_value)
         return id
       }),
     autoNumber ? 5 : 1
@@ -128,28 +128,28 @@ export async function updateClientFundsInvoiceById(organizationId: string, id: s
   const { items, ...header } = body
   computeTotals(items, header.discount_type, header.discount_value)
 
-  await withTransaction(async (client) => {
-    const current = await requireClientFundsInvoice(client, organizationId, id)
-    const project = await loadClientFundsProject(client, organizationId, header.client_id, header.project_id)
+  await prisma.$transaction(async (tx) => {
+    const current = await requireClientFundsInvoice(tx, organizationId, id)
+    const project = await loadClientFundsProject(tx, organizationId, header.client_id, header.project_id)
     const projectLocation = header.project_location ?? project.location
     // Only a genuine change of client refreshes the snapshot; re-saving the same client keeps it frozen
     const clientChanged = String(current.client_id ?? '') !== String(header.client_id ?? '')
-    const snapshot: ClientSnapshot = clientChanged ? await loadClientSnapshot(client, organizationId, header.client_id) : current
+    const snapshot: ClientSnapshot = clientChanged ? await loadClientSnapshotTx(tx, organizationId, header.client_id) : current
 
-    await invoicesRepository.updateClientFundsInvoice(client, organizationId, id, header, projectLocation, snapshot)
-    await saveClientFundsItemsAndTotals(client, id, items, header.discount_type, header.discount_value)
+    await invoicesRepository.updateClientFundsInvoice(tx, organizationId, id, header, projectLocation, snapshot)
+    await saveClientFundsItemsAndTotals(tx, id, items, header.discount_type, header.discount_value)
   })
 }
 
 // Narrow, Professional-Services-only operation: only the contract/signatures fields can change here.
 // Every financial field, the items, and the dates stay exactly as they were frozen at approval.
 export async function updateInvoiceContractById(organizationId: string, id: string, body: z.infer<typeof updateInvoiceContractBody>) {
-  await withTransaction(async (client) => {
-    const current = await invoicesRepository.selectInvoiceTypeForUpdate(client, organizationId, id)
+  await prisma.$transaction(async (tx) => {
+    const current = await invoicesRepository.selectInvoiceTypeForUpdate(tx, organizationId, id)
     if (!current) throw new HttpError(404, 'Invoice not found')
     if (current.invoice_type !== 'professional_services') {
       throw new HttpError(400, 'The Acceptance & Signatures contract only applies to a Professional Services invoice')
     }
-    await invoicesRepository.updateInvoiceContract(client, organizationId, id, body)
+    await invoicesRepository.updateInvoiceContract(tx, organizationId, id, body)
   })
 }
