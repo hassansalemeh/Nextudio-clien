@@ -8,11 +8,14 @@ import { pool, prisma } from '../../db'
 function bigintOrNull(value: bigint | null): string | null {
   return value === null ? null : value.toString()
 }
-function decimalOrNull(value: Prisma.Decimal | null): string | null {
-  return value === null ? null : value.toString()
+// Prisma.Decimal#toString() drops trailing zeros (1000.00 -> "1000"), unlike Postgres's numeric-to-text
+// cast or node-pg's own numeric parsing - toFixed(scale) matches each column's own fixed Decimal(_, scale):
+// total_fee/monthly_salary are Decimal(_, 2), hourly_rate is Decimal(_, 4).
+function decimalOrNull(value: Prisma.Decimal | null, scale: number): string | null {
+  return value === null ? null : value.toFixed(scale)
 }
-function decimalToString(value: Prisma.Decimal): string {
-  return value.toString()
+function decimalToString(value: Prisma.Decimal, scale: number): string {
+  return value.toFixed(scale)
 }
 // `to_char(date, 'YYYY-MM-DD')` on a DATE column: pg parses DATE as a UTC-midnight Date for the
 // stored calendar day, so slicing the ISO string reproduces the same text with no timezone math.
@@ -42,7 +45,7 @@ function mapProjectRow(row: Prisma.projectsGetPayload<{ select: typeof PROJECT_L
     name: row.name,
     description: row.description,
     location: row.location,
-    total_fee: decimalOrNull(row.total_fee),
+    total_fee: decimalOrNull(row.total_fee, 2),
     fee_status: row.fee_status,
     source_estimate_id: bigintOrNull(row.source_estimate_id),
     start_date: dateOnly(row.start_date),
@@ -126,8 +129,8 @@ export async function selectProjectEmployees(projectId: string) {
     full_name: row.full_name,
     position: row.position,
     kind: row.kind,
-    monthly_salary: decimalToString(row.monthly_salary),
-    hourly_rate: decimalOrNull(row.hourly_rate),
+    monthly_salary: decimalToString(row.monthly_salary, 2),
+    hourly_rate: decimalOrNull(row.hourly_rate, 4),
   }))
 }
 
