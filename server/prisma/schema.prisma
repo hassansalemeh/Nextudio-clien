@@ -587,10 +587,10 @@ model organizations {
   site_visits           site_visits[]
   suppliers             suppliers[]
   assistant_enabled Boolean   @default(false)
-  assistan_logs        assistant_logs[]
+  assistant_logs        assistant_logs[]
 }
 
-/// This model contains row level security and requires additional setup for 1igrations. Visit https://pris.ly/d/row-level-security for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model payment_revisions {
   id         BigInt   @id @default(autoincrement())
   payment_id BigInt
