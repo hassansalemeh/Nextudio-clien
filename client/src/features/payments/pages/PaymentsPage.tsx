@@ -9,6 +9,12 @@ import EmptyState from '../../../shared/components/EmptyState'
 import { useToast } from '../../../shared/components/Toast'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
+import PaymentReceiptSuccessPanel from '../../receipts/components/PaymentReceiptSuccessPanel'
+import ReceiptSignerFields from '../../receipts/components/ReceiptSignerFields'
+import SendReceiptEmailDialog from '../../receipts/components/SendReceiptEmailDialog'
+import { useRecordPaymentReceipt } from '../../receipts/hooks/useRecordPaymentReceipt'
+import { fetchClientsForReceipts } from '../../receipts/api'
+import type { Client } from '../../receipts/types'
 import { cancelPayment, fetchPaymentsAndInvoices, fetchProjectsForPayments, savePayment } from '../api'
 import type { InvoiceRow, Payment, Project } from '../types'
 
@@ -30,10 +36,13 @@ function PaymentsPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [projects, setProjects] = useState<Project[]>([])
+  const [clients, setClients] = useState<Client[]>([])
   const [invoices, setInvoices] = useState<InvoiceRow[]>([])
   const [payments, setPayments] = useState<Payment[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [receiptEmailOpen, setReceiptEmailOpen] = useState(false)
+  const paymentReceipt = useRecordPaymentReceipt()
 
   const [editing, setEditing] = useState<Payment | null>(null)
   const [formOpen, setFormOpen] = useState(Boolean(searchParams.get('project')))
@@ -68,7 +77,20 @@ function PaymentsPage() {
       .then((response) => (response.ok ? response.json() : Promise.reject()))
       .then((data: Project[]) => setProjects([...data].sort((a, b) => a.name.localeCompare(b.name))))
       .catch((err) => setLoadError(getErrorMessage(err, 'Could not load projects.')))
+    fetchClientsForReceipts()
+      .then(setClients)
+      .catch(() => undefined)
   }, [load])
+
+  // Prefills who the receipt's payment was received from with the selected project's own client -
+  // never overwrites something the admin already typed (see useRecordPaymentReceipt.prefillReceiver).
+  useEffect(() => {
+    const project = projects.find((p) => p.id === projectId)
+    if (!project) return
+    const client = clients.find((c) => c.id === project.client_id)
+    paymentReceipt.prefillReceiver(project.client_name, client?.email ?? null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, projects, clients])
 
   // The selected project's Professional Services invoice (a project has at most one), and what is still due on
   // it. Client Funds invoices are paid from the invoice's own page instead, so they're left out of this picker.
@@ -88,6 +110,7 @@ function PaymentsPage() {
     setReference('')
     setApplyToInvoice(true)
     setError('')
+    paymentReceipt.reset()
   }
 
   function startEdit(payment: Payment) {
@@ -140,21 +163,40 @@ function PaymentsPage() {
 
     setSaving(true)
     try {
-      await savePayment(editing ? editing.id : null, {
-        project_id: projectId,
-        // applied to the project's invoice, so the invoice's paid / due / status update by themselves
-        invoice_id: canApply && applyToInvoice ? invoice!.id : null,
-        payment_date: paymentDate,
-        amount: value,
-        reason,
-        method: method || null,
-        reference,
-      })
-      const message = editing ? 'Payment corrected.' : 'Payment recorded.'
-      setDone(message)
-      toast.success(message)
-      resetForm()
-      await load()
+      if (editing) {
+        // A correction of an existing payment, never a new one - it keeps using the plain payments
+        // endpoint and never creates a receipt (a payment with a receipt can't be corrected anyway).
+        await savePayment(editing.id, {
+          project_id: projectId,
+          invoice_id: canApply && applyToInvoice ? invoice!.id : null,
+          payment_date: paymentDate,
+          amount: value,
+          reason,
+          method: method || null,
+          reference,
+        })
+        setDone('Payment corrected.')
+        toast.success('Payment corrected.')
+        resetForm()
+        await load()
+      } else {
+        // Every new payment gets its receipt created in the same step.
+        const failure = await paymentReceipt.submit({
+          project_id: projectId,
+          invoice_id: canApply && applyToInvoice ? invoice!.id : null,
+          receipt_date: paymentDate,
+          amount: value,
+          reason,
+          method: method || null,
+          reference,
+        })
+        if (failure) {
+          setError(failure)
+          toast.error(failure)
+          return
+        }
+        await load()
+      }
     } catch (err) {
       const message = getErrorMessage(err, 'Could not save the payment.')
       setError(message)
@@ -182,9 +224,15 @@ function PaymentsPage() {
         </button>}
       />
 
-      {formOpen && <div className="card entry-panel" id="payment-entry">
+      {formOpen && !editing && paymentReceipt.createdReceipt ? (
+        <PaymentReceiptSuccessPanel
+          receipt={paymentReceipt.createdReceipt}
+          onSendEmail={() => setReceiptEmailOpen(true)}
+          onDone={resetForm}
+        />
+      ) : formOpen && <div className="card entry-panel" id="payment-entry">
         <h2>{editing ? 'Correct Payment' : 'Add Payment'}</h2>
-        <p className="empty-state">Record money received from a client against a project.</p>
+        <p className="empty-state">{editing ? 'Record money received from a client against a project.' : 'Recording a payment creates its receipt in the same step.'}</p>
         <form onSubmit={handleSubmit} noValidate>
           <div className="form-grid">
             <label className="form-field">
@@ -233,6 +281,22 @@ function PaymentsPage() {
               <input value={reference} onChange={(e) => setReference(e.target.value)} />
             </label>
           </div>
+
+          {!editing && (
+            <div className="form-grid">
+              <ReceiptSignerFields
+                signers={paymentReceipt.signers}
+                receiverName={paymentReceipt.receiverName}
+                setReceiverName={paymentReceipt.setReceiverName}
+                receiverEmail={paymentReceipt.receiverEmail}
+                setReceiverEmail={paymentReceipt.setReceiverEmail}
+                issuedBySignerId={paymentReceipt.issuedBySignerId}
+                setIssuedBySignerId={paymentReceipt.setIssuedBySignerId}
+                receivedBySignerId={paymentReceipt.receivedBySignerId}
+                setReceivedBySignerId={paymentReceipt.setReceivedBySignerId}
+              />
+            </div>
+          )}
 
           {invoice && (
             <label className="payment-apply">
@@ -358,6 +422,17 @@ function PaymentsPage() {
           confirmLabel="Cancel payment"
           onConfirm={handleCancelPayment}
           onClose={() => setCancelTarget(null)}
+        />
+      )}
+
+      {receiptEmailOpen && paymentReceipt.createdReceipt && (
+        <SendReceiptEmailDialog
+          receiptId={paymentReceipt.createdReceipt.id}
+          receiverEmail={paymentReceipt.receiverEmail || null}
+          receiverName={paymentReceipt.receiverName}
+          documentLanguage="en"
+          onClose={() => setReceiptEmailOpen(false)}
+          onSent={() => setReceiptEmailOpen(false)}
         />
       )}
     </>

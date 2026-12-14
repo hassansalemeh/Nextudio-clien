@@ -1,4 +1,4 @@
-export type Project = { id: string; name: string }
+export type Project = { id: string; name: string; client_id: string; client_name: string }
 export type InvoiceRow = { id: string; invoice_number: string; invoice_type: string; project_id: string | null; amount_due: number }
 export type Payment = {
   id: string

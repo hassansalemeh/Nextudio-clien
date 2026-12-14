@@ -36,20 +36,6 @@ export async function fetchInvoiceDisbursements(id: string): Promise<Disbursemen
   return response.json()
 }
 
-export async function recordInvoicePayment(input: {
-  project_id: string
-  invoice_id: string
-  payment_date: string
-  amount: number
-  reason: string
-  method: string | null
-  reference: string
-}): Promise<void> {
-  const response = await apiPost('/api/payments', input)
-  const body = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(body?.error || 'Could not record the payment.')
-}
-
 export async function addInvoiceDisbursement(
   invoiceId: string,
   input: { disbursement_date: string; payee: string; description: string | null; category: string | null; amount: number; reference: string | null }
