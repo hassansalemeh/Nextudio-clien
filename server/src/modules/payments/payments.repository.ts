@@ -92,9 +92,19 @@ export async function selectPaymentDateNotInFuture(tx: Prisma.TransactionClient,
 // Needs FOR UPDATE (so two simultaneous payments against the same invoice can't both pass the "not more
 // than the amount due" check against a stale total) - kept raw.
 export async function selectInvoiceForPaymentCheck(tx: Prisma.TransactionClient, organizationId: string, invoiceId: string, projectId: string) {
+  // The invoice must belong to this project. An invoice made by approving an estimate has no project_id of its own:
+  // its project points back to it through projects.source_invoice_id, so that link is accepted too.
   const rows = await tx.$queryRaw<{ id: bigint; total: Prisma.Decimal }[]>`
     SELECT invoices.id, invoices.total FROM invoices
-    WHERE invoices.id = ${BigInt(invoiceId)} AND invoices.project_id = ${BigInt(projectId)} AND invoices.organization_id = ${BigInt(organizationId)}
+    WHERE invoices.id = ${BigInt(invoiceId)} AND invoices.organization_id = ${BigInt(organizationId)}
+      AND (
+        invoices.project_id = ${BigInt(projectId)}
+        OR (invoices.project_id IS NULL AND EXISTS (
+          SELECT 1 FROM projects
+          WHERE projects.id = ${BigInt(projectId)}
+            AND projects.organization_id = ${BigInt(organizationId)}
+            AND projects.source_invoice_id = invoices.id))
+      )
     FOR UPDATE OF invoices`
   const row = rows[0]
   return row ? { id: row.id.toString(), total: decimalToString(row.total) } : null
