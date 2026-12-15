@@ -1,5 +1,8 @@
 import Spinner from '../../../shared/components/Spinner'
 import EmptyState from '../../../shared/components/EmptyState'
+import PaymentReceiptSuccessPanel from '../../receipts/components/PaymentReceiptSuccessPanel'
+import ReceiptSignerFields from '../../receipts/components/ReceiptSignerFields'
+import type { useRecordPaymentReceipt } from '../../receipts/hooks/useRecordPaymentReceipt'
 import { METHODS, METHOD_LABELS } from '../constants'
 import type { InvoiceDetail } from '../types'
 
@@ -19,6 +22,9 @@ type Props = {
   paymentError: string
   saving: boolean
   recordPayment: (event: React.FormEvent) => void
+  paymentReceipt: ReturnType<typeof useRecordPaymentReceipt>
+  onSendReceiptEmail: () => void
+  onDismissReceipt: () => void
 }
 
 function InvoicePaymentsCard({
@@ -37,6 +43,9 @@ function InvoicePaymentsCard({
   paymentError,
   saving,
   recordPayment,
+  paymentReceipt,
+  onSendReceiptEmail,
+  onDismissReceipt,
 }: Props) {
   return (
     <div className="card">
@@ -75,9 +84,14 @@ function InvoicePaymentsCard({
         </table>
       )}
 
-      {invoice.amount_due > 0 ? (
+      {paymentReceipt.createdReceipt ? (
+        <div style={{ marginTop: '1.25rem' }}>
+          <PaymentReceiptSuccessPanel receipt={paymentReceipt.createdReceipt} onSendEmail={onSendReceiptEmail} onDone={onDismissReceipt} />
+        </div>
+      ) : invoice.amount_due > 0 ? (
         <form onSubmit={recordPayment} noValidate style={{ marginTop: '1.25rem' }}>
           <h2>Record Payment</h2>
+          <p className="empty-state">Recording a payment creates its receipt in the same step.</p>
           <div className="form-grid">
             <label className="form-field">
               Payment Date
@@ -106,6 +120,17 @@ function InvoicePaymentsCard({
               Reference / Note (optional)
               <input value={reference} onChange={(e) => setReference(e.target.value)} />
             </label>
+            <ReceiptSignerFields
+              signers={paymentReceipt.signers}
+              receiverName={paymentReceipt.receiverName}
+              setReceiverName={paymentReceipt.setReceiverName}
+              receiverEmail={paymentReceipt.receiverEmail}
+              setReceiverEmail={paymentReceipt.setReceiverEmail}
+              issuedBySignerId={paymentReceipt.issuedBySignerId}
+              setIssuedBySignerId={paymentReceipt.setIssuedBySignerId}
+              receivedBySignerId={paymentReceipt.receivedBySignerId}
+              setReceivedBySignerId={paymentReceipt.setReceivedBySignerId}
+            />
           </div>
           <button type="submit" className="btn-primary" disabled={saving}>
             {saving && <Spinner />} Record Payment

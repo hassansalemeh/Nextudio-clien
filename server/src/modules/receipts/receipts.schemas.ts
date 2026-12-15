@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { DOCUMENT_LANGUAGES } from '../../shared/i18n/documentLabels'
 import { idString, isoDate, optionalEmail, optionalIdString, optionalText, text } from '../../shared'
+import { PAYMENT_METHODS } from '../payments/payments.schemas'
 
 export const receiptIdParams = z.object({ receiptId: idString('Receipt id') })
 
@@ -26,6 +27,11 @@ const receiptCoreBody = z.object({
   show_company_stamp: z.boolean({ error: 'show_company_stamp must be true or false' }).optional().default(true),
   document_language: z.enum(DOCUMENT_LANGUAGES, { error: `Document language must be one of: ${DOCUMENT_LANGUAGES.join(', ')}` }).optional().default('en'),
   payment_id: optionalIdString('payment_id'),
+  // Only used when payment_id is not given, i.e. when this receipt creates its own new payment - same
+  // rules as paymentBody's own invoice_id/method/reference.
+  invoice_id: optionalIdString('invoice_id'),
+  method: z.enum(PAYMENT_METHODS, { error: `Payment method must be one of: ${PAYMENT_METHODS.join(', ')}` }).nullable().optional().default(null),
+  reference: optionalText('Reference', { max: 500 }),
 })
 
 export const createReceiptBody = receiptCoreBody
