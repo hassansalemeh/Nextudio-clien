@@ -110,7 +110,7 @@ export async function selectEstimateHeaderById(organizationId: string, estimateI
 export async function selectEstimateItemsByEstimateId(estimateId: string | number, db: Db = prisma) {
   const rows = await db.estimate_items.findMany({
     where: { estimate_id: BigInt(estimateId) },
-    select: { id: true, position: true, name: true, description: true, quantity: true, unit: true, unit_price: true, amount: true },
+    select: { id: true, position: true, name: true, description: true, quantity: true, unit: true, unit_price: true, amount: true, is_free: true },
     orderBy: [{ position: 'asc' }, { id: 'asc' }],
   })
   return rows.map((row) => ({
@@ -122,6 +122,7 @@ export async function selectEstimateItemsByEstimateId(estimateId: string | numbe
     unit: row.unit,
     unit_price: decimalToString(row.unit_price),
     amount: decimalOrNull(row.amount),
+    is_free: row.is_free,
   }))
 }
 
@@ -183,10 +184,19 @@ export async function insertEstimateItem(
   // quantity/unit_price are `number` for a freshly-validated item, or the exact decimal string
   // duplicateEstimate re-inserts unchanged from the source estimate - Prisma's Decimal input accepts
   // either without a float round-trip.
-  item: { name: string; description: string | null; quantity: number | string; unit: string; unit_price: number | string }
+  item: { name: string; description: string | null; quantity: number | string; unit: string; unit_price: number | string; is_free?: boolean }
 ) {
   await tx.estimate_items.create({
-    data: { estimate_id: BigInt(estimateId), position, name: item.name, description: item.description, quantity: item.quantity, unit: item.unit, unit_price: item.unit_price },
+    data: {
+      estimate_id: BigInt(estimateId),
+      position,
+      name: item.name,
+      description: item.description,
+      quantity: item.quantity,
+      unit: item.unit,
+      unit_price: item.unit_price,
+      is_free: item.is_free ?? false,
+    },
   })
 }
 
@@ -387,7 +397,7 @@ export async function insertInvoiceFromEstimate(
 export async function copyEstimateItemsToInvoice(tx: Prisma.TransactionClient, invoiceId: string, estimateId: string) {
   const items = await tx.estimate_items.findMany({
     where: { estimate_id: BigInt(estimateId) },
-    select: { position: true, name: true, description: true, quantity: true, unit: true, unit_price: true },
+    select: { position: true, name: true, description: true, quantity: true, unit: true, unit_price: true, is_free: true },
     orderBy: [{ position: 'asc' }, { id: 'asc' }],
   })
   if (items.length === 0) return
@@ -400,6 +410,7 @@ export async function copyEstimateItemsToInvoice(tx: Prisma.TransactionClient, i
       quantity: item.quantity,
       unit: item.unit,
       unit_price: item.unit_price,
+      is_free: item.is_free,
     })),
   })
 }

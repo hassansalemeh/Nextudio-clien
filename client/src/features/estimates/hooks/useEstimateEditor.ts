@@ -49,7 +49,7 @@ function emptyForm() {
 }
 
 let nextKey = 1
-const newItem = (): ItemForm => ({ key: nextKey++, name: '', description: '', quantity: '1', unit: 'sqm', unit_price: '' })
+const newItem = (): ItemForm => ({ key: nextKey++, name: '', description: '', quantity: '1', unit: 'sqm', unit_price: '', is_free: false })
 
 // Everything the estimate editor page needs: form state, derived totals, and every handler the page's
 // sections call. Kept as one hook (rather than split further) because every piece of state here feeds the
@@ -133,7 +133,8 @@ export function useEstimateEditor() {
         description: item.description ?? '',
         quantity: String(Number(item.quantity)),
         unit: item.unit,
-        unit_price: String(Number(item.unit_price)),
+        unit_price: item.is_free ? '' : String(Number(item.unit_price)),
+        is_free: Boolean(item.is_free),
       }))
     )
     setLinks({
@@ -191,6 +192,14 @@ export function useEstimateEditor() {
     setItems((previous) => previous.map((item) => (item.key === key ? { ...item, [field]: value } : item)))
   }
 
+  // Ticking "Free" empties the price (it is disabled while free); unticking leaves the price for the admin to re-enter
+  const toggleItemFree = (key: number) => {
+    setSaved(false)
+    setItems((previous) =>
+      previous.map((item) => (item.key === key ? { ...item, is_free: !item.is_free, unit_price: item.is_free ? item.unit_price : '' } : item))
+    )
+  }
+
   const moveItem = (index: number, direction: -1 | 1) => {
     setSaved(false)
     setItems((previous) => {
@@ -214,7 +223,7 @@ export function useEstimateEditor() {
 
   // Live numbers while typing. The server recalculates the same totals when saving, and rejects anything inconsistent.
   const isLumpSum = form.pricing_method === 'lump_sum'
-  const lineAmount = (item: ItemForm) => round2((Number(item.quantity) || 0) * (Number(item.unit_price) || 0))
+  const lineAmount = (item: ItemForm) => (item.is_free ? 0 : round2((Number(item.quantity) || 0) * (Number(item.unit_price) || 0)))
   const itemsSubtotal = round2(items.reduce((sum, item) => sum + lineAmount(item), 0))
   // Lump Sum: the subtotal is only the lump sum fee - item quantity/unit price never feed it, even if a row still has them internally.
   const subtotal = isLumpSum ? round2(Number(form.lump_sum_fee) || 0) : itemsSubtotal
@@ -256,6 +265,7 @@ export function useEstimateEditor() {
       // Quantity/unit price aren't shown or required in Lump Sum mode; whatever is already stored is kept as-is.
       if (isLumpSum) continue
       if (!(Number(item.quantity) > 0)) return setError(`Item ${index + 1}: quantity must be greater than 0.`), null
+      if (item.is_free) continue
       if (item.unit_price === '' || Number(item.unit_price) < 0) return setError(`Item ${index + 1}: enter the unit price.`), null
     }
     if (isLumpSum && (form.lump_sum_fee === '' || Number(form.lump_sum_fee) < 0)) {
@@ -277,7 +287,8 @@ export function useEstimateEditor() {
           description: item.description,
           quantity: Number(item.quantity),
           unit: item.unit,
-          unit_price: Number(item.unit_price),
+          unit_price: item.is_free ? 0 : Number(item.unit_price),
+          is_free: item.is_free,
         })),
       })
       applyEstimate(estimate)
@@ -409,6 +420,7 @@ export function useEstimateEditor() {
     update,
     updateEstimateDate,
     updateItem,
+    toggleItemFree,
     moveItem,
     addItem,
     deleteItem,
