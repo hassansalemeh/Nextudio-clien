@@ -21,7 +21,7 @@ async function assertProjectReference(db: typeof prisma | Prisma.TransactionClie
   if (!exists) throw new HttpError(400, 'Project does not exist')
 }
 
-export type ItemInput = { name: string; description: string | null; quantity: number; unit: string; unit_price: number }
+export type ItemInput = { name: string; description: string | null; quantity: number; unit: string; unit_price: number; is_free?:boolean }
 type RawEstimateItem = z.infer<typeof createEstimateBody>['items'][number]
 // estimate_number is optional at the schema level (see estimates.schemas), but by the time a header reaches
 // these functions it is always a concrete string: updateEstimateBody's refine requires it for PUT, and the
@@ -59,7 +59,7 @@ export function computeTotals(
 export function finalizeItems(rawItems: RawEstimateItem[], pricingMethod: string = 'itemized'): ItemInput[] {
   return rawItems.map((item, index) => {
     const row = `Item ${index + 1}`
-    const { name, description: rawDescription, quantity, unit, unit_price } = item
+    const { name, description: rawDescription, quantity, unit, unit_price,is_free } = item
     // Descriptions keep their line breaks exactly as typed
     const description = typeof rawDescription === 'string' && rawDescription.trim() ? rawDescription : null
 
@@ -74,7 +74,7 @@ export function finalizeItems(rawItems: RawEstimateItem[], pricingMethod: string
         description,
         quantity: validQuantity ? quantity : 1,
         unit: typeof unit === 'string' && (UNITS as readonly string[]).includes(unit) ? unit : 'ls',
-        unit_price: validUnitPrice ? unit_price : 0,
+        unit_price: is_free ? 0 :   validUnitPrice ? unit_price : 0,
       }
     }
 
@@ -84,10 +84,13 @@ export function finalizeItems(rawItems: RawEstimateItem[], pricingMethod: string
     if (typeof unit !== 'string' || !(UNITS as readonly string[]).includes(unit)) {
       throw new HttpError(400, `${row}: unit must be one of ${UNITS.join(', ')}`)
     }
+        if (is_free) {
+      return { name, description, quantity, unit, unit_price: 0, is_free: true }
+    }
     if (typeof unit_price !== 'number' || !Number.isFinite(unit_price) || unit_price < 0) {
       throw new HttpError(400, `${row}: unit price must be 0 or more`)
     }
-    return { name, description, quantity, unit, unit_price }
+    return { name, description, quantity, unit, unit_price,is_free:false }
   })
 }
 

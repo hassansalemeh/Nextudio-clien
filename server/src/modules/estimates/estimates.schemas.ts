@@ -26,6 +26,7 @@ const estimateItemSchema = z.object({
   quantity: z.unknown().optional(),
   unit: z.unknown().optional(),
   unit_price: z.unknown().optional(),
+  is_free:z.boolean({error:'is_free must be true or false'}).optional().default(false),
 })
 
 export const estimateItemsField = z.array(estimateItemSchema).max(MAX_ITEMS, `An estimate can have at most ${MAX_ITEMS} items`).optional().default([])
@@ -83,3 +84,4 @@ export const updateEstimateBody = estimateHeaderBody.refine((data) => data.estim
   message: 'Estimate number is required',
   path: ['estimate_number'],
 })
+
