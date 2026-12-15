@@ -1,5 +1,5 @@
 import { apiDelete, apiGet, apiPost, apiPut } from '../../shared/api/client'
-import type { Client, EstimateListItem, NewClient, Project } from './types'
+import type { Client, EstimateListItem, Project } from './types'
 
 export async function fetchEstimates(): Promise<EstimateListItem[]> {
   const response = await apiGet('/api/estimates')
@@ -60,13 +60,6 @@ export async function duplicateEstimate(id: string): Promise<any> {
   const response = await apiPost(`/api/estimates/${id}/duplicate`)
   const body = await response.json().catch(() => null)
   if (!response.ok) throw new Error(body?.error || 'Could not duplicate the estimate.')
-  return body
-}
-
-export async function createClient(form: { name: string; contact_name: string; email: string; phone: string; address: string }): Promise<NewClient> {
-  const response = await apiPost('/api/clients', form)
-  const body = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(body?.error || 'Failed to create client')
   return body
 }
 

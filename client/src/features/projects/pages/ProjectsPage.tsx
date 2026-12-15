@@ -6,6 +6,7 @@ import { useToast } from '../../../shared/components/Toast'
 import { useAsyncAction } from '../../../shared/hooks/useAsyncAction'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { createProject, deleteProject as deleteProjectRequest, fetchClientsForProjects, fetchProjects, updateProject } from '../api'
+import CreateClientDialog from '../../clients/components/CreateClientDialog'
 import AddProjectForm from '../components/AddProjectForm'
 import ProjectsTable from '../components/ProjectsTable'
 import type { ProjectEdit } from '../components/ProjectsTable'
@@ -28,6 +29,7 @@ function ProjectsPage() {
   const [startDate, setStartDate] = useState('')
   const [status, setStatus] = useState('planning')
   const [formOpen, setFormOpen] = useState(false)
+  const [creatingClient, setCreatingClient] = useState(false)
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [edit, setEdit] = useState<ProjectEdit>({
@@ -66,6 +68,14 @@ function ProjectsPage() {
     loadProjects()
     loadClients()
   }, [])
+
+  // Created from the "+ New Client" modal without leaving the Add Project form: add it to the picker and
+  // select it immediately. Everything else already typed into the form is untouched.
+  function handleClientCreated(newClient: Client) {
+    setClients((previous) => [newClient, ...previous])
+    setClientId(newClient.id)
+    setCreatingClient(false)
+  }
 
   const [handleSubmit, submitting] = useAsyncAction(async (event: React.FormEvent) => {
     event.preventDefault()
@@ -168,6 +178,7 @@ function ProjectsPage() {
         clients={clients}
         clientId={clientId}
         setClientId={setClientId}
+        onCreateClient={() => setCreatingClient(true)}
         name={name}
         setName={setName}
         description={description}
@@ -201,6 +212,8 @@ function ProjectsPage() {
         setEditingId={setEditingId}
         setEdit={setEdit}
       />
+
+      {creatingClient && <CreateClientDialog onClose={() => setCreatingClient(false)} onCreated={handleClientCreated} />}
     </>
   )
 }

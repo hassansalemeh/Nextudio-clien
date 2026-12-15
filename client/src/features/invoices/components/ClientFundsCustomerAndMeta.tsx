@@ -6,6 +6,7 @@ type Props = {
   clients: ClientFundsClient[]
   pickingCustomer: boolean
   setPickingCustomer: (value: boolean) => void
+  setCreatingClient: (value: boolean) => void
   chooseClient: (clientId: string) => void
   contactName: string
   onContactNameChange: (value: string) => void
@@ -30,6 +31,7 @@ function ClientFundsCustomerAndMeta({
   clients,
   pickingCustomer,
   setPickingCustomer,
+  setCreatingClient,
   chooseClient,
   contactName,
   onContactNameChange,
@@ -79,24 +81,37 @@ function ClientFundsCustomerAndMeta({
             </select>
             <button type="button" className="doc-link" onClick={() => setPickingCustomer(false)}>
               Cancel
+            </button>{' '}
+            <button type="button" className="doc-link" onClick={() => setCreatingClient(true)}>
+              + New Client
             </button>
           </div>
         ) : (
-          <button type="button" className="doc-add-customer" onClick={() => setPickingCustomer(true)}>
-            <span className="doc-avatar" aria-hidden="true">
-              ◯
-            </span>
-            Add client
-          </button>
+          <div className="doc-customer">
+            <button type="button" className="doc-add-customer" onClick={() => setPickingCustomer(true)}>
+              <span className="doc-avatar" aria-hidden="true">
+                ◯
+              </span>
+              Add client
+            </button>
+            <button type="button" className="doc-link" onClick={() => setCreatingClient(true)}>
+              + New Client
+            </button>
+          </div>
         )}
         {client && pickingCustomer && (
-          <select className="doc-customer-picker" autoFocus value={client.id} onChange={(e) => chooseClient(e.target.value)}>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <>
+            <select className="doc-customer-picker" autoFocus value={client.id} onChange={(e) => chooseClient(e.target.value)}>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="doc-link" onClick={() => setCreatingClient(true)}>
+              + New Client
+            </button>
+          </>
         )}
       </div>
 
