@@ -34,6 +34,7 @@ function EstimateEditorPage() {
     update,
     updateEstimateDate,
     updateItem,
+    toggleItemFree,
     moveItem,
     addItem,
     deleteItem,
@@ -157,6 +158,7 @@ function EstimateEditorPage() {
             isLumpSum={isLumpSum}
             currency={form.currency}
             updateItem={updateItem}
+            toggleItemFree={toggleItemFree}
             moveItem={moveItem}
             deleteItem={deleteItem}
             addItem={addItem}

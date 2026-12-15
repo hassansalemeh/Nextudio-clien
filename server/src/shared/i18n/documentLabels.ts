@@ -37,6 +37,7 @@ export type DocumentLabels = {
   unit: string
   unitPrice: string
   amount: string
+  free: string
   subtotal: string
   lumpSumFee: string
   discount: string
@@ -103,6 +104,7 @@ const en: DocumentLabels = {
   unit: 'Unit',
   unitPrice: 'Unit Price',
   amount: 'Amount',
+  free: 'Free',
   subtotal: 'Subtotal',
   lumpSumFee: 'Lump Sum Fee',
   discount: 'Discount',
@@ -170,6 +172,7 @@ const fr: DocumentLabels = {
   unit: 'Unité',
   unitPrice: 'Prix unitaire',
   amount: 'Montant',
+  free: 'Gratuit',
   subtotal: 'Sous-total',
   lumpSumFee: 'Forfait global',
   discount: 'Remise',
@@ -237,6 +240,7 @@ const ar: DocumentLabels = {
   unit: 'الوحدة',
   unitPrice: 'سعر الوحدة',
   amount: 'المبلغ',
+  free: 'مجاني',
   subtotal: 'المجموع الفرعي',
   lumpSumFee: 'المبلغ الإجمالي المقطوع',
   discount: 'الخصم',

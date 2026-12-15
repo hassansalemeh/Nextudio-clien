@@ -60,7 +60,7 @@ export type InvoiceDetail = {
   paid: number
   amount_due: number
   status: string
-  items: { id: string; name: string; description: string | null; quantity: string; unit: string; unit_price: string; amount: string }[]
+  items: { id: string; name: string; description: string | null; quantity: string; unit: string; unit_price: string; amount: string; is_free: boolean }[]
   payments: {
     id: string
     payment_date: string
