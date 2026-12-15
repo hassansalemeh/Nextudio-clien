@@ -221,6 +221,7 @@ model estimate_items {
   amount      Decimal?  @default(dbgenerated("round((quantity * unit_price), 2)")) @db.Decimal(14, 2)
   unit        String    @default("sqm")
   estimates   estimates @relation(fields: [estimate_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  is_free     Boolean   @default(false)
 
   @@index([estimate_id, position], map: "estimate_items_estimate_id_idx")
 }
@@ -329,6 +330,7 @@ model invoice_items {
   unit_price  Decimal  @db.Decimal(14, 2)
   amount      Decimal? @default(dbgenerated("round((quantity * unit_price), 2)")) @db.Decimal(14, 2)
   invoices    invoices @relation(fields: [invoice_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  is_free     Boolean   @default(false)
 
   @@index([invoice_id, position], map: "invoice_items_invoice_id_idx")
 }
