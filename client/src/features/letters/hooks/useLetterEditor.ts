@@ -41,6 +41,7 @@ export function useLetterEditor() {
   const [projects, setProjects] = useState<Project[]>([])
   const [loading, setLoading] = useState(!isNew)
   const [pickingCustomer, setPickingCustomer] = useState(false)
+  const [creatingClient, setCreatingClient] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -125,6 +126,20 @@ export function useLetterEditor() {
     setPickingCustomer(false)
   }
 
+  // Created from the "+ New Client" modal without leaving the letter: add it to the picker and select it
+  // immediately. Everything else already typed into the letter is untouched.
+  function handleClientCreated(newClient: Client) {
+    setClients((previous) => [newClient, ...previous])
+    setSaved(false)
+    setForm((previous) => ({
+      ...previous,
+      client_id: newClient.id,
+      recipient_name: previous.recipient_name || newClient.contact_name || newClient.name || '',
+    }))
+    setPickingCustomer(false)
+    setCreatingClient(false)
+  }
+
   // Saves the letter; returns the saved letter, or null when something is wrong (the error is shown)
   async function save(): Promise<any | null> {
     setError('')
@@ -199,6 +214,8 @@ export function useLetterEditor() {
     loading,
     pickingCustomer,
     setPickingCustomer,
+    creatingClient,
+    setCreatingClient,
     error,
     saved,
     busy,
@@ -206,6 +223,7 @@ export function useLetterEditor() {
     useToWhomItMayConcern,
     client,
     chooseClient,
+    handleClientCreated,
     handleSave,
     handlePreview,
     handleDelete,

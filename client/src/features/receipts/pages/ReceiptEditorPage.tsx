@@ -1,6 +1,7 @@
 import CancelWithReasonDialog from '../../../shared/components/CancelWithReasonDialog'
 import PageHeader from '../../../shared/components/PageHeader'
 import PageLoader from '../../../shared/components/PageLoader'
+import CreateClientDialog from '../../clients/components/CreateClientDialog'
 import ReceiptActions from '../components/ReceiptActions'
 import ReceiptCustomerAndDetails from '../components/ReceiptCustomerAndDetails'
 import ReceiptSignaturePreview from '../components/ReceiptSignaturePreview'
@@ -27,6 +28,8 @@ function ReceiptEditorPage() {
     loading,
     pickingCustomer,
     setPickingCustomer,
+    creatingClient,
+    setCreatingClient,
     error,
     saved,
     busy,
@@ -35,6 +38,7 @@ function ReceiptEditorPage() {
     toggleShowCompanyStamp,
     client,
     chooseClient,
+    handleClientCreated,
     handleSave,
     handlePreview,
     applyReceipt,
@@ -88,6 +92,7 @@ function ReceiptEditorPage() {
           clients={clients}
           pickingCustomer={pickingCustomer}
           setPickingCustomer={setPickingCustomer}
+          setCreatingClient={setCreatingClient}
           chooseClient={chooseClient}
           formClientId={form.client_id}
           isNew={isNew}
@@ -150,6 +155,8 @@ function ReceiptEditorPage() {
           onClose={() => setCancelOpen(false)}
         />
       )}
+
+      {creatingClient && <CreateClientDialog onClose={() => setCreatingClient(false)} onCreated={handleClientCreated} />}
     </>
   )
 }

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import PageHeader from '../../../shared/components/PageHeader'
 import PageLoader from '../../../shared/components/PageLoader'
-import CreateClientDialog from '../components/CreateClientDialog'
+import CreateClientDialog from '../../clients/components/CreateClientDialog'
 import EstimateActions from '../components/EstimateActions'
 import EstimateCustomerAndMeta from '../components/EstimateCustomerAndMeta'
 import EstimateHeaderPanel from '../components/EstimateHeaderPanel'
