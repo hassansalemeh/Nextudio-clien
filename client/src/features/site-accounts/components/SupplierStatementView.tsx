@@ -33,10 +33,14 @@ function SupplierStatementView({ supplierId, onBack }: { supplierId: string; onB
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(today())
   const [note, setNote] = useState('')
+  // the site whose money pays it: preselected when the supplier works on one site only
+  const [paySite, setPaySite] = useState<string | null>(null)
   const [cancelTarget, setCancelTarget] = useState<StatementEntry | null>(null)
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const paySiteValue = paySite ?? (statement?.sites.length === 1 ? statement.sites[0].id : statement?.sites[0]?.id ?? '')
 
   const load = useCallback(async (forMonth: string) => {
     try {
@@ -59,7 +63,7 @@ function SupplierStatementView({ supplierId, onBack }: { supplierId: string; onB
     setError('')
     setBusy(true)
     try {
-      await recordPayment(supplierId, { amount: value, payment_date: date, note })
+      await recordPayment(supplierId, { amount: value, payment_date: date, note, project_id: paySiteValue || null })
       setPaying(false)
       setAmount('')
       setNote('')
@@ -157,6 +161,15 @@ function SupplierStatementView({ supplierId, onBack }: { supplierId: string; onB
               <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
             </label>
           </div>
+          {statement.sites.length > 0 && (
+            <label className={styles.field}>
+              Paid from which site's money?
+              <select value={paySiteValue} onChange={(e) => setPaySite(e.target.value)}>
+                {statement.sites.map((site) => <option key={site.id} value={site.id}>{site.name}</option>)}
+                <option value="">Not from a site's money</option>
+              </select>
+            </label>
+          )}
           <label className={styles.field}>
             Note (optional)
             <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="e.g. Second part, cash" />
@@ -232,6 +245,7 @@ function SupplierStatementView({ supplierId, onBack }: { supplierId: string; onB
                   {entry.kind === 'bill' ? (
                     <>
                       <span>Bill · {entry.project_name} · {entry.division_name}</span>
+                      {entry.note && <span className={styles.divisionNote}>{entry.note}</span>}
                       {entry.reference && <span className={styles.divisionNote}>No. {entry.reference}</span>}
                       {entry.has_file && (
                         <a className={styles.textButton} href={receiptFileUrl(entry.id)} target="_blank" rel="noreferrer">View the receipt</a>
@@ -239,7 +253,7 @@ function SupplierStatementView({ supplierId, onBack }: { supplierId: string; onB
                     </>
                   ) : (
                     <>
-                      <span>Payment{entry.with_bill ? ' · paid with the receipt' : ''}</span>
+                      <span>Payment{entry.project_name ? ` · from ${entry.project_name}` : ''}{entry.with_bill ? ' · paid with the receipt' : ''}</span>
                       {entry.note && <span className={styles.divisionNote}>{entry.note}</span>}
                     </>
                   )}

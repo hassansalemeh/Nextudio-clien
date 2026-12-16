@@ -11,3 +11,6 @@ server/src/generated/
 # deployment output and database backups (private)
 deploy/
 backups/
+
+# history files loaded with import-site-history: they hold a company's real figures
+server/imports/

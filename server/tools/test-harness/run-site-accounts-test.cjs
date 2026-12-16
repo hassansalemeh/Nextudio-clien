@@ -13,7 +13,9 @@
 //    body or a file over 10 MB is refused; the type is decided from the bytes, not the label.
 // 6. Accounts payable: what a supplier is owed = their bills - the payments made to them. Paid now /
 //    to pay later, payments in parts, the statement with its running balance, one month of it, cancelling.
-// 7. One company can never read or touch another company's sites, divisions, receipts or files, and an
+// 7. Money: accounts for the company's own money and for client money, each with a statement (money
+//    in, money out, balance), one month of it, the per-person totals, cancelling.
+// 8. One company can never read or touch another company's sites, divisions, receipts or files, and an
 //    Employee is refused everything.
 //
 // Usage (from the repo root):
@@ -462,10 +464,100 @@ async function main() {
     expectStatus('two companies can each have a supplier with the same name', await b.call('POST', '/api/site-accounts/suppliers', { name: 'Sabeh Beton' }), 201)
     record("company A's balance is untouched after all of that", (await statementOf(a, supplier.id)).supplier.owed === '7499.75')
 
+    // ---- the money of a site: client paid in, paid out, the company share, what is left ----
+    await a.call('POST', '/api/site-accounts/sites', { project_id: A.officeId })
+    const siteUrl = `/api/site-accounts/sites/${A.officeId}`
+    let sm = (await a.call('GET', siteUrl)).json
+    record('a new site starts with no money', sm.money.client_paid === '0.00' && sm.money.left === '0.00' && sm.entries.length === 0, JSON.stringify(sm.money))
+    expectStatus('site money needs an amount', await a.call('POST', `${siteUrl}/money`, { kind: 'client_in', amount: 0, entry_date: today }), 400)
+    expectStatus('only a client payment or the company share can be entered', await a.call('POST', `${siteUrl}/money`, { kind: 'other_out', amount: 5, entry_date: today }), 400)
+    expectStatus('site money dated in the future is refused', await a.call('POST', `${siteUrl}/money`, { kind: 'client_in', amount: 5, entry_date: '2999-01-01' }), 400, 'future')
+    expectStatus('site money for a project that is not a site is refused', await a.call('POST', '/api/site-accounts/sites/999999/money', { kind: 'client_in', amount: 5, entry_date: today }), 404)
+    expectStatus('the client pays in', await a.call('POST', `${siteUrl}/money`, { kind: 'client_in', amount: 10000, entry_date: today, note: 'first payment' }), 201)
+    const mason = (await a.call('POST', '/api/site-accounts/suppliers', { name: 'Site Money Mason' })).json
+    const officeBase = { project_id: A.officeId, division_id: concrete.id, expense_date: today }
+    await a.call('POST', '/api/site-accounts/expenses', { ...officeBase, supplier_id: mason.id, amount: 3000, payment: 'paid' })
+    await a.call('POST', '/api/site-accounts/expenses', { ...officeBase, amount: 500, payment: 'paid' })
+    await a.call('POST', '/api/site-accounts/expenses', { ...officeBase, supplier_id: mason.id, amount: 2000, payment: 'later' })
+    sm = (await a.call('GET', siteUrl)).json
+    record('paid receipts come out of the site money, a bill to pay later does not yet', sm.money.paid_out === '3500.00' && sm.money.left === '6500.00', JSON.stringify(sm.money))
+    expectStatus('a payment can name the site whose money pays it', await a.call('POST', `/api/site-accounts/suppliers/${mason.id}/payments`, { amount: 1200, payment_date: today, project_id: A.officeId }), 201)
+    expectStatus('a payment from a site that does not exist is refused', await a.call('POST', `/api/site-accounts/suppliers/${mason.id}/payments`, { amount: 1, payment_date: today, project_id: '999999' }), 400, 'Site does not exist')
+    expectStatus('a payment can also be from no site', await a.call('POST', `/api/site-accounts/suppliers/${mason.id}/payments`, { amount: 300, payment_date: today }), 201)
+    const share = await a.call('POST', `${siteUrl}/money`, { kind: 'to_company', amount: 1000, entry_date: today, note: '10%' })
+    sm = share.json
+    record('left = paid in - paid out - the company share', sm.money.client_paid === '10000.00' && sm.money.paid_out === '4700.00' && sm.money.company_share === '1000.00' && sm.money.left === '4300.00', JSON.stringify(sm.money))
+    const masonStatement = (await a.call('GET', `/api/site-accounts/suppliers/${mason.id}`)).json
+    record('the supplier statement says which site paid, and offers that site', masonStatement.sites.length === 1 && masonStatement.sites[0].id === A.officeId && masonStatement.entries.filter((x) => x.kind === 'payment' && x.project_name === 'Sites Test A Office Design').length === 2 && masonStatement.supplier.owed === '500.00', JSON.stringify([masonStatement.sites, masonStatement.supplier.owed]))
+    const officeInOverview = (await a.call('GET', '/api/site-accounts')).json.sites.find((x) => x.id === A.officeId)
+    record('the Sites page carries the same money for the site', officeInOverview.money.left === '4300.00' && officeInOverview.spent === '5500.00', JSON.stringify(officeInOverview.money))
+    let shares = (await a.call('GET', '/api/site-accounts/books')).json
+    record('the Money page lists the company share from each site', shares.site_share_total === '1000.00' && shares.site_shares.length === 1 && shares.site_shares[0].id === A.officeId, JSON.stringify(shares.site_shares))
+    const shareEntry = sm.entries.find((x) => x.kind === 'to_company')
+    expectStatus('a site money entry can be cancelled', await a.call('POST', `/api/site-accounts/site-money/${shareEntry.id}/cancel`, { reason: 'wrong month' }), 200)
+    expectStatus('it cannot be cancelled twice', await a.call('POST', `/api/site-accounts/site-money/${shareEntry.id}/cancel`, { reason: 'again' }), 400, 'already cancelled')
+    sm = (await a.call('GET', siteUrl)).json
+    record('a cancelled share goes back to the site', sm.money.company_share === '0.00' && sm.money.left === '5300.00' && sm.entries.length === 2, JSON.stringify(sm.money))
+    const divisionPage = (await a.call('GET', `${siteUrl}/divisions/${concrete.id}`)).json
+    record('a division card opens its receipts: when, to whom, how much', divisionPage.receipts.length === 3 && divisionPage.spent === '5500.00' && divisionPage.receipts.filter((x) => x.supplier_name === 'Site Money Mason').length === 2 && divisionPage.receipts.some((x) => x.supplier_name === null && x.amount === '500.00'), JSON.stringify(divisionPage.receipts.map((x) => [x.supplier_name, x.amount])))
+    expectStatus("company B cannot open company A's site money", await b.call('GET', siteUrl), 404)
+    expectStatus("company B cannot add to company A's site money", await b.call('POST', `${siteUrl}/money`, { kind: 'client_in', amount: 5, entry_date: today }), 404)
+    expectStatus("company B cannot cancel company A's site money", await b.call('POST', `/api/site-accounts/site-money/${sm.entries[0].id}/cancel`, { reason: 'x' }), 404)
+    expectStatus("company B cannot open company A's division receipts", await b.call('GET', `${siteUrl}/divisions/${concrete.id}`), 404)
+
+    // ---- Money: the company's own money and client money ----
+    let books = (await a.call('GET', '/api/site-accounts/books')).json
+    record('a company starts with no money accounts', books.company.length === 0 && books.client.length === 0 && books.company_balance === '0.00')
+    const safe = await a.call('POST', '/api/site-accounts/books', { name: 'Office safe', kind: 'company' })
+    expectStatus('a company money account can be added', safe, 201)
+    const safeId = safe.json.book.id
+    expectStatus('the same account name twice is refused', await a.call('POST', '/api/site-accounts/books', { name: ' office SAFE ', kind: 'client' }), 400, 'already exists')
+    expectStatus('an account needs a kind', await a.call('POST', '/api/site-accounts/books', { name: 'X' }), 400)
+    const wollo = await a.call('POST', '/api/site-accounts/books', { name: 'Wollo', kind: 'client', client_name: 'Kibish' })
+    const wolloId = wollo.json.book.id
+    record('a client account keeps whose money it is', wollo.json.book.kind === 'client' && wollo.json.book.client_name === 'Kibish')
+    const entry = (bookId, body) => a.call('POST', `/api/site-accounts/books/${bookId}/entries`, body)
+    expectStatus('an entry with no amount is refused', await entry(safeId, { direction: 'in', amount: 0, entry_date: today, description: 'x' }), 400)
+    expectStatus('an entry with no description is refused', await entry(safeId, { direction: 'in', amount: 5, entry_date: today, description: ' ' }), 400)
+    expectStatus('an entry with no direction is refused', await entry(safeId, { amount: 5, entry_date: today, description: 'x' }), 400)
+    expectStatus('an entry dated in the future is refused', await entry(safeId, { direction: 'in', amount: 5, entry_date: '2999-01-01', description: 'x' }), 400, 'future')
+    expectStatus('an entry in an account that does not exist is refused', await entry('999999', { direction: 'in', amount: 5, entry_date: today, description: 'x' }), 404)
+    await entry(safeId, { direction: 'in', amount: 1000, entry_date: '2026-01-10', description: 'In from a client' })
+    await entry(safeId, { direction: 'out', amount: 300.5, entry_date: '2026-01-20', description: 'Rent', category: 'Rent' })
+    await entry(safeId, { direction: 'out', amount: 200, entry_date: '2026-02-05', description: 'Salary', category: 'Reem' })
+    let book = (await entry(safeId, { direction: 'in', amount: 50, entry_date: '2026-02-06', description: 'Given back', category: 'Reem' })).json
+    record('the statement adds up money in, money out and the balance', book.book.money_in === '1050.00' && book.book.money_out === '500.50' && book.book.balance === '549.50', JSON.stringify(book.book))
+    record('every line carries the balance after it', book.entries.map((x) => x.balance).join() === '1000.00,699.50,499.50,549.50', book.entries.map((x) => x.balance).join())
+    record('paid to each = what went out to them less what came back', JSON.stringify(book.paid_to) === JSON.stringify([{ name: 'Rent', paid: '300.50' }, { name: 'Reem', paid: '150.00' }]), JSON.stringify(book.paid_to))
+    const feb = (await a.call('GET', `/api/site-accounts/books/${safeId}?month=2026-02`)).json
+    record('one month: balance brought in, that month only, balance carried out', feb.opening_balance === '699.50' && feb.entries.length === 2 && feb.closing_balance === '549.50' && feb.months.join() === '2026-02,2026-01', JSON.stringify([feb.opening_balance, feb.closing_balance, feb.months]))
+    const rent = book.entries.find((x) => x.description === 'Rent')
+    expectStatus('cancelling an entry needs a reason', await a.call('POST', `/api/site-accounts/book-entries/${rent.id}/cancel`, {}), 400)
+    expectStatus('an entry can be cancelled', await a.call('POST', `/api/site-accounts/book-entries/${rent.id}/cancel`, { reason: 'entered twice' }), 200)
+    expectStatus('an entry cannot be cancelled twice', await a.call('POST', `/api/site-accounts/book-entries/${rent.id}/cancel`, { reason: 'again' }), 400, 'already cancelled')
+    book = (await a.call('GET', `/api/site-accounts/books/${safeId}`)).json
+    record('a cancelled entry stays listed but stops counting', book.entries.length === 4 && book.book.balance === '850.00' && book.entries.find((x) => x.id === rent.id).cancel_reason === 'entered twice' && !book.paid_to.some((x) => x.name === 'Rent'), JSON.stringify(book.book))
+    await entry(wolloId, { direction: 'in', amount: 12000, entry_date: '2026-01-05', description: 'Down payment' })
+    await entry(wolloId, { direction: 'out', amount: 145, entry_date: '2026-01-05', description: 'Bank fees', category: 'Bank fees' })
+    books = (await a.call('GET', '/api/site-accounts/books')).json
+    record('company money and client money are totalled apart', books.company_balance === '850.00' && books.client_balance === '11855.00' && books.company.length === 1 && books.client.length === 1, JSON.stringify([books.company_balance, books.client_balance]))
+    const bBooks = (await b.call('GET', '/api/site-accounts/books')).json
+    record("company B sees none of company A's accounts", bBooks.company.length === 0 && bBooks.client.length === 0)
+    expectStatus("company B cannot open company A's statement", await b.call('GET', `/api/site-accounts/books/${safeId}`), 404)
+    expectStatus("company B cannot add an entry to company A's account", await b.call('POST', `/api/site-accounts/books/${safeId}/entries`, { direction: 'in', amount: 5, entry_date: today, description: 'x' }), 404)
+    expectStatus("company B cannot cancel company A's entry", await b.call('POST', `/api/site-accounts/book-entries/${book.entries[0].id}/cancel`, { reason: 'x' }), 404)
+    expectStatus('two companies can each have an account with the same name', await b.call('POST', '/api/site-accounts/books', { name: 'Office safe', kind: 'company' }), 201)
+    record("company A's balance is untouched after all of that", (await a.call('GET', `/api/site-accounts/books/${safeId}`)).json.book.balance === '850.00')
+
     const e = makeClient(baseUrl)
     record('employee logs in', (await e.login(EMPLOYEE_EMAIL, EMPLOYEE_PASSWORD)).status === 200)
     expectStatus('an employee cannot open Site Accounts', await e.call('GET', '/api/site-accounts'), 403)
     expectStatus('an employee cannot see what suppliers are owed', await e.call('GET', '/api/site-accounts/suppliers'), 403)
+    expectStatus('an employee cannot open the money of a site', await e.call('GET', `/api/site-accounts/sites/${A.officeId}`), 403)
+    expectStatus('an employee cannot open division receipts', await e.call('GET', `/api/site-accounts/sites/${A.officeId}/divisions/${concrete.id}`), 403)
+    expectStatus('an employee cannot see the money accounts', await e.call('GET', '/api/site-accounts/books'), 403)
+    expectStatus('an employee cannot open a statement', await e.call('GET', `/api/site-accounts/books/${safeId}`), 403)
+    expectStatus('an employee cannot add a money entry', await e.call('POST', `/api/site-accounts/books/${safeId}/entries`, { direction: 'in', amount: 5, entry_date: today, description: 'x' }), 403)
     expectStatus('an employee cannot record a payment', await e.call('POST', `/api/site-accounts/suppliers/${supplier.id}/payments`, { amount: 1, payment_date: today }), 403)
     expectStatus('an employee cannot save a receipt', await e.call('POST', '/api/site-accounts/expenses', { ...base }), 403)
     expectStatus('an employee cannot upload a file', await e.upload(`${fileUrl}?name=x.jpg`, JPEG, 'image/jpeg'), 403)

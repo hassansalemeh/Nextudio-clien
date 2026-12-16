@@ -8,22 +8,31 @@ const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' 
 
 // One division of a site: what it is, what was spent on it, and how big it is next to the site's
 // biggest division (the bar), so the heavy ones stand out at a glance.
-function DivisionTile({ division, largest, justAdded }: { division: DivisionTotal; largest: number; justAdded: boolean }) {
+function DivisionTile({ division, largest, justAdded, onOpen }: { division: DivisionTotal; largest: number; justAdded: boolean; onOpen: () => void }) {
   const spent = Number(division.spent)
   const share = largest > 0 ? Math.max((spent / largest) * 100, 3) : 0
   return (
-    <div className={styles.division + (justAdded ? ` ${styles.divisionNew}` : '')}>
+    <button type="button" className={`${styles.division} ${styles.divisionButton}` + (justAdded ? ` ${styles.divisionNew}` : '')} onClick={onOpen} aria-label={`${division.name}: open its receipts`}>
       <span className={styles.divisionName}>{division.name}</span>
       <span className={styles.divisionAmount}>{usd.format(spent)}</span>
       <span className={styles.bar} aria-hidden="true"><span style={{ width: `${share}%` }} /></span>
-      <span className={styles.divisionNote}>{division.receipts} {division.receipts === 1 ? 'receipt' : 'receipts'}</span>
-    </div>
+      <span className={styles.divisionNote}>{division.receipts} {division.receipts === 1 ? 'receipt' : 'receipts'} · open</span>
+    </button>
   )
 }
 
-type SectionProps = { site: Site; addedDivisionId: string | null; busy: boolean; onRemove: (site: Site) => void }
+type SectionProps = {
+  site: Site
+  companyName: string
+  addedDivisionId: string | null
+  busy: boolean
+  onRemove: (site: Site) => void
+  onOpenSite: (siteId: string) => void
+  onOpenDivision: (siteId: string, divisionId: string) => void
+}
 
-function SiteSection({ site, addedDivisionId, busy, onRemove }: SectionProps) {
+function SiteSection({ site, companyName, addedDivisionId, busy, onRemove, onOpenSite, onOpenDivision }: SectionProps) {
+  const money = site.money
   const largest = Number(site.divisions[0]?.spent ?? 0) // the server sends them biggest first
   const sectionId = `site-${site.id}`
   return (
@@ -32,15 +41,24 @@ function SiteSection({ site, addedDivisionId, busy, onRemove }: SectionProps) {
         <div>
           <h2 id={`${sectionId}-title`} className={styles.siteName}>{site.name}</h2>
           <span className={styles.divisionNote}>{site.client_name}</span>
+          <button type="button" className={styles.textButton} onClick={() => onOpenSite(site.id)}>Client payments and {companyName}'s share</button>
         </div>
         <dl className={styles.facts}>
           <div>
-            <dt>Spent</dt>
+            <dt>Client paid in</dt>
+            <dd>{usd.format(Number(money?.client_paid ?? 0))}</dd>
+          </div>
+          <div>
+            <dt>Costs ({site.receipts} {site.receipts === 1 ? 'receipt' : 'receipts'})</dt>
             <dd>{usd.format(Number(site.spent))}</dd>
           </div>
           <div>
-            <dt>Receipts</dt>
-            <dd>{site.receipts}</dd>
+            <dt>For {companyName}</dt>
+            <dd>{usd.format(Number(money?.company_share ?? 0))}</dd>
+          </div>
+          <div className={Number(money?.left ?? 0) < 0 ? styles.owed : styles.settled}>
+            <dt>Left for the site</dt>
+            <dd>{usd.format(Number(money?.left ?? 0))}</dd>
           </div>
         </dl>
       </div>
@@ -53,7 +71,7 @@ function SiteSection({ site, addedDivisionId, busy, onRemove }: SectionProps) {
       ) : (
         <div className={styles.divisions}>
           {site.divisions.map((division) => (
-            <DivisionTile key={division.id} division={division} largest={largest} justAdded={division.id === addedDivisionId} />
+            <DivisionTile key={division.id} division={division} largest={largest} justAdded={division.id === addedDivisionId} onOpen={() => onOpenDivision(site.id, division.id)} />
           ))}
         </div>
       )}
@@ -63,7 +81,7 @@ function SiteSection({ site, addedDivisionId, busy, onRemove }: SectionProps) {
 
 // The Sites page of the space: one section per construction site (a project marked as one), each
 // showing its divisions and what was spent on them.
-function SitesView() {
+function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string) => void; onOpenDivision: (siteId: string, divisionId: string) => void }) {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
@@ -118,7 +136,7 @@ function SitesView() {
         <div className={styles.intro}>
           <div>
             <h1 className={styles.title}>Site Accounts</h1>
-            <p className={styles.lead}>Every construction site, with its divisions and what was spent on each.</p>
+            <p className={styles.lead}>Every construction site: what the client paid in, what it cost by division, and what is left. Press a division to see its receipts.</p>
           </div>
           {sites.length > 0 && (
             <button type="button" className={styles.scan} onClick={() => { setSaved(null); setActionError(''); setScanning(true) }}>
@@ -182,6 +200,9 @@ function SitesView() {
           <SiteSection
             key={site.id}
             site={site}
+            companyName={overview?.company_name ?? 'the company'}
+            onOpenSite={onOpenSite}
+            onOpenDivision={onOpenDivision}
             busy={busy}
             addedDivisionId={saved?.receipt.project_id === site.id ? saved.receipt.division_id : null}
             onRemove={(target) => changeSites(() => removeSite(target.id), 'Could not remove the site.')}

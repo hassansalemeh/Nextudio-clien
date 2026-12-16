@@ -6,6 +6,10 @@ import { Role, sendError } from '../../shared'
 import { MAX_RECEIPT_FILE_BYTES, RECEIPT_UPLOAD_TYPES } from './site-accounts.files'
 import {
   addSiteBody,
+  bookBody,
+  bookEntryBody,
+  bookEntryIdParams,
+  bookIdParams,
   cancelBody,
   divisionBody,
   expenseBody,
@@ -14,10 +18,15 @@ import {
   paymentBody,
   paymentIdParams,
   projectIdParams,
+  siteDivisionParams,
+  siteMoneyBody,
+  siteMoneyEntryIdParams,
   statementQuery,
   supplierBody,
   supplierIdParams,
 } from './site-accounts.schemas'
+import { addSiteMoney, cancelSiteMoney, loadDivisionReceipts, loadSiteMoney } from './site-money.service'
+import { addBookEntry, cancelBookEntry, createBook, listBooks, loadBookStatement } from './money-books.service'
 import {
   addSite,
   cancelExpense,
@@ -183,6 +192,90 @@ export function registerSiteAccountsRoutes(app: Express) {
       res.json({ ok: true })
     } catch (err) {
       sendError(res, err, 'Failed to cancel the payment')
+    }
+  })
+
+  // ---- the Money page: the company's own money, and money held for clients ----
+
+  // Every account with what went in, what went out and its balance; company and client money apart
+  app.get('/api/site-accounts/books', allow(Role.Admin), siteAccountsEnabled, async (req, res) => {
+    try {
+      res.json(await listBooks(organizationIdOf(req)))
+    } catch (err) {
+      sendError(res, err, 'Failed to load the accounts')
+    }
+  })
+
+  app.post('/api/site-accounts/books', allow(Role.Admin), siteAccountsEnabled, validate({ body: bookBody }), async (req, res) => {
+    try {
+      res.status(201).json(await createBook(organizationIdOf(req), req.body))
+    } catch (err) {
+      sendError(res, err, 'Failed to add the account', 'An account with this name already exists')
+    }
+  })
+
+  // An account's statement: the whole history, or one month with ?month=YYYY-MM
+  app.get('/api/site-accounts/books/:bookId', allow(Role.Admin), siteAccountsEnabled, validate({ params: bookIdParams, query: statementQuery }), async (req, res) => {
+    try {
+      const { month } = req.query as unknown as { month: string | null }
+      res.json(await loadBookStatement(organizationIdOf(req), req.params.bookId, month))
+    } catch (err) {
+      sendError(res, err, 'Failed to load the statement')
+    }
+  })
+
+  // Money that came into an account, or went out of it
+  app.post('/api/site-accounts/books/:bookId/entries', allow(Role.Admin), siteAccountsEnabled, validate({ params: bookIdParams, body: bookEntryBody }), async (req, res) => {
+    try {
+      res.status(201).json(await addBookEntry(organizationIdOf(req), req.params.bookId, req.body, req.user!.id))
+    } catch (err) {
+      sendError(res, err, 'Failed to save the entry')
+    }
+  })
+
+  app.post('/api/site-accounts/book-entries/:entryId/cancel', allow(Role.Admin), siteAccountsEnabled, validate({ params: bookEntryIdParams, body: cancelBody }), async (req, res) => {
+    try {
+      await cancelBookEntry(organizationIdOf(req), req.params.entryId, req.body.reason, req.user!.id)
+      res.json({ ok: true })
+    } catch (err) {
+      sendError(res, err, 'Failed to cancel the entry')
+    }
+  })
+
+  // ---- the money of a site: client paid in, paid out, the company share, what is left ----
+
+  app.get('/api/site-accounts/sites/:projectId', allow(Role.Admin), siteAccountsEnabled, validate({ params: projectIdParams }), async (req, res) => {
+    try {
+      res.json(await loadSiteMoney(organizationIdOf(req), req.params.projectId))
+    } catch (err) {
+      sendError(res, err, 'Failed to load the site')
+    }
+  })
+
+  // Money the client paid in for the site, or the company's share taken out of it
+  app.post('/api/site-accounts/sites/:projectId/money', allow(Role.Admin), siteAccountsEnabled, validate({ params: projectIdParams, body: siteMoneyBody }), async (req, res) => {
+    try {
+      res.status(201).json(await addSiteMoney(organizationIdOf(req), req.params.projectId, req.body, req.user!.id))
+    } catch (err) {
+      sendError(res, err, 'Failed to save the entry')
+    }
+  })
+
+  app.post('/api/site-accounts/site-money/:entryId/cancel', allow(Role.Admin), siteAccountsEnabled, validate({ params: siteMoneyEntryIdParams, body: cancelBody }), async (req, res) => {
+    try {
+      await cancelSiteMoney(organizationIdOf(req), req.params.entryId, req.body.reason, req.user!.id)
+      res.json({ ok: true })
+    } catch (err) {
+      sendError(res, err, 'Failed to cancel the entry')
+    }
+  })
+
+  // What opens when a division card is pressed: every receipt under that division of that site
+  app.get('/api/site-accounts/sites/:projectId/divisions/:divisionId', allow(Role.Admin), siteAccountsEnabled, validate({ params: siteDivisionParams }), async (req, res) => {
+    try {
+      res.json(await loadDivisionReceipts(organizationIdOf(req), req.params.projectId, req.params.divisionId))
+    } catch (err) {
+      sendError(res, err, 'Failed to load the receipts')
     }
   })
 }

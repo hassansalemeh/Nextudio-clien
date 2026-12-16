@@ -1007,3 +1007,34 @@
     animation: none;
   }
 }
+
+/* Money page: the "Paid to each" tiles are a list */
+ul.divisions {
+  padding: 0;
+  list-style: none;
+}
+
+/* A division card that opens its receipts */
+.divisionButton {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.divisionButton:hover {
+  border-color: rgba(127, 199, 179, 0.6);
+  background: rgba(8, 18, 16, 0.8);
+}
+
+.divisionButton:focus-visible {
+  outline: 2px solid #c8f0e2;
+  outline-offset: 2px;
+}
+
+ul.divisions > li {
+  display: flex;
+  min-width: 0;
+}

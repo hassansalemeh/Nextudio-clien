@@ -2,7 +2,10 @@
 export type DivisionTotal = { id: string; name: string; spent: string; receipts: number }
 
 // A construction site: a project that was marked as one
-export type Site = { id: string; name: string; client_name: string; spent: string; receipts: number; divisions: DivisionTotal[] }
+// The money of a site: it is run with the client's money. left = paid in - paid out - the company's share
+export type SiteMoney = { client_paid: string; paid_in: string; paid_out: string; company_share: string; left: string }
+
+export type Site = { id: string; name: string; client_name: string; spent: string; receipts: number; divisions: DivisionTotal[]; money: SiteMoney | null }
 
 export type DivisionOption = { id: string; name: string }
 export type ProjectOption = { id: string; name: string; client_name: string }
@@ -10,7 +13,7 @@ export type ProjectOption = { id: string; name: string; client_name: string }
 export type SupplierOption = { id: string; name: string; trade: string | null }
 
 // Everything the Sites page shows, as the server sends it
-export type Overview = { sites: Site[]; divisions: DivisionOption[]; suppliers: SupplierOption[]; available_projects: ProjectOption[] }
+export type Overview = { sites: Site[]; divisions: DivisionOption[]; suppliers: SupplierOption[]; available_projects: ProjectOption[]; company_name: string }
 
 // 'paid': the money was handed over with the receipt. 'later': a bill, added to what the supplier is owed.
 export type PaymentChoice = 'paid' | 'later'
@@ -44,7 +47,79 @@ export type Statement = {
   supplier: { id: string; name: string; trade: string | null; phone: string | null; billed: string; paid: string; owed: string }
   month: string | null
   months: string[]
+  // the sites this supplier has bills on: a payment to them comes out of one of these
+  sites: { id: string; name: string }[]
   opening_balance: string
   closing_balance: string
   entries: StatementEntry[]
 }
+
+// ---- the Money page ----
+
+// 'company': the company's own money. 'client': money a client handed over for their project.
+export type BookKind = 'company' | 'client'
+export type Book = { id: string; name: string; kind: BookKind; client_name: string | null; money_in: string; money_out: string; balance: string; entries: number }
+export type BookList = {
+  company: Book[]
+  client: Book[]
+  company_balance: string
+  client_balance: string
+  company_name: string
+  // what the company earned from each site it runs (its share of the site's money)
+  site_shares: { id: string; name: string; client_name: string; share: string }[]
+  site_share_total: string
+}
+
+export type BookEntry = {
+  id: string
+  direction: 'in' | 'out'
+  amount: string
+  // empty for a loaded line whose original sheet had no date
+  date: string | null
+  description: string
+  category: string | null
+  cancelled_at: string | null
+  cancel_reason: string | null
+  balance: string
+}
+
+export type BookStatement = {
+  book: { id: string; name: string; kind: BookKind; client_name: string | null; money_in: string; money_out: string; balance: string }
+  month: string | null
+  months: string[]
+  undated_entries: number
+  opening_balance: string
+  closing_balance: string
+  entries: BookEntry[]
+  // what went out to each person or purpose, less what came back from them
+  paid_to: { name: string; paid: string }[]
+}
+
+// ---- the money of one site, and the receipts behind a division card ----
+
+export type SiteMoneyEntry = {
+  id: string
+  kind: 'client_in' | 'to_company' | 'from_company' | 'other_in' | 'other_out'
+  label: string
+  direction: 'in' | 'out'
+  amount: string
+  date: string
+  note: string | null
+  cancelled_at: string | null
+  cancel_reason: string | null
+}
+export type SiteMoneyPage = { site: { id: string; name: string; client_name: string }; company_name: string; money: SiteMoney; entries: SiteMoneyEntry[] }
+
+export type DivisionReceipt = {
+  id: string
+  date: string
+  amount: string
+  supplier_id: string | null
+  supplier_name: string | null
+  reference: string | null
+  note: string | null
+  cancelled_at: string | null
+  cancel_reason: string | null
+  has_file: boolean
+}
+export type DivisionReceipts = { site: { id: string; name: string; client_name: string }; division: { id: string; name: string }; spent: string; receipts: DivisionReceipt[] }

@@ -4,6 +4,7 @@ import { HttpError, roundMoney } from '../../shared'
 import { MAX_RECEIPT_FILE_BYTES, cleanFileName, detectReceiptMimeType } from './site-accounts.files'
 import type { expenseBody, paymentBody, supplierBody } from './site-accounts.schemas'
 import * as repository from './site-accounts.repository'
+import * as siteMoney from './site-money.repository'
 
 // Site Accounts: each construction site with its divisions and what was spent on each. One receipt =
 // one row in site_expenses, filed under one site (a project marked as a construction site) and one
@@ -13,13 +14,16 @@ type Division = { id: string; name: string; spent: string; receipts: number }
 
 // Everything the page shows, in one request
 export async function loadOverview(organizationId: string) {
-  const [sites, spending, divisions, availableProjects, suppliers] = await Promise.all([
+  const [sites, spending, divisions, availableProjects, suppliers, moneyTotals, companyName] = await Promise.all([
     repository.selectSites(organizationId),
     repository.selectSpendingBySiteAndDivision(organizationId),
     repository.selectDivisions(organizationId),
     repository.selectProjectsNotSites(organizationId),
     repository.selectSupplierOptions(organizationId),
+    siteMoney.selectSiteMoneyTotals(organizationId),
+    siteMoney.selectCompanyName(organizationId),
   ])
+  const moneyBySite = new Map(moneyTotals.map((row) => [row.project_id, row]))
   const bySite = new Map<string, Division[]>()
   for (const row of spending) {
     const list = bySite.get(row.project_id) ?? []
@@ -35,8 +39,10 @@ export async function loadOverview(organizationId: string) {
         spent: siteDivisions.reduce((sum, division) => sum + Number(division.spent), 0).toFixed(2),
         receipts: siteDivisions.reduce((sum, division) => sum + division.receipts, 0),
         divisions: siteDivisions,
+        money: moneyBySite.get(site.id) ?? null,
       }
     }),
+    company_name: companyName,
     divisions,
     suppliers,
     available_projects: availableProjects,
@@ -94,7 +100,7 @@ export async function createExpense(organizationId: string, body: z.infer<typeof
     // Paid on the spot to a known supplier: the bill and its payment are recorded together, so the
     // supplier's statement shows both and nothing is left owed.
     if (body.payment === 'paid' && body.supplier_id !== null) {
-      await repository.insertPayment(tx, organizationId, { supplier_id: body.supplier_id, amount, payment_date: body.expense_date, note: null, site_expense_id: expense.id }, userId)
+      await repository.insertPayment(tx, organizationId, { supplier_id: body.supplier_id, amount, payment_date: body.expense_date, note: null, site_expense_id: expense.id, project_id: body.project_id }, userId)
     }
     return expense
   })
@@ -141,7 +147,7 @@ export async function listSuppliers(organizationId: string) {
 export async function loadSupplierStatement(organizationId: string, supplierId: string, month: string | null) {
   const supplier = await repository.selectSupplier(prisma, organizationId, supplierId)
   if (!supplier) throw new HttpError(404, 'Supplier not found')
-  const all = await repository.selectSupplierEntries(organizationId, supplierId)
+  const [all, sites] = await Promise.all([repository.selectSupplierEntries(organizationId, supplierId), siteMoney.selectSupplierSites(organizationId, supplierId)])
 
   let balance = 0
   let billed = 0
@@ -171,6 +177,8 @@ export async function loadSupplierStatement(organizationId: string, supplierId: 
     supplier: { ...supplier, billed: billed.toFixed(2), paid: paid.toFixed(2), owed: balance.toFixed(2) },
     month,
     months,
+    // the sites this supplier has bills on: a payment to them comes out of one of these
+    sites,
     opening_balance: opening,
     closing_balance: closing,
     entries: inMonth,
@@ -184,7 +192,8 @@ export async function recordPayment(organizationId: string, supplierId: string, 
     if (!(await repository.selectDateNotInFuture(tx, body.payment_date))) throw new HttpError(400, 'The date cannot be in the future')
     const supplier = await repository.selectSupplier(tx, organizationId, supplierId)
     if (!supplier) throw new HttpError(404, 'Supplier not found')
-    await repository.insertPayment(tx, organizationId, { supplier_id: supplierId, amount, payment_date: body.payment_date, note: body.note, site_expense_id: null }, userId)
+    if (body.project_id !== null && !(await siteMoney.selectSite(tx, organizationId, body.project_id))) throw new HttpError(400, 'Site does not exist')
+    await repository.insertPayment(tx, organizationId, { supplier_id: supplierId, amount, payment_date: body.payment_date, note: body.note, site_expense_id: null, project_id: body.project_id }, userId)
   })
   return loadSupplierStatement(organizationId, supplierId, null)
 }

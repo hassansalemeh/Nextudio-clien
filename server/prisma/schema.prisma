@@ -12,32 +12,36 @@ datasource db {
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 /// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
 model app_users {
-  id                                                                BigInt                     @id @default(autoincrement())
-  email                                                             String
-  password_hash                                                     String
-  role                                                              String
-  employee_id                                                       BigInt?                    @unique
-  created_at                                                        DateTime                   @default(now()) @db.Timestamptz(6)
-  employees                                                         employees?                 @relation(fields: [employee_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
-  auth_sessions                                                     auth_sessions[]
-  day_off_requests                                                  day_off_requests[]
-  document_signers                                                  document_signers[]
-  estimate_emails                                                   estimate_emails[]
-  invoice_disbursements                                             invoice_disbursements[]
-  invoice_emails                                                    invoice_emails[]
-  letter_emails                                                     letter_emails[]
-  money_movement_revisions                                          money_movement_revisions[]
-  money_movements                                                   money_movements[]
-  organization_members                                              organization_members[]
-  organization_stamps                                               organization_stamps[]
-  payments                                                          payments[]
-  receipt_emails                                                    receipt_emails[]
-  receipts                                                          receipts[]
-  site_expenses_site_expenses_cancelled_byToapp_users               site_expenses[]            @relation("site_expenses_cancelled_byToapp_users")
-  site_expenses_site_expenses_created_by_user_idToapp_users         site_expenses[]            @relation("site_expenses_created_by_user_idToapp_users")
-  site_visits                                                       site_visits[]
-  supplier_payments_supplier_payments_cancelled_byToapp_users       supplier_payments[]        @relation("supplier_payments_cancelled_byToapp_users")
-  supplier_payments_supplier_payments_created_by_user_idToapp_users supplier_payments[]        @relation("supplier_payments_created_by_user_idToapp_users")
+  id                                                                      BigInt                     @id @default(autoincrement())
+  email                                                                   String
+  password_hash                                                           String
+  role                                                                    String
+  employee_id                                                             BigInt?                    @unique
+  created_at                                                              DateTime                   @default(now()) @db.Timestamptz(6)
+  account_book_entries_account_book_entries_cancelled_byToapp_users       account_book_entries[]     @relation("account_book_entries_cancelled_byToapp_users")
+  account_book_entries_account_book_entries_created_by_user_idToapp_users account_book_entries[]     @relation("account_book_entries_created_by_user_idToapp_users")
+  employees                                                               employees?                 @relation(fields: [employee_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  auth_sessions                                                           auth_sessions[]
+  day_off_requests                                                        day_off_requests[]
+  document_signers                                                        document_signers[]
+  estimate_emails                                                         estimate_emails[]
+  invoice_disbursements                                                   invoice_disbursements[]
+  invoice_emails                                                          invoice_emails[]
+  letter_emails                                                           letter_emails[]
+  money_movement_revisions                                                money_movement_revisions[]
+  money_movements                                                         money_movements[]
+  organization_members                                                    organization_members[]
+  organization_stamps                                                     organization_stamps[]
+  payments                                                                payments[]
+  receipt_emails                                                          receipt_emails[]
+  receipts                                                                receipts[]
+  site_expenses_site_expenses_cancelled_byToapp_users                     site_expenses[]            @relation("site_expenses_cancelled_byToapp_users")
+  site_expenses_site_expenses_created_by_user_idToapp_users               site_expenses[]            @relation("site_expenses_created_by_user_idToapp_users")
+  site_money_entries_site_money_entries_cancelled_byToapp_users           site_money_entries[]       @relation("site_money_entries_cancelled_byToapp_users")
+  site_money_entries_site_money_entries_created_by_user_idToapp_users     site_money_entries[]       @relation("site_money_entries_created_by_user_idToapp_users")
+  site_visits                                                             site_visits[]
+  supplier_payments_supplier_payments_cancelled_byToapp_users             supplier_payments[]        @relation("supplier_payments_cancelled_byToapp_users")
+  supplier_payments_supplier_payments_created_by_user_idToapp_users       supplier_payments[]        @relation("supplier_payments_created_by_user_idToapp_users")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -555,6 +559,8 @@ model organizations {
   name                  String
   created_at            DateTime                @default(now()) @db.Timestamptz(6)
   site_accounts_enabled Boolean                 @default(false)
+  account_book_entries  account_book_entries[]
+  account_books         account_books[]
   auth_sessions         auth_sessions[]
   categories            categories[]
   clients               clients[]
@@ -578,6 +584,7 @@ model organizations {
   site_divisions        site_divisions[]
   site_expense_files    site_expense_files[]
   site_expenses         site_expenses[]
+  site_money_entries    site_money_entries[]
   site_visits           site_visits[]
   supplier_payments     supplier_payments[]
   suppliers             suppliers[]
@@ -735,8 +742,10 @@ model projects {
   invoices_projects_source_invoice_idToinvoices                        invoices?               @relation("projects_source_invoice_idToinvoices", fields: [source_invoice_id], references: [id], onUpdate: NoAction)
   receipts                                                             receipts[]
   site_expenses                                                        site_expenses[]
+  site_money_entries                                                   site_money_entries[]
   site_visits                                                          site_visits[]
   supplier_agreements                                                  supplier_agreements[]
+  supplier_payments                                                    supplier_payments[]
   time_entries                                                         time_entries[]
   work_assignments                                                     work_assignments[]
   work_entries                                                         work_entries[]
@@ -985,6 +994,8 @@ model site_expenses {
   cancelled_by                                          BigInt?
   cancel_reason                                         String?
   supplier_id                                           BigInt?
+  note                                                  String?
+  import_batch                                          String?
   site_expense_files                                    site_expense_files?
   app_users_site_expenses_cancelled_byToapp_users       app_users?          @relation("site_expenses_cancelled_byToapp_users", fields: [cancelled_by], references: [id], onUpdate: NoAction)
   app_users_site_expenses_created_by_user_idToapp_users app_users?          @relation("site_expenses_created_by_user_idToapp_users", fields: [created_by_user_id], references: [id], onUpdate: NoAction)
@@ -997,6 +1008,7 @@ model site_expenses {
   @@index([organization_id, project_id, division_id], map: "site_expenses_org_project_idx")
   @@index([organization_id, expense_date(sort: Desc), id(sort: Desc)], map: "site_expenses_date_idx")
   @@index([organization_id, supplier_id], map: "site_expenses_supplier_idx", where: raw("(supplier_id IS NOT NULL)"))
+  @@index([import_batch], where: raw("(import_batch IS NOT NULL)"))
 }
 
 model site_expense_files {
@@ -1026,11 +1038,85 @@ model supplier_payments {
   cancelled_at                                              DateTime?      @db.Timestamptz(6)
   cancelled_by                                              BigInt?
   cancel_reason                                             String?
+  import_batch                                              String?
+  project_id                                                BigInt?
   app_users_supplier_payments_cancelled_byToapp_users       app_users?     @relation("supplier_payments_cancelled_byToapp_users", fields: [cancelled_by], references: [id], onUpdate: NoAction)
   app_users_supplier_payments_created_by_user_idToapp_users app_users?     @relation("supplier_payments_created_by_user_idToapp_users", fields: [created_by_user_id], references: [id], onUpdate: NoAction)
   organizations                                             organizations  @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
+  projects                                                  projects?      @relation(fields: [organization_id, project_id], references: [organization_id, id], onUpdate: NoAction, map: "supplier_payments_project_fk")
   site_expenses                                             site_expenses? @relation(fields: [site_expense_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
   suppliers                                                 suppliers      @relation(fields: [organization_id, supplier_id], references: [organization_id, id], onUpdate: NoAction, map: "supplier_payments_supplier_fk")
 
   @@index([organization_id, supplier_id, payment_date], map: "supplier_payments_supplier_idx")
+  @@index([import_batch], where: raw("(import_batch IS NOT NULL)"))
+  @@index([organization_id, project_id], map: "supplier_payments_project_idx", where: raw("(project_id IS NOT NULL)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model account_book_entries {
+  id                                                           BigInt        @id @default(autoincrement())
+  organization_id                                              BigInt
+  book_id                                                      BigInt
+  direction                                                    String
+  amount                                                       Decimal       @db.Decimal(14, 2)
+  entry_date                                                   DateTime?     @db.Date
+  description                                                  String
+  category                                                     String?
+  position                                                     Int?
+  import_batch                                                 String?
+  created_by_user_id                                           BigInt?
+  created_at                                                   DateTime      @default(now()) @db.Timestamptz(6)
+  cancelled_at                                                 DateTime?     @db.Timestamptz(6)
+  cancelled_by                                                 BigInt?
+  cancel_reason                                                String?
+  account_books                                                account_books @relation(fields: [organization_id, book_id], references: [organization_id, id], onUpdate: NoAction, map: "account_book_entries_book_fk")
+  app_users_account_book_entries_cancelled_byToapp_users       app_users?    @relation("account_book_entries_cancelled_byToapp_users", fields: [cancelled_by], references: [id], onUpdate: NoAction)
+  app_users_account_book_entries_created_by_user_idToapp_users app_users?    @relation("account_book_entries_created_by_user_idToapp_users", fields: [created_by_user_id], references: [id], onUpdate: NoAction)
+  organizations                                                organizations @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
+
+  @@index([organization_id, book_id, entry_date], map: "account_book_entries_book_idx")
+  @@index([import_batch], where: raw("(import_batch IS NOT NULL)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model account_books {
+  id                   BigInt                 @id @default(autoincrement())
+  organization_id      BigInt
+  name                 String
+  kind                 String
+  client_name          String?
+  is_active            Boolean                @default(true)
+  created_at           DateTime               @default(now()) @db.Timestamptz(6)
+  account_book_entries account_book_entries[]
+  organizations        organizations          @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
+
+  @@unique([organization_id, id], map: "account_books_org_id_key")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model site_money_entries {
+  id                                                         BigInt        @id @default(autoincrement())
+  organization_id                                            BigInt
+  project_id                                                 BigInt
+  kind                                                       String
+  amount                                                     Decimal       @db.Decimal(14, 2)
+  entry_date                                                 DateTime      @db.Date
+  note                                                       String?
+  import_batch                                               String?
+  created_by_user_id                                         BigInt?
+  created_at                                                 DateTime      @default(now()) @db.Timestamptz(6)
+  cancelled_at                                               DateTime?     @db.Timestamptz(6)
+  cancelled_by                                               BigInt?
+  cancel_reason                                              String?
+  app_users_site_money_entries_cancelled_byToapp_users       app_users?    @relation("site_money_entries_cancelled_byToapp_users", fields: [cancelled_by], references: [id], onUpdate: NoAction)
+  app_users_site_money_entries_created_by_user_idToapp_users app_users?    @relation("site_money_entries_created_by_user_idToapp_users", fields: [created_by_user_id], references: [id], onUpdate: NoAction)
+  organizations                                              organizations @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
+  projects                                                   projects      @relation(fields: [organization_id, project_id], references: [organization_id, id], onUpdate: NoAction, map: "site_money_entries_project_fk")
+
+  @@index([import_batch], where: raw("(import_batch IS NOT NULL)"))
+  @@index([organization_id, project_id, entry_date], map: "site_money_entries_project_idx")
 }

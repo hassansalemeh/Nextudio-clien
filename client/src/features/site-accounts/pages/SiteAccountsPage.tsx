@@ -1,5 +1,9 @@
 import { useLocation, useNavigate } from 'react-router-dom'
 import { circleNavigate } from '../circleTransition'
+import BookStatementView from '../components/BookStatementView'
+import DivisionReceiptsView from '../components/DivisionReceiptsView'
+import MoneyView from '../components/MoneyView'
+import SiteMoneyView from '../components/SiteMoneyView'
 import SitesView from '../components/SitesView'
 import SupplierStatementView from '../components/SupplierStatementView'
 import SuppliersView from '../components/SuppliersView'
@@ -7,17 +11,23 @@ import styles from '../SiteAccounts.module.css'
 
 const SITES_PATH = '/site-accounts'
 const SUPPLIERS_PATH = '/site-accounts/suppliers'
+const MONEY_PATH = '/site-accounts/money'
 
 // The Site Accounts space: a separate, full-screen place (no sidebar, its own look) reached from the
-// management app through the circle transition. It has its own two pages - Sites (each construction
-// site with its divisions) and Suppliers (what each one is owed) - chosen from the address, so the
-// browser's Back button and a refresh both land where they should.
+// management app through the circle transition. It has its own pages - Sites (each construction site
+// with its divisions), Suppliers (what each one is owed) and Money (the company's own money, and money
+// held for clients) - chosen from the address, so the browser's Back button and a refresh both land
+// where they should.
 function SiteAccountsPage() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
 
   const supplierMatch = pathname.match(/^\/site-accounts\/suppliers\/(\d+)\/?$/)
   const onSuppliers = pathname.startsWith(SUPPLIERS_PATH)
+  const bookMatch = pathname.match(/^\/site-accounts\/money\/(\d+)\/?$/)
+  const onMoney = pathname.startsWith(MONEY_PATH)
+  const siteMatch = pathname.match(/^\/site-accounts\/sites\/(\d+)\/?$/)
+  const divisionMatch = pathname.match(/^\/site-accounts\/sites\/(\d+)\/divisions\/(\d+)\/?$/)
 
   function goBack(event: React.MouseEvent<HTMLButtonElement>) {
     // opened with the keyboard there is no click position: use the middle of the button
@@ -34,8 +44,9 @@ function SiteAccountsPage() {
           <span className={styles.brandNote}>Construction sites and their expenses</span>
         </div>
         <nav className={styles.tabs} aria-label="Site Accounts pages">
-          <button type="button" aria-current={!onSuppliers ? 'page' : undefined} onClick={() => navigate(SITES_PATH)}>Sites</button>
+          <button type="button" aria-current={!onSuppliers && !onMoney ? 'page' : undefined} onClick={() => navigate(SITES_PATH)}>Sites</button>
           <button type="button" aria-current={onSuppliers ? 'page' : undefined} onClick={() => navigate(SUPPLIERS_PATH)}>Suppliers</button>
+          <button type="button" aria-current={onMoney ? 'page' : undefined} onClick={() => navigate(MONEY_PATH)}>Money</button>
         </nav>
         <button type="button" className={styles.back} onClick={goBack}>
           <span aria-hidden="true">←</span> Back to Control
@@ -48,8 +59,16 @@ function SiteAccountsPage() {
           <SupplierStatementView key={supplierMatch[1]} supplierId={supplierMatch[1]} onBack={() => navigate(SUPPLIERS_PATH)} />
         ) : onSuppliers ? (
           <SuppliersView onOpen={(supplierId) => navigate(`${SUPPLIERS_PATH}/${supplierId}`)} />
+        ) : bookMatch ? (
+          <BookStatementView key={bookMatch[1]} bookId={bookMatch[1]} onBack={() => navigate(MONEY_PATH)} />
+        ) : onMoney ? (
+          <MoneyView onOpen={(bookId) => navigate(`${MONEY_PATH}/${bookId}`)} onOpenSite={(siteId) => navigate(`${SITES_PATH}/sites/${siteId}`)} />
+        ) : divisionMatch ? (
+          <DivisionReceiptsView key={`${divisionMatch[1]}-${divisionMatch[2]}`} projectId={divisionMatch[1]} divisionId={divisionMatch[2]} onBack={() => navigate(SITES_PATH)} onOpenSupplier={(supplierId) => navigate(`${SUPPLIERS_PATH}/${supplierId}`)} />
+        ) : siteMatch ? (
+          <SiteMoneyView key={siteMatch[1]} projectId={siteMatch[1]} onBack={() => navigate(SITES_PATH)} />
         ) : (
-          <SitesView />
+          <SitesView onOpenSite={(siteId) => navigate(`${SITES_PATH}/sites/${siteId}`)} onOpenDivision={(siteId, divisionId) => navigate(`${SITES_PATH}/sites/${siteId}/divisions/${divisionId}`)} />
         )}
       </main>
     </div>

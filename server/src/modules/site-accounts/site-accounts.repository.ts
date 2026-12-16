@@ -249,7 +249,7 @@ export async function selectSupplierEntries(organizationId: string, supplierId: 
   const supplier = BigInt(supplierId)
   const rows = await prisma.$queryRaw<EntryRow[]>`
     SELECT * FROM (
-      SELECT 'bill' AS kind, e.id, e.expense_date AS entry_date, e.amount, e.reference, NULL::text AS note,
+      SELECT 'bill' AS kind, e.id, e.expense_date AS entry_date, e.amount, e.reference, e.note,
              p.name AS project_name, d.name AS division_name, e.cancelled_at, e.cancel_reason, e.created_at,
              EXISTS (SELECT 1 FROM site_expense_files f WHERE f.site_expense_id = e.id) AS has_file,
              NULL::bigint AS site_expense_id
@@ -259,9 +259,10 @@ export async function selectSupplierEntries(organizationId: string, supplierId: 
       WHERE e.organization_id = ${org} AND e.supplier_id = ${supplier}
       UNION ALL
       SELECT 'payment' AS kind, sp.id, sp.payment_date AS entry_date, sp.amount, NULL::text AS reference, sp.note,
-             NULL::text AS project_name, NULL::text AS division_name, sp.cancelled_at, sp.cancel_reason, sp.created_at,
+             pp.name AS project_name, NULL::text AS division_name, sp.cancelled_at, sp.cancel_reason, sp.created_at,
              false AS has_file, sp.site_expense_id
       FROM supplier_payments sp
+      LEFT JOIN projects pp ON pp.id = sp.project_id
       WHERE sp.organization_id = ${org} AND sp.supplier_id = ${supplier}
     ) entries
     ORDER BY entry_date, created_at, kind`
@@ -282,22 +283,19 @@ export async function selectSupplierEntries(organizationId: string, supplierId: 
   }))
 }
 
-export type PaymentValues = { supplier_id: string; amount: number; payment_date: string; note: string | null; site_expense_id: string | null }
+// project_id: the site whose money paid it (empty: not from a site's money)
+export type PaymentValues = { supplier_id: string; amount: number; payment_date: string; note: string | null; site_expense_id: string | null; project_id: string | null }
 
+// clock_timestamp(): the real moment, so a payment saved with its receipt sorts after that receipt
+// (now() would give the start of the transaction, which is before the receipt was written)
 export async function insertPayment(tx: Prisma.TransactionClient, organizationId: string, input: PaymentValues, userId: string) {
-  const row = await tx.supplier_payments.create({
-    data: {
-      organization_id: BigInt(organizationId),
-      supplier_id: BigInt(input.supplier_id),
-      amount: input.amount,
-      payment_date: dateOnlyInput(input.payment_date),
-      note: input.note,
-      site_expense_id: input.site_expense_id === null ? null : BigInt(input.site_expense_id),
-      created_by_user_id: BigInt(userId),
-    },
-    select: { id: true },
-  })
-  return row.id.toString()
+  const rows = await tx.$queryRaw<{ id: bigint }[]>`
+    INSERT INTO supplier_payments (organization_id, supplier_id, amount, payment_date, note, site_expense_id, project_id, created_by_user_id, created_at)
+    VALUES (${BigInt(organizationId)}, ${BigInt(input.supplier_id)}, ${input.amount}, ${input.payment_date}::date, ${input.note},
+            ${input.site_expense_id === null ? null : BigInt(input.site_expense_id)}::bigint,
+            ${input.project_id === null ? null : BigInt(input.project_id)}::bigint, ${BigInt(userId)}, clock_timestamp())
+    RETURNING id`
+  return rows[0].id.toString()
 }
 
 // ---- cancelling (nothing is ever deleted) ----

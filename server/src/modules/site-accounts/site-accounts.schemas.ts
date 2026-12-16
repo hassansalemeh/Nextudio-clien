@@ -36,6 +36,8 @@ export const paymentBody = z.object({
   amount: positiveAmount,
   payment_date: isoDate('Date'),
   note: optionalText('Note', { max: 300 }),
+  // the site whose money pays it; left out: not from a site's money
+  project_id: optionalIdString('Site'),
 })
 
 export const cancelBody = z.object({ reason: text('A reason', { max: 500 }) })
@@ -43,4 +45,37 @@ export const cancelBody = z.object({ reason: text('A reason', { max: 500 }) })
 // One month of a supplier's statement, as 'YYYY-MM'. Left out: the whole history.
 export const statementQuery = z.object({
   month: z.union([z.null(), z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'month must look like 2026-12')]).optional().default(null),
+})
+
+// ---- the Money page: books (statements of account) and their entries ----
+
+export const bookIdParams = z.object({ bookId: idString('Account id') })
+export const bookEntryIdParams = z.object({ entryId: idString('Entry id') })
+
+export const bookBody = z.object({
+  name: text('Account name', { max: 100 }),
+  // 'company': the company's own money. 'client': money a client handed over for their project.
+  kind: z.enum(['company', 'client'], { error: 'Say whether it is company money or client money' }),
+  client_name: optionalText('Client', { max: 150 }),
+})
+
+export const bookEntryBody = z.object({
+  direction: z.enum(['in', 'out'], { error: 'Say whether the money came in or went out' }),
+  amount: positiveAmount,
+  entry_date: isoDate('Date'),
+  description: text('Description', { max: 300 }),
+  category: optionalText('Paid to / for', { max: 100 }),
+})
+
+// ---- the money of a site ----
+
+export const siteDivisionParams = z.object({ projectId: idString('Site id'), divisionId: idString('Division id') })
+export const siteMoneyEntryIdParams = z.object({ entryId: idString('Entry id') })
+
+export const siteMoneyBody = z.object({
+  // 'client_in': the client paid money in for the site. 'to_company': the company's share, taken out of it.
+  kind: z.enum(['client_in', 'to_company'], { error: 'Say whether the client paid in or it is the company share' }),
+  amount: positiveAmount,
+  entry_date: isoDate('Date'),
+  note: optionalText('Note', { max: 300 }),
 })

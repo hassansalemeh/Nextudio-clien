@@ -1,5 +1,5 @@
 import { apiDelete, apiFetch, apiGet, apiPost } from '../../shared/api/client'
-import type { DivisionOption, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
+import type { BookKind, BookList, BookStatement, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
 
 // Turns a response into its JSON body, or throws the server's own message (falling back to `fallback`)
 async function readBody<T>(response: Response, fallback: string): Promise<T> {
@@ -54,7 +54,7 @@ export async function fetchStatement(supplierId: string, month: string): Promise
   return readBody(await apiGet(`/api/site-accounts/suppliers/${supplierId}${month ? `?month=${month}` : ''}`), 'Could not load the statement.')
 }
 
-export async function recordPayment(supplierId: string, input: { amount: number; payment_date: string; note: string }): Promise<Statement> {
+export async function recordPayment(supplierId: string, input: { amount: number; payment_date: string; note: string; project_id: string | null }): Promise<Statement> {
   return readBody(await apiPost(`/api/site-accounts/suppliers/${supplierId}/payments`, input), 'Could not record the payment.')
 }
 
@@ -65,3 +65,47 @@ export async function cancelEntry(kind: 'bill' | 'payment', id: string, reason: 
 
 // Where the stored photo or PDF of a receipt opens from
 export const receiptFileUrl = (receiptId: string) => `/api/site-accounts/expenses/${receiptId}/file`
+
+// ---- the Money page: the company's own money, and money held for clients ----
+
+export async function fetchBooks(): Promise<BookList> {
+  return readBody(await apiGet('/api/site-accounts/books'), 'Could not load the accounts.')
+}
+
+export async function createBook(input: { name: string; kind: BookKind; client_name: string }): Promise<BookStatement> {
+  return readBody(await apiPost('/api/site-accounts/books', input), 'Could not add the account.')
+}
+
+// The whole history, or one month ('YYYY-MM')
+export async function fetchBookStatement(bookId: string, month: string): Promise<BookStatement> {
+  return readBody(await apiGet(`/api/site-accounts/books/${bookId}${month ? `?month=${month}` : ''}`), 'Could not load the statement.')
+}
+
+export async function addBookEntry(
+  bookId: string,
+  input: { direction: 'in' | 'out'; amount: number; entry_date: string; description: string; category: string }
+): Promise<BookStatement> {
+  return readBody(await apiPost(`/api/site-accounts/books/${bookId}/entries`, input), 'Could not save the entry.')
+}
+
+export async function cancelBookEntry(entryId: string, reason: string): Promise<void> {
+  await readBody(await apiPost(`/api/site-accounts/book-entries/${entryId}/cancel`, { reason }), 'Could not cancel it.')
+}
+
+// ---- the money of one site, and the receipts behind a division card ----
+
+export async function fetchSiteMoney(projectId: string): Promise<SiteMoneyPage> {
+  return readBody(await apiGet(`/api/site-accounts/sites/${projectId}`), 'Could not load the site.')
+}
+
+export async function addSiteMoney(projectId: string, input: { kind: 'client_in' | 'to_company'; amount: number; entry_date: string; note: string }): Promise<SiteMoneyPage> {
+  return readBody(await apiPost(`/api/site-accounts/sites/${projectId}/money`, input), 'Could not save the entry.')
+}
+
+export async function cancelSiteMoney(entryId: string, reason: string): Promise<void> {
+  await readBody(await apiPost(`/api/site-accounts/site-money/${entryId}/cancel`, { reason }), 'Could not cancel it.')
+}
+
+export async function fetchDivisionReceipts(projectId: string, divisionId: string): Promise<DivisionReceipts> {
+  return readBody(await apiGet(`/api/site-accounts/sites/${projectId}/divisions/${divisionId}`), 'Could not load the receipts.')
+}
