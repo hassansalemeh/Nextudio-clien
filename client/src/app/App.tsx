@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from './auth'
 import { Role } from '../shared/lib/role'
 import { LogoutIcon, MenuIcon, CloseIcon } from '../shared/components/icons'
@@ -27,6 +27,8 @@ import ReceiptEditorPage from '../features/receipts/pages/ReceiptEditorPage'
 import ReceiptsPage from '../features/receipts/pages/ReceiptsPage'
 import SignaturesAndStampsPage from '../features/signatures-and-stamps/pages/SignaturesAndStampsPage'
 import SiteVisitsPage from '../features/site-visits/pages/SiteVisitsPage'
+import SiteAccountsPage from '../features/site-accounts/pages/SiteAccountsPage'
+import { circleNavigate } from '../features/site-accounts/circleTransition'
 import AssignWorkPage from '../features/work-assignments/pages/AssignWorkPage'
 import TimeTrackingPage from '../features/time-tracking/pages/TimeTrackingPage'
 
@@ -62,6 +64,7 @@ function App() {
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [dayOffPendingCount, setDayOffPendingCount] = useState<number | null>(null)
   const location = useLocation()
+  const navigate = useNavigate()
 
   // Close the mobile menu whenever the route changes (a link was followed, or the browser back/forward was used)
   useEffect(() => {
@@ -89,6 +92,19 @@ function App() {
         { to: '/site-visits', label: 'Site visits' },
       ] }]
     : NAV_SECTIONS
+
+  // Site Accounts is a separate full-screen space, not a page of this app: it is drawn on its own,
+  // without the sidebar, and reached through the circle transition from the button in the sidebar.
+  if (!isEmployee && location.pathname.startsWith('/site-accounts')) {
+    return <SiteAccountsPage />
+  }
+
+  function openSiteAccounts(event: React.MouseEvent<HTMLButtonElement>) {
+    // opened with the keyboard there is no click position: use the middle of the button
+    const box = event.currentTarget.getBoundingClientRect()
+    const origin = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    circleNavigate(navigate, '/site-accounts', origin, 'open')
+  }
 
   return (
     <div className="app-shell">
@@ -151,6 +167,10 @@ function App() {
           })}
         </nav>
         <div className="sidebar-footer">
+          {!isEmployee && <button type="button" className="sidebar-space-link" onClick={openSiteAccounts}>
+            <span>Site Accounts</span>
+            <span aria-hidden="true">→</span>
+          </button>}
           {isEmployee && <span className="employee-name">{user.employeeName}</span>}
           <button type="button" className="sidebar-logout" onClick={logout}><LogoutIcon /> Log out</button>
         </div>

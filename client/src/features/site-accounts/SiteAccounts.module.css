@@ -1,0 +1,593 @@
+/* The Site Accounts space has its own look on purpose: it is a separate place, not another page of the
+   management app. Nothing here uses the app's cards or sidebar. */
+
+/* Padding must never make a block wider than the screen (this is what keeps a phone from scrolling sideways) */
+.space,
+.space *,
+.sheet,
+.sheet * {
+  box-sizing: border-box;
+}
+
+.space {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: radial-gradient(120% 90% at 15% 0%, #24463f 0%, #132622 55%, #0c1816 100%);
+  color: #eef3f0;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem clamp(1rem, 4vw, 2.5rem);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.brandName {
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.brandNote {
+  color: rgba(238, 243, 240, 0.6);
+  font-size: 0.8rem;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.95rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.back:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.back:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.body {
+  flex: 1;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 3.5rem) clamp(1rem, 4vw, 2.5rem);
+}
+
+.title {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.lead {
+  max-width: 46rem;
+  margin: 0;
+  color: rgba(238, 243, 240, 0.72);
+  font-size: 1.02rem;
+  line-height: 1.55;
+}
+
+.intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem;
+}
+
+/* The main action of the whole space */
+.scan {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.85rem 1.35rem;
+  background: #d9f2e6;
+  border: 0;
+  border-radius: 999px;
+  color: #0f211d;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.scan:hover {
+  background: #ffffff;
+}
+
+.scan:focus-visible,
+.jump button:focus-visible,
+.division:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+/* a small camera drawn with CSS, so no new icon file is needed */
+.scanIcon {
+  position: relative;
+  width: 1.25rem;
+  height: 0.95rem;
+  border: 2px solid currentColor;
+  border-radius: 4px;
+}
+
+.scanIcon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: auto;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.sample {
+  display: inline-block;
+  margin: 1.5rem 0 0;
+  padding: 0.35rem 0.75rem;
+  border: 1px dashed rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  color: rgba(238, 243, 240, 0.7);
+  font-size: 0.82rem;
+}
+
+.jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1.5rem 0 0;
+}
+
+.jump button {
+  padding: 0.45rem 0.9rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.jump button:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+/* One construction site */
+.site {
+  margin-top: 2.25rem;
+  padding: clamp(1.1rem, 2.5vw, 1.75rem);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 18px;
+  scroll-margin-top: 1rem;
+}
+
+.siteHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.siteName {
+  margin: 0;
+  font-size: clamp(1.25rem, 2.4vw, 1.6rem);
+  font-weight: 650;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+  margin: 0;
+}
+
+.facts dt {
+  color: rgba(238, 243, 240, 0.6);
+  font-size: 0.76rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.facts dd {
+  margin: 0.15rem 0 0;
+  font-size: 1.15rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  margin: 1.1rem 0 0;
+  color: rgba(238, 243, 240, 0.55);
+}
+
+.divisions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.75rem;
+  margin-top: 1.1rem;
+}
+
+/* One division of a site */
+.division {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  padding: 0.9rem 1rem;
+  background: rgba(8, 18, 16, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.division:hover {
+  border-color: rgba(159, 211, 196, 0.6);
+  background: rgba(8, 18, 16, 0.8);
+}
+
+.divisionName {
+  color: rgba(238, 243, 240, 0.8);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.divisionAmount {
+  font-size: 1.3rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  display: block;
+  height: 4px;
+  margin: 0.25rem 0 0.15rem;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  background: #7fc7b3;
+  border-radius: 2px;
+}
+
+.divisionNote {
+  color: rgba(238, 243, 240, 0.55);
+  font-size: 0.78rem;
+}
+
+/* A division that just received a receipt */
+.divisionNew {
+  border-color: #9fd3c4;
+  box-shadow: 0 0 0 3px rgba(159, 211, 196, 0.22);
+}
+
+.savedNote {
+  margin: 1.25rem 0 0;
+  padding: 0.75rem 1rem;
+  background: rgba(127, 199, 179, 0.16);
+  border: 1px solid rgba(159, 211, 196, 0.5);
+  border-radius: 12px;
+  font-weight: 600;
+}
+
+/* ---- Scan a receipt: a full-screen sheet over the space ---- */
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: #0c1816;
+  color: #eef3f0;
+  animation: sheet-in 260ms ease-out both;
+}
+
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.sheetBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem clamp(1rem, 4vw, 2.5rem);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.sheetBody {
+  flex: 1;
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 3rem) clamp(1rem, 4vw, 2.5rem);
+}
+
+.sheetTitle {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.4rem, 3vw, 1.9rem);
+  font-weight: 650;
+}
+
+.pick {
+  max-width: 34rem;
+  margin: 8vh auto 0;
+  text-align: center;
+}
+
+.pick .lead {
+  margin: 0 auto;
+}
+
+.pickActions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  margin-top: 2rem;
+}
+
+.review {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(1.25rem, 4vw, 2.5rem);
+  align-items: start;
+}
+
+.photo {
+  position: relative;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+}
+
+.photo img {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+}
+
+/* the line that sweeps down the photo while it is being read */
+.readingVeil {
+  position: absolute;
+  inset: 0;
+  background: rgba(12, 24, 22, 0.45);
+}
+
+.scanLine {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: #9fd3c4;
+  box-shadow: 0 0 18px 4px rgba(159, 211, 196, 0.6);
+  animation: scan-sweep 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes scan-sweep {
+  from { top: 4%; }
+  to   { top: 94%; }
+}
+
+.reading {
+  padding-top: 1rem;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.form .sample {
+  align-self: flex-start;
+  margin: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  color: rgba(238, 243, 240, 0.75);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.field input,
+.field select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.75rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  color: #eef3f0;
+  color-scheme: dark;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.field select option {
+  background: #132622;
+  color: #eef3f0;
+}
+
+.field input:focus-visible,
+.field select:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 1px;
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
+}
+
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.formError {
+  margin: 0;
+  color: #ffb4a8;
+  font-weight: 600;
+}
+
+/* A PDF receipt: shown as a file card */
+.pdfCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 260px;
+  padding: 2rem 1.25rem;
+  background: #132622;
+  text-align: center;
+}
+
+.pdfBadge {
+  padding: 0.5rem 0.9rem;
+  background: #d9f2e6;
+  border-radius: 8px;
+  color: #0f211d;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.pdfName {
+  max-width: 100%;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Phones and narrow windows ---- */
+@media (max-width: 720px) {
+  .review {
+    grid-template-columns: 1fr;
+  }
+
+  .photo img {
+    max-height: 38vh;
+  }
+
+  .pdfCard {
+    min-height: 150px;
+  }
+
+  .pick {
+    margin-top: 3vh;
+  }
+
+  /* the main actions become full-width and easy to hit with a thumb */
+  .intro .scan,
+  .pickActions .scan,
+  .pickActions .back,
+  .formActions .scan,
+  .formActions .back {
+    width: 100%;
+    justify-content: center;
+    min-height: 3rem;
+  }
+
+  .brandNote {
+    display: none;
+  }
+
+  .back,
+  .jump button {
+    min-height: 2.75rem;
+  }
+
+  /* the site chips scroll sideways in one row instead of stacking into a tall block */
+  .jump {
+    flex-wrap: nowrap;
+    margin-right: calc(-1 * clamp(1rem, 4vw, 2.5rem));
+    padding-right: clamp(1rem, 4vw, 2.5rem);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .jump button {
+    flex-shrink: 0;
+  }
+
+  /* two division tiles per row, so a site is not one endless column */
+  .divisions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+
+  .division {
+    padding: 0.75rem 0.8rem;
+  }
+
+  .divisionAmount {
+    font-size: 1.1rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .fieldRow {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet,
+  .scanLine {
+    animation: none;
+  }
+}

@@ -278,6 +278,33 @@ button:disabled {
   cursor: pointer;
 }
 
+/* The way into the Site Accounts space: looks like a door to somewhere else, not like a page link */
+.sidebar-space-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.7rem 0.85rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: #17302b;
+  color: #eef3f0;
+  font: inherit;
+  font-size: 0.91rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-space-link:hover {
+  background: #24463f;
+}
+
+.sidebar-space-link:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
 .sidebar-logout:hover {
   background: var(--color-bg);
   color: var(--color-text);
