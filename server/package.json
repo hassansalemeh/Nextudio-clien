@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "prisma:generate": "prisma generate",
-    "prisma:db-pull": "prisma db pull && prisma generate",
+    "prisma:db-pull": "prisma db pull && node tools/fix-introspected-schema.cjs && prisma generate",
     "build": "prisma generate && tsc",
     "start": "node dist/index.js",
     "migrate": "node dist/scripts/migrate.js",

@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { createDivision, createReceipt, uploadReceiptFile } from '../api'
-import type { DivisionOption, SavedReceipt, Site } from '../types'
+import { createDivision, createReceipt, createSupplier, uploadReceiptFile } from '../api'
+import type { DivisionOption, PaymentChoice, SavedReceipt, Site, SupplierOption } from '../types'
 import styles from '../SiteAccounts.module.css'
 
 type Props = {
   sites: Site[]
   divisions: DivisionOption[]
+  suppliers: SupplierOption[]
   onClose: () => void
   onDivisionCreated: (division: DivisionOption) => void
+  onSupplierCreated: (supplier: SupplierOption) => void
   // the receipt is saved; `fileMissing` is true when its photo/PDF could not be stored with it
   onSaved: (receipt: SavedReceipt, fileMissing: boolean) => void
 }
@@ -31,14 +33,17 @@ const isPhotoFile = (file: File) => file.type.startsWith('image/') || /\.(jpe?g|
 
 // Scan a receipt: add the photo or PDF, fill in where it belongs and what it says, save.
 // Reading the details out of the file automatically is not connected yet, so they are typed in.
-function ScanReceipt({ sites, divisions, onClose, onDivisionCreated, onSaved }: Props) {
+function ScanReceipt({ sites, divisions, suppliers, onClose, onDivisionCreated, onSupplierCreated, onSaved }: Props) {
   const [step, setStep] = useState<Step>('pick')
   const [file, setFile] = useState<File | null>(null)
   // a photo is shown from a data: address - the only kind of in-page image the site's security header allows
   const [previewUrl, setPreviewUrl] = useState('')
   const [siteId, setSiteId] = useState(sites.length === 1 ? sites[0].id : '')
   const [divisionId, setDivisionId] = useState('')
-  const [supplier, setSupplier] = useState('')
+  const [supplierId, setSupplierId] = useState('')
+  const [addingSupplier, setAddingSupplier] = useState(false)
+  const [newSupplier, setNewSupplier] = useState('')
+  const [payment, setPayment] = useState<PaymentChoice>('paid')
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(today())
   const [reference, setReference] = useState('')
@@ -105,6 +110,24 @@ function ScanReceipt({ sites, divisions, onClose, onDivisionCreated, onSaved }: 
     }
   }
 
+  async function addSupplier() {
+    const name = newSupplier.trim()
+    if (!name) return setError('Enter the name of the new supplier.')
+    setError('')
+    setBusy(true)
+    try {
+      const supplier = await createSupplier({ name, trade: '', phone: '' })
+      onSupplierCreated(supplier)
+      setSupplierId(supplier.id)
+      setNewSupplier('')
+      setAddingSupplier(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add the supplier.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function uploadFor(receipt: SavedReceipt) {
     if (!file) return onSaved(receipt, false)
     try {
@@ -121,12 +144,13 @@ function ScanReceipt({ sites, divisions, onClose, onDivisionCreated, onSaved }: 
     const value = Number(amount)
     if (!siteId) return setError('Choose the site this receipt belongs to.')
     if (!divisionId) return setError('Choose the division.')
+    if (payment === 'later' && !supplierId) return setError('Choose the supplier this is owed to.')
     if (amount === '' || Number.isNaN(value) || value <= 0) return setError('Enter the amount on the receipt.')
     if (!date) return setError('Enter the date on the receipt.')
     setError('')
     setBusy(true)
     try {
-      const receipt = await createReceipt({ project_id: siteId, division_id: divisionId, supplier_name: supplier, amount: value, expense_date: date, reference })
+      const receipt = await createReceipt({ project_id: siteId, division_id: divisionId, supplier_id: supplierId || null, payment, amount: value, expense_date: date, reference })
       await uploadFor(receipt)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save the receipt.')
@@ -233,10 +257,27 @@ function ScanReceipt({ sites, divisions, onClose, onDivisionCreated, onSaved }: 
                     </div>
                   )}
                 </div>
-                <label className={styles.field}>
-                  Supplier (optional)
-                  <input value={supplier} onChange={(e) => setSupplier(e.target.value)} maxLength={150} />
-                </label>
+                <div className={styles.field}>
+                  <label htmlFor="receipt-supplier">Supplier{payment === 'paid' ? ' (optional)' : ''}</label>
+                  <div className={styles.inline}>
+                    <select id="receipt-supplier" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+                      <option value="">{payment === 'paid' ? 'No supplier' : 'Choose a supplier'}</option>
+                      {suppliers.map((supplier) => (
+                        <option key={supplier.id} value={supplier.id}>{supplier.name}{supplier.trade ? ` (${supplier.trade})` : ''}</option>
+                      ))}
+                    </select>
+                    {!addingSupplier && <button type="button" className={styles.back} onClick={() => setAddingSupplier(true)}>New</button>}
+                  </div>
+                  {addingSupplier && (
+                    <div className={styles.inline}>
+                      <input aria-label="Name of the new supplier" placeholder="New supplier name" value={newSupplier} maxLength={150} autoFocus
+                        onChange={(e) => setNewSupplier(e.target.value)}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addSupplier() } }} />
+                      <button type="button" className={styles.back} onClick={addSupplier} disabled={busy}>Add</button>
+                      <button type="button" className={styles.textButton} onClick={() => { setAddingSupplier(false); setNewSupplier('') }}>Cancel</button>
+                    </div>
+                  )}
+                </div>
                 <div className={styles.fieldRow}>
                   <label className={styles.field}>
                     Amount (USD)
@@ -251,6 +292,23 @@ function ScanReceipt({ sites, divisions, onClose, onDivisionCreated, onSaved }: 
                   Receipt no. (optional)
                   <input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} />
                 </label>
+                <fieldset className={styles.choice}>
+                  <legend>Payment</legend>
+                  <label>
+                    <input type="radio" name="receipt-payment" checked={payment === 'paid'} onChange={() => setPayment('paid')} />
+                    <span>
+                      <strong>Paid now</strong>
+                      <small>The money was handed over. Nothing is owed.</small>
+                    </span>
+                  </label>
+                  <label>
+                    <input type="radio" name="receipt-payment" checked={payment === 'later'} onChange={() => setPayment('later')} />
+                    <span>
+                      <strong>To pay later</strong>
+                      <small>Added to what the supplier is owed.</small>
+                    </span>
+                  </label>
+                </fieldset>
                 {error && <p className={styles.formError} role="alert">{error}</p>}
                 <div className={styles.formActions}>
                   <button type="submit" className={styles.scan} disabled={busy}>{busy ? 'Saving...' : 'Save receipt'}</button>

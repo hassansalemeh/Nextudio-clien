@@ -4,8 +4,35 @@ import { allow, organizationIdOf } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
 import { Role, sendError } from '../../shared'
 import { MAX_RECEIPT_FILE_BYTES, RECEIPT_UPLOAD_TYPES } from './site-accounts.files'
-import { addSiteBody, divisionBody, expenseBody, expenseIdParams, fileQuery, projectIdParams } from './site-accounts.schemas'
-import { addSite, createDivision, createExpense, loadExpenseFile, loadOverview, removeSite, saveExpenseFile } from './site-accounts.service'
+import {
+  addSiteBody,
+  cancelBody,
+  divisionBody,
+  expenseBody,
+  expenseIdParams,
+  fileQuery,
+  paymentBody,
+  paymentIdParams,
+  projectIdParams,
+  statementQuery,
+  supplierBody,
+  supplierIdParams,
+} from './site-accounts.schemas'
+import {
+  addSite,
+  cancelExpense,
+  cancelPayment,
+  createDivision,
+  createExpense,
+  createSupplier,
+  listSuppliers,
+  loadExpenseFile,
+  loadOverview,
+  loadSupplierStatement,
+  recordPayment,
+  removeSite,
+  saveExpenseFile,
+} from './site-accounts.service'
 
 // Site Accounts is switched on per company (organizations.site_accounts_enabled). For a company that
 // has it off, every route below answers exactly as if the space did not exist for them.
@@ -99,6 +126,63 @@ export function registerSiteAccountsRoutes(app: Express) {
       res.send(file.data)
     } catch (err) {
       sendError(res, err, 'Failed to load the receipt file')
+    }
+  })
+
+  // ---- suppliers and what they are owed (accounts payable) ----
+
+  // Every supplier with what they billed, what they were paid, and what is still owed
+  app.get('/api/site-accounts/suppliers', allow(Role.Admin), siteAccountsEnabled, async (req, res) => {
+    try {
+      res.json(await listSuppliers(organizationIdOf(req)))
+    } catch (err) {
+      sendError(res, err, 'Failed to load suppliers')
+    }
+  })
+
+  app.post('/api/site-accounts/suppliers', allow(Role.Admin), siteAccountsEnabled, validate({ body: supplierBody }), async (req, res) => {
+    try {
+      res.status(201).json(await createSupplier(organizationIdOf(req), req.body))
+    } catch (err) {
+      sendError(res, err, 'Failed to add the supplier', 'A supplier with this name already exists')
+    }
+  })
+
+  // A supplier's statement of account: the whole history, or one month with ?month=YYYY-MM
+  app.get('/api/site-accounts/suppliers/:supplierId', allow(Role.Admin), siteAccountsEnabled, validate({ params: supplierIdParams, query: statementQuery }), async (req, res) => {
+    try {
+      const { month } = req.query as unknown as { month: string | null }
+      res.json(await loadSupplierStatement(organizationIdOf(req), req.params.supplierId, month))
+    } catch (err) {
+      sendError(res, err, 'Failed to load the statement')
+    }
+  })
+
+  // A payment made to a supplier, of any size: it brings down what they are owed
+  app.post('/api/site-accounts/suppliers/:supplierId/payments', allow(Role.Admin), siteAccountsEnabled, validate({ params: supplierIdParams, body: paymentBody }), async (req, res) => {
+    try {
+      res.status(201).json(await recordPayment(organizationIdOf(req), req.params.supplierId, req.body, req.user!.id))
+    } catch (err) {
+      sendError(res, err, 'Failed to record the payment')
+    }
+  })
+
+  // Nothing is deleted: a wrong receipt or payment is cancelled with a reason and stops counting
+  app.post('/api/site-accounts/expenses/:expenseId/cancel', allow(Role.Admin), siteAccountsEnabled, validate({ params: expenseIdParams, body: cancelBody }), async (req, res) => {
+    try {
+      await cancelExpense(organizationIdOf(req), req.params.expenseId, req.body.reason, req.user!.id)
+      res.json({ ok: true })
+    } catch (err) {
+      sendError(res, err, 'Failed to cancel the receipt')
+    }
+  })
+
+  app.post('/api/site-accounts/payments/:paymentId/cancel', allow(Role.Admin), siteAccountsEnabled, validate({ params: paymentIdParams, body: cancelBody }), async (req, res) => {
+    try {
+      await cancelPayment(organizationIdOf(req), req.params.paymentId, req.body.reason, req.user!.id)
+      res.json({ ok: true })
+    } catch (err) {
+      sendError(res, err, 'Failed to cancel the payment')
     }
   })
 }

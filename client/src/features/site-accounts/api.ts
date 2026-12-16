@@ -1,5 +1,5 @@
 import { apiDelete, apiFetch, apiGet, apiPost } from '../../shared/api/client'
-import type { DivisionOption, Overview, ReceiptInput, SavedReceipt } from './types'
+import type { DivisionOption, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
 
 // Turns a response into its JSON body, or throws the server's own message (falling back to `fallback`)
 async function readBody<T>(response: Response, fallback: string): Promise<T> {
@@ -38,3 +38,30 @@ export async function uploadReceiptFile(receiptId: string, file: File): Promise<
   })
   return readBody(response, 'Could not upload the receipt file.')
 }
+
+// ---- suppliers and what they are owed ----
+
+export async function createSupplier(input: { name: string; trade: string; phone: string }): Promise<SupplierOption> {
+  return readBody(await apiPost('/api/site-accounts/suppliers', input), 'Could not add the supplier.')
+}
+
+export async function fetchSuppliers(): Promise<SupplierList> {
+  return readBody(await apiGet('/api/site-accounts/suppliers'), 'Could not load the suppliers.')
+}
+
+// The whole history, or one month ('YYYY-MM')
+export async function fetchStatement(supplierId: string, month: string): Promise<Statement> {
+  return readBody(await apiGet(`/api/site-accounts/suppliers/${supplierId}${month ? `?month=${month}` : ''}`), 'Could not load the statement.')
+}
+
+export async function recordPayment(supplierId: string, input: { amount: number; payment_date: string; note: string }): Promise<Statement> {
+  return readBody(await apiPost(`/api/site-accounts/suppliers/${supplierId}/payments`, input), 'Could not record the payment.')
+}
+
+export async function cancelEntry(kind: 'bill' | 'payment', id: string, reason: string): Promise<void> {
+  const path = kind === 'bill' ? `/api/site-accounts/expenses/${id}/cancel` : `/api/site-accounts/payments/${id}/cancel`
+  await readBody(await apiPost(path, { reason }), 'Could not cancel it.')
+}
+
+// Where the stored photo or PDF of a receipt opens from
+export const receiptFileUrl = (receiptId: string) => `/api/site-accounts/expenses/${receiptId}/file`

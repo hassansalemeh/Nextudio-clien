@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import { prisma } from '../../db'
 import { HttpError, roundMoney } from '../../shared'
 import { MAX_RECEIPT_FILE_BYTES, cleanFileName, detectReceiptMimeType } from './site-accounts.files'
-import type { expenseBody } from './site-accounts.schemas'
+import type { expenseBody, paymentBody, supplierBody } from './site-accounts.schemas'
 import * as repository from './site-accounts.repository'
 
 // Site Accounts: each construction site with its divisions and what was spent on each. One receipt =
@@ -13,11 +13,12 @@ type Division = { id: string; name: string; spent: string; receipts: number }
 
 // Everything the page shows, in one request
 export async function loadOverview(organizationId: string) {
-  const [sites, spending, divisions, availableProjects] = await Promise.all([
+  const [sites, spending, divisions, availableProjects, suppliers] = await Promise.all([
     repository.selectSites(organizationId),
     repository.selectSpendingBySiteAndDivision(organizationId),
     repository.selectDivisions(organizationId),
     repository.selectProjectsNotSites(organizationId),
+    repository.selectSupplierOptions(organizationId),
   ])
   const bySite = new Map<string, Division[]>()
   for (const row of spending) {
@@ -37,6 +38,7 @@ export async function loadOverview(organizationId: string) {
       }
     }),
     divisions,
+    suppliers,
     available_projects: availableProjects,
   }
 }
@@ -75,7 +77,26 @@ export async function createExpense(organizationId: string, body: z.infer<typeof
     const division = await repository.selectDivision(tx, organizationId, body.division_id)
     if (!division) throw new HttpError(400, 'Division does not exist')
     if (!division.is_active) throw new HttpError(400, `The division "${division.name}" is no longer in use`)
-    return repository.insertExpense(tx, organizationId, { ...body, amount }, userId)
+    // Something to pay later is owed to someone: it needs its supplier. Something paid on the spot may
+    // have none (a small cash purchase).
+    if (body.payment === 'later' && body.supplier_id === null) throw new HttpError(400, 'Choose the supplier this is owed to')
+    if (body.supplier_id !== null) {
+      const supplier = await repository.selectSupplier(tx, organizationId, body.supplier_id)
+      if (!supplier) throw new HttpError(400, 'Supplier does not exist')
+      if (!supplier.is_active) throw new HttpError(400, `${supplier.name} is no longer in use`)
+    }
+    const expense = await repository.insertExpense(
+      tx,
+      organizationId,
+      { project_id: body.project_id, division_id: body.division_id, supplier_id: body.supplier_id, amount, expense_date: body.expense_date, reference: body.reference },
+      userId
+    )
+    // Paid on the spot to a known supplier: the bill and its payment are recorded together, so the
+    // supplier's statement shows both and nothing is left owed.
+    if (body.payment === 'paid' && body.supplier_id !== null) {
+      await repository.insertPayment(tx, organizationId, { supplier_id: body.supplier_id, amount, payment_date: body.expense_date, note: null, site_expense_id: expense.id }, userId)
+    }
+    return expense
   })
 }
 
@@ -96,4 +117,93 @@ export async function loadExpenseFile(organizationId: string, expenseId: string)
   const file = await repository.selectExpenseFile(organizationId, expenseId)
   if (!file) throw new HttpError(404, 'This receipt has no file')
   return file
+}
+
+// ---- suppliers and what they are owed ----
+
+export async function createSupplier(organizationId: string, input: z.infer<typeof supplierBody>) {
+  return repository.insertSupplier(organizationId, input)
+}
+
+export async function listSuppliers(organizationId: string) {
+  const rows = await repository.selectSuppliersWithBalance(organizationId)
+  const suppliers = rows.map((row) => ({ ...row, owed: (Number(row.billed) - Number(row.paid)).toFixed(2) }))
+  return {
+    suppliers,
+    // what the company owes in total: suppliers paid in advance (a negative balance) do not reduce it
+    total_owed: suppliers.reduce((sum, supplier) => sum + Math.max(Number(supplier.owed), 0), 0).toFixed(2),
+  }
+}
+
+// A supplier's statement of account: every bill and payment with the balance after each one.
+// With a month ('YYYY-MM') it is that month's statement: the balance brought in, the month's entries,
+// the balance carried out. Cancelled entries are listed (marked) but never change a balance.
+export async function loadSupplierStatement(organizationId: string, supplierId: string, month: string | null) {
+  const supplier = await repository.selectSupplier(prisma, organizationId, supplierId)
+  if (!supplier) throw new HttpError(404, 'Supplier not found')
+  const all = await repository.selectSupplierEntries(organizationId, supplierId)
+
+  let balance = 0
+  let billed = 0
+  let paid = 0
+  const withBalance = all.map((entry) => {
+    if (!entry.cancelled_at) {
+      const amount = Number(entry.amount)
+      if (entry.kind === 'bill') {
+        balance += amount
+        billed += amount
+      } else {
+        balance -= amount
+        paid += amount
+      }
+      balance = Math.round(balance * 100) / 100
+    }
+    return { ...entry, balance: balance.toFixed(2) }
+  })
+
+  const months = [...new Set(all.map((entry) => entry.date.slice(0, 7)))].sort().reverse()
+  const inMonth = month === null ? withBalance : withBalance.filter((entry) => entry.date.slice(0, 7) === month)
+  const before = month === null ? [] : withBalance.filter((entry) => entry.date.slice(0, 7) < month)
+  const opening = before.length > 0 ? before[before.length - 1].balance : '0.00'
+  const closing = inMonth.length > 0 ? inMonth[inMonth.length - 1].balance : opening
+
+  return {
+    supplier: { ...supplier, billed: billed.toFixed(2), paid: paid.toFixed(2), owed: balance.toFixed(2) },
+    month,
+    months,
+    opening_balance: opening,
+    closing_balance: closing,
+    entries: inMonth,
+  }
+}
+
+export async function recordPayment(organizationId: string, supplierId: string, body: z.infer<typeof paymentBody>, userId: string) {
+  const amount = roundMoney(body.amount)
+  if (amount <= 0) throw new HttpError(400, 'Amount must be greater than 0')
+  await prisma.$transaction(async (tx) => {
+    if (!(await repository.selectDateNotInFuture(tx, body.payment_date))) throw new HttpError(400, 'The date cannot be in the future')
+    const supplier = await repository.selectSupplier(tx, organizationId, supplierId)
+    if (!supplier) throw new HttpError(404, 'Supplier not found')
+    await repository.insertPayment(tx, organizationId, { supplier_id: supplierId, amount, payment_date: body.payment_date, note: body.note, site_expense_id: null }, userId)
+  })
+  return loadSupplierStatement(organizationId, supplierId, null)
+}
+
+export async function cancelExpense(organizationId: string, expenseId: string, reason: string, userId: string) {
+  await prisma.$transaction(async (tx) => {
+    const current = await repository.selectExpenseForUpdate(tx, organizationId, expenseId)
+    if (!current) throw new HttpError(404, 'Receipt not found')
+    if (current.cancelled_at) throw new HttpError(400, 'This receipt is already cancelled')
+    await repository.updateExpenseCancelled(tx, expenseId, userId, reason)
+  })
+}
+
+export async function cancelPayment(organizationId: string, paymentId: string, reason: string, userId: string) {
+  await prisma.$transaction(async (tx) => {
+    const current = await repository.selectPaymentForUpdate(tx, organizationId, paymentId)
+    if (!current) throw new HttpError(404, 'Payment not found')
+    if (current.cancelled_at) throw new HttpError(400, 'This payment is already cancelled')
+    if (current.site_expense_id !== null) throw new HttpError(400, 'This payment was made together with its receipt. Cancel the receipt and both are cancelled.')
+    await repository.updatePaymentCancelled(tx, paymentId, userId, reason)
+  })
 }

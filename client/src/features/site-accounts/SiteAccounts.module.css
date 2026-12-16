@@ -30,6 +30,43 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
+/* The space's own two pages */
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin-right: auto;
+  padding: 0.25rem;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+.tabs button {
+  min-height: 2.5rem;
+  padding: 0.4rem 1.1rem;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  color: rgba(238, 243, 240, 0.75);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabs button:hover {
+  color: #eef3f0;
+}
+
+.tabs button[aria-current='page'] {
+  background: #d9f2e6;
+  color: #0f211d;
+}
+
+.tabs button:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
 .brand {
   display: flex;
   flex-direction: column;
@@ -579,8 +616,321 @@
   overflow-wrap: anywhere;
 }
 
+/* ---- Suppliers: what each one is owed ---- */
+.owedTotal {
+  margin: 1.75rem 0 0;
+  color: rgba(238, 243, 240, 0.72);
+  font-size: 1rem;
+}
+
+.owedTotal strong {
+  display: block;
+  margin-top: 0.2rem;
+  color: #eef3f0;
+  font-size: clamp(1.7rem, 4vw, 2.3rem);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.supplierList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.supplierRow {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  width: 100%;
+  padding: 0.95rem 1.15rem;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.supplierRow:hover {
+  border-color: rgba(159, 211, 196, 0.6);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.supplierRow:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.supplierWho,
+.supplierFigure {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.supplierName {
+  font-size: 1.05rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.supplierFigure {
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.supplierOwed {
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+
+/* the three states of a balance */
+.owed dd,
+.supplierOwed.owed {
+  color: #ffd28a;
+}
+
+.advance dd,
+.supplierOwed.advance {
+  color: #9fd3c4;
+}
+
+.settled dd,
+.supplierOwed.settled {
+  color: rgba(238, 243, 240, 0.6);
+}
+
+.supplierFacts {
+  margin-top: 1.5rem;
+}
+
+.panelTitle {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 650;
+}
+
+.statementHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 2.25rem;
+}
+
+.statementHead .field {
+  min-width: 12rem;
+}
+
+.statement {
+  width: 100%;
+  margin-top: 1rem;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.statement th {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  color: rgba(238, 243, 240, 0.6);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.statement td {
+  padding: 0.8rem 0.75rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  vertical-align: top;
+}
+
+.statement td > span,
+.statement td > a {
+  display: block;
+}
+
+.statement .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.carryRow td {
+  background: rgba(255, 255, 255, 0.05);
+  font-weight: 650;
+}
+
+.cancelledRow td {
+  color: rgba(238, 243, 240, 0.45);
+}
+
+.cancelledRow td:nth-child(3),
+.cancelledRow td:nth-child(4) {
+  text-decoration: line-through;
+}
+
+.cancelledTag {
+  margin-top: 0.2rem;
+  color: #ffb4a8;
+  font-size: 0.8rem;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Paid now / To pay later */
+.choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice legend {
+  margin-bottom: 0.35rem;
+  padding: 0;
+  color: rgba(238, 243, 240, 0.75);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.choice label {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.75rem 0.85rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.choice label:has(input:checked) {
+  border-color: #9fd3c4;
+  background: rgba(159, 211, 196, 0.14);
+}
+
+.choice input {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-top: 0.15rem;
+  accent-color: #9fd3c4;
+}
+
+.choice strong,
+.choice small {
+  display: block;
+}
+
+.choice small {
+  margin-top: 0.15rem;
+  color: rgba(238, 243, 240, 0.65);
+  font-size: 0.8rem;
+}
+
 /* ---- Phones and narrow windows ---- */
 @media (max-width: 720px) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+
+  /* the two pages get their own full-width row under the title */
+  .tabs {
+    order: 3;
+    width: 100%;
+    margin-right: 0;
+  }
+
+  .tabs button {
+    flex: 1;
+  }
+
+  .supplierRow {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .supplierWho {
+    grid-column: 1 / -1;
+  }
+
+  .supplierFigure {
+    align-items: flex-start;
+  }
+
+  .supplierOwed {
+    grid-column: 1 / -1;
+  }
+
+  /* the statement becomes one card per line, each figure with its own label */
+  .statement thead {
+    display: none;
+  }
+
+  .statement,
+  .statement tbody,
+  .statement tr,
+  .statement td {
+    display: block;
+  }
+
+  .statement tr {
+    margin-bottom: 0.6rem;
+    padding: 0.5rem 0.9rem;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+  }
+
+  .statement td {
+    padding: 0.3rem 0;
+    border: 0;
+  }
+
+  .statement td:empty {
+    display: none;
+  }
+
+  .statement .num {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    text-align: left;
+  }
+
+  .statement .num::before {
+    content: attr(data-label);
+    color: rgba(238, 243, 240, 0.6);
+  }
+
+  .carryRow td {
+    background: none;
+  }
+
+  .choice {
+    grid-template-columns: 1fr;
+  }
+
+  .statementHead .field {
+    width: 100%;
+  }
+
   .review {
     grid-template-columns: 1fr;
   }

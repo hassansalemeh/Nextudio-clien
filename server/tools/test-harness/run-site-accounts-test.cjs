@@ -11,7 +11,9 @@
 //    receipt does.
 // 5. The receipt file: a photo or PDF is stored and comes back byte for byte; anything else, an empty
 //    body or a file over 10 MB is refused; the type is decided from the bytes, not the label.
-// 6. One company can never read or touch another company's sites, divisions, receipts or files, and an
+// 6. Accounts payable: what a supplier is owed = their bills - the payments made to them. Paid now /
+//    to pay later, payments in parts, the statement with its running balance, one month of it, cancelling.
+// 7. One company can never read or touch another company's sites, divisions, receipts or files, and an
 //    Employee is refused everything.
 //
 // Usage (from the repo root):
@@ -276,11 +278,18 @@ async function main() {
     expectStatus('an empty division name is refused', await a.call('POST', '/api/site-accounts/divisions', { name: '   ' }), 400)
 
     // ---- 4. receipts ----
-    const base = { project_id: A.villaId, division_id: concrete.id, amount: 1250.5, expense_date: today }
-    const first = await a.call('POST', '/api/site-accounts/expenses', { ...base, supplier_name: 'Sabeh Beton', reference: 'INV-2291' })
+    const supplierRes = await a.call('POST', '/api/site-accounts/suppliers', { name: 'Sabeh Beton', trade: 'Ready-mix' })
+    expectStatus('a supplier is added', supplierRes, 201)
+    const supplier = supplierRes.json
+    checkFields('the new supplier comes back', supplier, { name: 'Sabeh Beton', trade: 'Ready-mix' })
+    expectStatus('a duplicate supplier (different capitals/spaces) is refused', await a.call('POST', '/api/site-accounts/suppliers', { name: '  sabeh BETON ' }), 400, 'already exists')
+    record('the supplier is offered in the receipt form', (await a.call('GET', '/api/site-accounts')).json.suppliers.some((x) => x.id === supplier.id))
+
+    const base = { project_id: A.villaId, division_id: concrete.id, amount: 1250.5, expense_date: today, payment: 'paid' }
+    const first = await a.call('POST', '/api/site-accounts/expenses', { ...base, supplier_id: supplier.id, reference: 'INV-2291' })
     expectStatus('a receipt is saved', first, 201)
     checkFields('it comes back in the page shape', first.json, {
-      project_id: A.villaId, division_id: concrete.id, supplier_name: 'Sabeh Beton', amount: '1250.50', expense_date: today, reference: 'INV-2291', cancelled_at: null, has_file: false,
+      project_id: A.villaId, division_id: concrete.id, supplier_id: supplier.id, amount: '1250.50', expense_date: today, reference: 'INV-2291', cancelled_at: null, has_file: false,
     })
     record('receipt id is a string', typeof first.json?.id === 'string')
     await a.call('POST', '/api/site-accounts/expenses', { ...base, amount: 749.5 })
@@ -299,6 +308,7 @@ async function main() {
     expectStatus('a negative amount is refused', await a.call('POST', '/api/site-accounts/expenses', { ...base, amount: -10 }), 400, 'greater than 0')
     expectStatus('an amount sent as text is refused', await a.call('POST', '/api/site-accounts/expenses', { ...base, amount: '1250' }), 400)
     expectStatus('a receipt without a division is refused', await a.call('POST', '/api/site-accounts/expenses', { ...base, division_id: undefined }), 400)
+    expectStatus('a receipt that does not say paid now or later is refused', await a.call('POST', '/api/site-accounts/expenses', { ...base, payment: undefined }), 400)
     expectStatus('a badly written date is refused', await a.call('POST', '/api/site-accounts/expenses', { ...base, expense_date: '16/12/2026' }), 400)
     expectStatus('a site with receipts cannot be removed', await a.call('DELETE', `/api/site-accounts/sites/${A.villaId}`), 400, '3 receipts')
 
@@ -362,9 +372,101 @@ async function main() {
     record('a site with nothing filed under it can be removed', removed.status === 200 && removed.json.sites.length === 1 && removed.json.available_projects.some((p) => p.id === A.officeId), `status=${removed.status}`)
     expectStatus('removing something that is not a site is refused', await a.call('DELETE', `/api/site-accounts/sites/${A.officeId}`), 404)
 
+
+    // ---- 6. accounts payable ----
+    const statementOf = async (client, id, query = '') => (await client.call('GET', `/api/site-accounts/suppliers/${id}${query}`)).json
+    const listed = async () => (await a.call('GET', '/api/site-accounts/suppliers')).json
+    let list = await listed()
+    checkFields('a receipt paid on the spot leaves nothing owed', list.suppliers.find((x) => x.id === supplier.id), { billed: '1250.50', paid: '1250.50', owed: '0.00' })
+    record('nothing is owed in total yet', list.total_owed === '0.00', list.total_owed)
+
+    const bill = await a.call('POST', '/api/site-accounts/expenses', { ...base, division_id: steel.id, supplier_id: supplier.id, amount: 10000, payment: 'later', reference: 'INV-2300' })
+    expectStatus('a bill to pay later is saved', bill, 201)
+    expectStatus('a bill to pay later needs its supplier', await a.call('POST', '/api/site-accounts/expenses', { ...base, payment: 'later' }), 400, 'Choose the supplier')
+    expectStatus("another company's supplier cannot be put on a receipt", await a.call('POST', '/api/site-accounts/expenses', { ...base, supplier_id: '999999' }), 400, 'Supplier does not exist')
+    list = await listed()
+    checkFields('the bill is now owed to the supplier', list.suppliers.find((x) => x.id === supplier.id), { billed: '11250.50', paid: '1250.50', owed: '10000.00' })
+    record('the total owed follows', list.total_owed === '10000.00', list.total_owed)
+    overview = (await a.call('GET', '/api/site-accounts')).json
+    record('a bill counts in its site and division even before it is paid', overview.sites[0].divisions.find((d) => d.name === 'Steel Supply').spent === '15000.00', JSON.stringify(overview.sites[0].divisions))
+
+    const pay1 = await a.call('POST', `/api/site-accounts/suppliers/${supplier.id}/payments`, { amount: 3000, payment_date: today, note: 'First part' })
+    expectStatus('a part payment is recorded', pay1, 201)
+    record('it brings down what is owed (10000 - 3000)', pay1.json?.supplier?.owed === '7000.00', pay1.json?.supplier?.owed)
+    const pay2 = await a.call('POST', `/api/site-accounts/suppliers/${supplier.id}/payments`, { amount: 2500.25, payment_date: today })
+    record('a second part payment brings it down again (7000 - 2500.25)', pay2.json?.supplier?.owed === '4499.75', pay2.json?.supplier?.owed)
+    expectStatus('a zero payment is refused', await a.call('POST', `/api/site-accounts/suppliers/${supplier.id}/payments`, { amount: 0, payment_date: today }), 400, 'greater than 0')
+    expectStatus('a payment dated in the future is refused', await a.call('POST', `/api/site-accounts/suppliers/${supplier.id}/payments`, { amount: 5, payment_date: future }), 400, 'future')
+    expectStatus('a payment to a supplier that does not exist is refused', await a.call('POST', '/api/site-accounts/suppliers/999999/payments', { amount: 5, payment_date: today }), 404)
+
+    let statement = await statementOf(a, supplier.id)
+    const shape = statement.entries.map((x) => `${x.kind}:${x.amount}:${x.balance}`).join(' | ')
+    record('the statement lists every bill and payment with the balance after each',
+      shape === 'bill:1250.50:1250.50 | payment:1250.50:0.00 | bill:10000.00:10000.00 | payment:3000.00:7000.00 | payment:2500.25:4499.75', shape)
+    checkFields('the statement header adds up', statement.supplier, { name: 'Sabeh Beton', billed: '11250.50', paid: '6750.75', owed: '4499.75' })
+    checkFields('a bill row says where the cost belongs and whether it has a file', statement.entries[0], { project_name: 'Sites Test A Villa', division_name: 'Concrete Works', reference: 'INV-2291', has_file: true, with_bill: false })
+    checkFields('a payment row carries its note', statement.entries[3], { kind: 'payment', note: 'First part', with_bill: false, has_file: false })
+    record('the payment made with a receipt is marked as such', statement.entries[1].with_bill === true)
+
+    // one month of the statement: move the first receipt and its payment into last month
+    const lastMonthDate = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 15)).toISOString().slice(0, 10)
+    await db.query('update site_expenses set expense_date = $1 where id = $2', [lastMonthDate, bill.json.id])
+    const thisMonth = today.slice(0, 7)
+    statement = await statementOf(a, supplier.id, `?month=${thisMonth}`)
+    record("this month's statement opens with what was owed from before (the 10000 bill)", statement.opening_balance === '10000.00' && statement.month === thisMonth, `opening=${statement.opening_balance}`)
+    record("it lists only this month's entries and closes on today's balance", statement.entries.length === 4 && statement.closing_balance === '4499.75', `entries=${statement.entries.length} closing=${statement.closing_balance}`)
+    record('the months that have entries are offered, newest first', statement.months.length === 2 && statement.months[0] === thisMonth && statement.months[1] === lastMonthDate.slice(0, 7), JSON.stringify(statement.months))
+    statement = await statementOf(a, supplier.id, `?month=${lastMonthDate.slice(0, 7)}`)
+    record("last month's statement opens at zero and closes on the bill", statement.opening_balance === '0.00' && statement.closing_balance === '10000.00' && statement.entries.length === 1, `${statement.opening_balance} -> ${statement.closing_balance}`)
+    expectStatus('a badly written month is refused', await a.call('GET', `/api/site-accounts/suppliers/${supplier.id}?month=12-2026`), 400)
+
+    // cancelling
+    const pay1Id = (await statementOf(a, supplier.id)).entries.find((x) => x.kind === 'payment' && x.note === 'First part').id
+    const linkedPaymentId = (await statementOf(a, supplier.id)).entries.find((x) => x.kind === 'payment' && x.with_bill).id
+    expectStatus('cancelling a payment needs a reason', await a.call('POST', `/api/site-accounts/payments/${pay1Id}/cancel`, { reason: ' ' }), 400)
+    expectStatus('a payment is cancelled', await a.call('POST', `/api/site-accounts/payments/${pay1Id}/cancel`, { reason: 'Entered twice' }), 200)
+    statement = await statementOf(a, supplier.id)
+    record('a cancelled payment stops counting (4499.75 + 3000)', statement.supplier.owed === '7499.75', statement.supplier.owed)
+    const cancelledRow = statement.entries.find((x) => x.id === pay1Id && x.kind === 'payment')
+    record('it stays in the statement, marked with its reason', cancelledRow.cancelled_at !== null && cancelledRow.cancel_reason === 'Entered twice')
+    expectStatus('a cancelled payment cannot be cancelled again', await a.call('POST', `/api/site-accounts/payments/${pay1Id}/cancel`, { reason: 'again' }), 400, 'already cancelled')
+    expectStatus('a payment made with its receipt is not cancelled alone', await a.call('POST', `/api/site-accounts/payments/${linkedPaymentId}/cancel`, { reason: 'x' }), 400, 'together with its receipt')
+    expectStatus('a receipt is cancelled', await a.call('POST', `/api/site-accounts/expenses/${first.json.id}/cancel`, { reason: 'Wrong site' }), 200)
+    statement = await statementOf(a, supplier.id)
+    checkFields('cancelling a paid receipt cancels its payment with it', statement.supplier, { billed: '10000.00', paid: '2500.25', owed: '7499.75' })
+    const who = await db.query('select cancelled_by, cancel_reason from supplier_payments where id = $1', [linkedPaymentId])
+    record('who cancelled and why is kept on both', who.rows[0].cancelled_by !== null && who.rows[0].cancel_reason === 'Wrong site')
+    expectStatus('a cancelled receipt cannot be cancelled again', await a.call('POST', `/api/site-accounts/expenses/${first.json.id}/cancel`, { reason: 'again' }), 400, 'already cancelled')
+    overview = (await a.call('GET', '/api/site-accounts')).json
+    const concreteNow = overview.sites[0].divisions.find((d) => d.name === 'Concrete Works')
+    record('the cancelled receipt left its division total (2000.00 - 1250.50)', concreteNow.spent === '749.50' && concreteNow.receipts === 1, JSON.stringify(concreteNow))
+    expectStatus('a file cannot be attached to a cancelled receipt', await a.upload(`${fileUrl}?name=late.jpg`, JPEG, 'image/jpeg'), 400, 'cancelled')
+
+    // paid in advance: a payment with no bill yet
+    const advance = (await a.call('POST', '/api/site-accounts/suppliers', { name: 'Advance Tiler' })).json
+    await a.call('POST', `/api/site-accounts/suppliers/${advance.id}/payments`, { amount: 500, payment_date: today })
+    list = await listed()
+    record('a supplier paid in advance shows a negative balance', list.suppliers.find((x) => x.id === advance.id).owed === '-500.00')
+    record('an advance does not reduce what is owed to the others', list.total_owed === '7499.75', list.total_owed)
+    record('suppliers are listed with the most owed first', list.suppliers[0].id === supplier.id && list.suppliers[list.suppliers.length - 1].id === advance.id)
+
+    // another company
+    const bSuppliers = (await b.call('GET', '/api/site-accounts/suppliers')).json
+    record("company B sees none of company A's suppliers", bSuppliers.suppliers.length === 0 && bSuppliers.total_owed === '0.00', JSON.stringify(bSuppliers))
+    expectStatus("company B cannot open company A's supplier statement", await b.call('GET', `/api/site-accounts/suppliers/${supplier.id}`), 404)
+    expectStatus("company B cannot record a payment to company A's supplier", await b.call('POST', `/api/site-accounts/suppliers/${supplier.id}/payments`, { amount: 1, payment_date: today }), 404)
+    expectStatus("company B cannot cancel company A's receipt", await b.call('POST', `/api/site-accounts/expenses/${bill.json.id}/cancel`, { reason: 'x' }), 404)
+    const pay2Id = statement.entries.find((x) => x.kind === 'payment' && !x.cancelled_at).id
+    expectStatus("company B cannot cancel company A's payment", await b.call('POST', `/api/site-accounts/payments/${pay2Id}/cancel`, { reason: 'x' }), 404)
+    expectStatus("company B cannot use company A's supplier on its own receipt", await b.call('POST', '/api/site-accounts/expenses', { project_id: B.villaId, division_id: bConcrete.id, amount: 5, expense_date: today, payment: 'paid', supplier_id: supplier.id }), 400, 'Supplier does not exist')
+    expectStatus('two companies can each have a supplier with the same name', await b.call('POST', '/api/site-accounts/suppliers', { name: 'Sabeh Beton' }), 201)
+    record("company A's balance is untouched after all of that", (await statementOf(a, supplier.id)).supplier.owed === '7499.75')
+
     const e = makeClient(baseUrl)
     record('employee logs in', (await e.login(EMPLOYEE_EMAIL, EMPLOYEE_PASSWORD)).status === 200)
     expectStatus('an employee cannot open Site Accounts', await e.call('GET', '/api/site-accounts'), 403)
+    expectStatus('an employee cannot see what suppliers are owed', await e.call('GET', '/api/site-accounts/suppliers'), 403)
+    expectStatus('an employee cannot record a payment', await e.call('POST', `/api/site-accounts/suppliers/${supplier.id}/payments`, { amount: 1, payment_date: today }), 403)
     expectStatus('an employee cannot save a receipt', await e.call('POST', '/api/site-accounts/expenses', { ...base }), 403)
     expectStatus('an employee cannot upload a file', await e.upload(`${fileUrl}?name=x.jpg`, JPEG, 'image/jpeg'), 403)
     const eFile = await e.download(fileUrl)
