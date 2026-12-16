@@ -124,8 +124,7 @@
 }
 
 .scan:focus-visible,
-.jump button:focus-visible,
-.division:focus-visible {
+.jump button:focus-visible {
   outline: 2px solid #9fd3c4;
   outline-offset: 2px;
 }
@@ -148,6 +147,15 @@
   margin: auto;
   border: 2px solid currentColor;
   border-radius: 50%;
+}
+
+.placeholder {
+  margin: 2.5rem 0 0;
+  padding: 2.5rem 1.5rem;
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  border-radius: 16px;
+  color: rgba(238, 243, 240, 0.7);
+  text-align: center;
 }
 
 .sample {
@@ -251,15 +259,6 @@
   background: rgba(8, 18, 16, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 12px;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.division:hover {
-  border-color: rgba(159, 211, 196, 0.6);
-  background: rgba(8, 18, 16, 0.8);
 }
 
 .divisionName {
@@ -293,6 +292,73 @@
 .divisionNote {
   color: rgba(238, 243, 240, 0.55);
   font-size: 0.78rem;
+}
+
+/* A quiet button that reads as a link */
+.textButton {
+  padding: 0.35rem 0.2rem;
+  background: none;
+  border: 0;
+  color: #9fd3c4;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.textButton:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.scan:disabled,
+.back:disabled,
+.textButton:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.jump .jumpAdd {
+  border-style: dashed;
+  color: #9fd3c4;
+}
+
+/* Choosing which project becomes a site */
+.addSite {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 34rem;
+  margin-top: 1.25rem;
+  padding: 1.1rem;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+}
+
+.addSite .empty {
+  margin: 0;
+}
+
+/* a picker or an input with its buttons beside it */
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.inline select,
+.inline input {
+  flex: 1 1 12rem;
+  width: auto;
+}
+
+/* a receipt entered without a photo or PDF: the form alone, kept to a readable width */
+.reviewNoFile {
+  max-width: 34rem;
+  margin: 0 auto;
 }
 
 /* A division that just received a receipt */

@@ -15,6 +15,8 @@ export type AuthUser = {
   memberId: string
   employeeId: string | null
   employeeName: string | null
+  // Whether this user's company has the Site Accounts space switched on (organizations.site_accounts_enabled)
+  siteAccountsEnabled: boolean
 }
 
 // The login session is an HttpOnly cookie set by the server: the browser sends it automatically and page scripts can

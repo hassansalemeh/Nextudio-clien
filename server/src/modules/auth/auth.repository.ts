@@ -12,6 +12,7 @@ export async function selectUserBySession(tokenHash: string) {
   const result = await pool.query(
     `SELECT app_users.id, app_users.email,
             auth_sessions.organization_id, organizations.name AS organization_name,
+            organizations.site_accounts_enabled,
             organization_members.id AS member_id, organization_members.role,
             employees.id AS employee_id, employees.full_name AS employee_name, employees.is_active
      FROM auth_sessions

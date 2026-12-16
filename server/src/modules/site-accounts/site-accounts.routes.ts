@@ -1,0 +1,104 @@
+import express from 'express'
+import type { Express, NextFunction, Request, Response } from 'express'
+import { allow, organizationIdOf } from '../../middleware/auth'
+import { validate } from '../../middleware/validate'
+import { Role, sendError } from '../../shared'
+import { MAX_RECEIPT_FILE_BYTES, RECEIPT_UPLOAD_TYPES } from './site-accounts.files'
+import { addSiteBody, divisionBody, expenseBody, expenseIdParams, fileQuery, projectIdParams } from './site-accounts.schemas'
+import { addSite, createDivision, createExpense, loadExpenseFile, loadOverview, removeSite, saveExpenseFile } from './site-accounts.service'
+
+// Site Accounts is switched on per company (organizations.site_accounts_enabled). For a company that
+// has it off, every route below answers exactly as if the space did not exist for them.
+function siteAccountsEnabled(req: Request, res: Response, next: NextFunction) {
+  if (req.user?.siteAccountsEnabled) return next()
+  res.status(403).json({ error: 'Site Accounts is not switched on for this company' })
+}
+
+// The receipt file arrives as the raw request body (a photo or a PDF), not as JSON. A body over the
+// size limit is refused here with a plain message instead of the generic "request too large".
+const receiptFileBody = express.raw({ type: RECEIPT_UPLOAD_TYPES, limit: MAX_RECEIPT_FILE_BYTES })
+function receiptFile(req: Request, res: Response, next: NextFunction) {
+  receiptFileBody(req, res, (err?: unknown) => {
+    if (err && (err as { type?: string }).type === 'entity.too.large') {
+      res.status(400).json({ error: 'The largest a receipt file can be is 10 MB' })
+      return
+    }
+    next(err)
+  })
+}
+
+export function registerSiteAccountsRoutes(app: Express) {
+  // The sites with their divisions and totals, the division list, and the projects that can still be added
+  app.get('/api/site-accounts', allow(Role.Admin), siteAccountsEnabled, async (req, res) => {
+    try {
+      res.json(await loadOverview(organizationIdOf(req)))
+    } catch (err) {
+      sendError(res, err, 'Failed to load Site Accounts')
+    }
+  })
+
+  // Marks a project as a construction site, so it appears in Site Accounts
+  app.post('/api/site-accounts/sites', allow(Role.Admin), siteAccountsEnabled, validate({ body: addSiteBody }), async (req, res) => {
+    try {
+      res.status(201).json(await addSite(organizationIdOf(req), req.body.project_id))
+    } catch (err) {
+      sendError(res, err, 'Failed to add the site')
+    }
+  })
+
+  // Takes a site out again - only while nothing is filed under it. The project itself is untouched.
+  app.delete('/api/site-accounts/sites/:projectId', allow(Role.Admin), siteAccountsEnabled, validate({ params: projectIdParams }), async (req, res) => {
+    try {
+      res.json(await removeSite(organizationIdOf(req), req.params.projectId))
+    } catch (err) {
+      sendError(res, err, 'Failed to remove the site')
+    }
+  })
+
+  app.post('/api/site-accounts/divisions', allow(Role.Admin), siteAccountsEnabled, validate({ body: divisionBody }), async (req, res) => {
+    try {
+      res.status(201).json(await createDivision(organizationIdOf(req), req.body.name))
+    } catch (err) {
+      sendError(res, err, 'Failed to add the division', 'A division with this name already exists')
+    }
+  })
+
+  // Files one receipt under a site and a division
+  app.post('/api/site-accounts/expenses', allow(Role.Admin), siteAccountsEnabled, validate({ body: expenseBody }), async (req, res) => {
+    try {
+      res.status(201).json(await createExpense(organizationIdOf(req), req.body, req.user!.id))
+    } catch (err) {
+      sendError(res, err, 'Failed to save the receipt')
+    }
+  })
+
+  // Attaches the photo or PDF to a receipt (sending another one replaces it)
+  app.put(
+    '/api/site-accounts/expenses/:expenseId/file',
+    allow(Role.Admin),
+    siteAccountsEnabled,
+    receiptFile,
+    validate({ params: expenseIdParams, query: fileQuery }),
+    async (req, res) => {
+      try {
+        const { name } = req.query as unknown as { name: string }
+        res.json(await saveExpenseFile(organizationIdOf(req), req.params.expenseId, name, req.body))
+      } catch (err) {
+        sendError(res, err, 'Failed to save the receipt file')
+      }
+    }
+  )
+
+  // The stored photo or PDF, shown in the browser
+  app.get('/api/site-accounts/expenses/:expenseId/file', allow(Role.Admin), siteAccountsEnabled, validate({ params: expenseIdParams }), async (req, res) => {
+    try {
+      const file = await loadExpenseFile(organizationIdOf(req), req.params.expenseId)
+      res.setHeader('Content-Type', file.mime_type)
+      res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(file.file_name)}`)
+      res.setHeader('Cache-Control', 'private, no-store')
+      res.send(file.data)
+    } catch (err) {
+      sendError(res, err, 'Failed to load the receipt file')
+    }
+  })
+}

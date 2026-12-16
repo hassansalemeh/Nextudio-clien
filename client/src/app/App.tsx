@@ -95,7 +95,10 @@ function App() {
 
   // Site Accounts is a separate full-screen space, not a page of this app: it is drawn on its own,
   // without the sidebar, and reached through the circle transition from the button in the sidebar.
-  if (!isEmployee && location.pathname.startsWith('/site-accounts')) {
+  // It is switched on per company: for everyone else neither the button nor the space exists (and the
+  // server refuses its API regardless).
+  const hasSiteAccounts = !isEmployee && user.siteAccountsEnabled
+  if (hasSiteAccounts && location.pathname.startsWith('/site-accounts')) {
     return <SiteAccountsPage />
   }
 
@@ -167,7 +170,7 @@ function App() {
           })}
         </nav>
         <div className="sidebar-footer">
-          {!isEmployee && <button type="button" className="sidebar-space-link" onClick={openSiteAccounts}>
+          {hasSiteAccounts && <button type="button" className="sidebar-space-link" onClick={openSiteAccounts}>
             <span>Site Accounts</span>
             <span aria-hidden="true">→</span>
           </button>}
