@@ -10,6 +10,7 @@ import {
   bookEntryBody,
   bookEntryIdParams,
   bookIdParams,
+  companyMoneyQuery,
   cancelBody,
   divisionBody,
   expenseBody,
@@ -26,7 +27,7 @@ import {
   supplierIdParams,
 } from './site-accounts.schemas'
 import { addSiteMoney, cancelSiteMoney, loadDivisionReceipts, loadSiteMoney } from './site-money.service'
-import { addBookEntry, cancelBookEntry, createBook, listBooks, loadBookStatement } from './money-books.service'
+import { addBookEntry, cancelBookEntry, createBook, listBooks, loadBookStatement, loadCompanyMoney } from './money-books.service'
 import {
   addSite,
   cancelExpense,
@@ -196,6 +197,16 @@ export function registerSiteAccountsRoutes(app: Express) {
   })
 
   // ---- the Money page: the company's own money, and money held for clients ----
+
+  // The company's own money as one page: its places, the total, and one list of everything in and out
+  app.get('/api/site-accounts/company-money', allow(Role.Admin), siteAccountsEnabled, validate({ query: companyMoneyQuery }), async (req, res) => {
+    try {
+      const { month, place } = req.query as unknown as { month: string | null; place: string | null }
+      res.json(await loadCompanyMoney(organizationIdOf(req), month, place))
+    } catch (err) {
+      sendError(res, err, 'Failed to load the money')
+    }
+  })
 
   // Every account with what went in, what went out and its balance; company and client money apart
   app.get('/api/site-accounts/books', allow(Role.Admin), siteAccountsEnabled, async (req, res) => {

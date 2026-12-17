@@ -104,6 +104,57 @@ export async function cancelBookEntry(organizationId: string, entryId: string, r
     const current = await repository.selectEntryForUpdate(tx, organizationId, entryId)
     if (!current) throw new HttpError(404, 'Entry not found')
     if (current.cancelled_at) throw new HttpError(400, 'This entry is already cancelled')
+    if (current.from_site) throw new HttpError(400, "This is the company's share from a site. Cancel it on that site and it is cancelled here too.")
     await repository.updateEntryCancelled(tx, entryId, userId, reason)
   })
+}
+
+// The company's own money as one page: where it is kept (each place with its balance), what it has in
+// total, and one list of everything that came in and went out - for the whole history, one month,
+// and all places or one. The balance on each line is the balance of what is being looked at: of all
+// the places together, or of the one chosen.
+export async function loadCompanyMoney(organizationId: string, month: string | null, placeId: string | null) {
+  const [books, all, shares, companyName] = await Promise.all([
+    repository.selectBooks(organizationId),
+    repository.selectCompanyEntries(organizationId),
+    loadCompanyShares(organizationId),
+    selectCompanyName(organizationId),
+  ])
+  const places = books.filter((book) => book.kind === 'company').map((book) => ({ id: book.id, name: book.name, balance: book.balance, entries: book.entries }))
+  if (placeId !== null && !places.some((place) => place.id === placeId)) throw new HttpError(404, 'Place not found')
+  const shown = placeId === null ? all : all.filter((entry) => entry.place_id === placeId)
+
+  let balance = 0
+  const withBalance = shown.map((entry) => {
+    if (!entry.cancelled_at) balance = Math.round((balance + (entry.direction === 'in' ? 1 : -1) * Number(entry.amount)) * 100) / 100
+    return { ...entry, balance: balance.toFixed(2) }
+  })
+  const monthOf = (entry: { date: string | null }) => (entry.date === null ? '' : entry.date.slice(0, 7))
+  const months = [...new Set(shown.filter((entry) => entry.date !== null).map(monthOf))].sort().reverse()
+  const inMonth = month === null ? withBalance : withBalance.filter((entry) => monthOf(entry) === month)
+  const before = month === null ? [] : withBalance.filter((entry) => monthOf(entry) < month)
+  const opening = before.length > 0 ? before[before.length - 1].balance : '0.00'
+  const counted = inMonth.filter((entry) => !entry.cancelled_at)
+  const total = (direction: 'in' | 'out') => counted.filter((entry) => entry.direction === direction).reduce((sum_, entry) => sum_ + Number(entry.amount), 0).toFixed(2)
+
+  return {
+    company_name: companyName,
+    places,
+    total_balance: sum(places.map((place) => place.balance)),
+    month,
+    place: placeId,
+    months,
+    undated_entries: shown.filter((entry) => entry.date === null).length,
+    opening_balance: opening,
+    closing_balance: inMonth.length > 0 ? inMonth[inMonth.length - 1].balance : opening,
+    // of what is listed (the month and place chosen)
+    money_in: total('in'),
+    money_out: total('out'),
+    entries: inMonth,
+    // what the company took from each site it runs; recorded on the site itself
+    site_shares: shares.sites,
+    site_share_total: shares.total,
+    // money held for clients that is not a site (kept apart, never in the totals above)
+    client_accounts: books.filter((book) => book.kind === 'client'),
+  }
 }

@@ -105,10 +105,19 @@ export type SiteMoneyEntry = {
   amount: string
   date: string
   note: string | null
+  // for the company's share: the place it went into, when that was recorded
+  place_name: string | null
   cancelled_at: string | null
   cancel_reason: string | null
 }
-export type SiteMoneyPage = { site: { id: string; name: string; client_name: string }; company_name: string; money: SiteMoney; entries: SiteMoneyEntry[] }
+export type SiteMoneyPage = {
+  site: { id: string; name: string; client_name: string }
+  company_name: string
+  // where the company keeps its own money: its share can go straight into one of these
+  places: { id: string; name: string }[]
+  money: SiteMoney
+  entries: SiteMoneyEntry[]
+}
 
 export type DivisionReceipt = {
   id: string
@@ -123,3 +132,28 @@ export type DivisionReceipt = {
   has_file: boolean
 }
 export type DivisionReceipts = { site: { id: string; name: string; client_name: string }; division: { id: string; name: string }; spent: string; receipts: DivisionReceipt[] }
+
+// ---- the company's own money as one page ----
+
+export type CompanyEntry = BookEntry & { place_id: string; place_name: string; from_site: boolean }
+
+export type CompanyMoney = {
+  company_name: string
+  // where the money is kept (the safe, Whish, the bank...), each with what is in it now
+  places: { id: string; name: string; balance: string; entries: number }[]
+  total_balance: string
+  month: string | null
+  place: string | null
+  months: string[]
+  undated_entries: number
+  opening_balance: string
+  closing_balance: string
+  // of what is listed (the month and place chosen)
+  money_in: string
+  money_out: string
+  entries: CompanyEntry[]
+  site_shares: { id: string; name: string; client_name: string; share: string }[]
+  site_share_total: string
+  // money held for clients that is not a site; never in the totals
+  client_accounts: Book[]
+}

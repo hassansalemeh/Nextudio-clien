@@ -1,5 +1,5 @@
 import { apiDelete, apiFetch, apiGet, apiPost } from '../../shared/api/client'
-import type { BookKind, BookList, BookStatement, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
+import type { BookKind, BookList, BookStatement, CompanyMoney, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
 
 // Turns a response into its JSON body, or throws the server's own message (falling back to `fallback`)
 async function readBody<T>(response: Response, fallback: string): Promise<T> {
@@ -98,7 +98,10 @@ export async function fetchSiteMoney(projectId: string): Promise<SiteMoneyPage> 
   return readBody(await apiGet(`/api/site-accounts/sites/${projectId}`), 'Could not load the site.')
 }
 
-export async function addSiteMoney(projectId: string, input: { kind: 'client_in' | 'to_company'; amount: number; entry_date: string; note: string }): Promise<SiteMoneyPage> {
+export async function addSiteMoney(
+  projectId: string,
+  input: { kind: 'client_in' | 'to_company'; amount: number; entry_date: string; note: string; place_id: string | null }
+): Promise<SiteMoneyPage> {
   return readBody(await apiPost(`/api/site-accounts/sites/${projectId}/money`, input), 'Could not save the entry.')
 }
 
@@ -108,4 +111,13 @@ export async function cancelSiteMoney(entryId: string, reason: string): Promise<
 
 export async function fetchDivisionReceipts(projectId: string, divisionId: string): Promise<DivisionReceipts> {
   return readBody(await apiGet(`/api/site-accounts/sites/${projectId}/divisions/${divisionId}`), 'Could not load the receipts.')
+}
+
+// The company's own money as one page: its places, the total, and one list of everything in and out
+export async function fetchCompanyMoney(month: string, place: string): Promise<CompanyMoney> {
+  const query = new URLSearchParams()
+  if (month) query.set('month', month)
+  if (place) query.set('place', place)
+  const suffix = query.toString()
+  return readBody(await apiGet(`/api/site-accounts/company-money${suffix ? `?${suffix}` : ''}`), 'Could not load the money.')
 }

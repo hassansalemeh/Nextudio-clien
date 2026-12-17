@@ -162,16 +162,18 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
             {sites.map((site) => (
               <button key={site.id} type="button" onClick={() => jumpTo(site.id)}>{site.name}</button>
             ))}
-            {!addingSite && <button type="button" className={styles.jumpAdd} onClick={() => { setActionError(''); setAddingSite(true) }}>+ Add a site</button>}
+            {!addingSite && <button type="button" className={styles.jumpAdd} onClick={() => { setActionError(''); setAddingSite(true) }}>+ Add a project as a site</button>}
           </nav>
         )}
 
         {addingSite && (
           <div className={styles.addSite}>
             {available.length === 0 ? (
-              <p className={styles.empty}>Every project is already a site. A new site starts as a project in Control.</p>
+              <p className={styles.empty}>Every project in Control is already a site here. A new site starts as a project in Control.</p>
             ) : (
               <label className={styles.field}>
+                <span className={styles.panelTitle}>Add a project as a site</span>
+                <span className={styles.empty}>Choose a project from Control. It will appear here so its receipts can be filed.</span>
                 Which project is a construction site?
                 <select value={projectToAdd} onChange={(e) => setProjectToAdd(e.target.value)}>
                   <option value="">Choose a project</option>
@@ -184,7 +186,7 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
             <div className={styles.formActions}>
               {available.length > 0 && (
                 <button type="button" className={styles.scan} disabled={busy || !projectToAdd} onClick={() => changeSites(() => addSite(projectToAdd), 'Could not add the site.')}>
-                  Add site
+                  Add it as a site
                 </button>
               )}
               <button type="button" className={styles.back} onClick={() => { setAddingSite(false); setProjectToAdd('') }}>Cancel</button>
@@ -193,7 +195,7 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
         )}
 
         {overview && sites.length === 0 && !addingSite && (
-          <p className={styles.placeholder}>No sites yet. Use "Add a site" to choose which projects are construction sites.</p>
+          <p className={styles.placeholder}>No sites yet. Use "Add a project as a site" to choose which projects from Control are construction sites.</p>
         )}
 
         {sites.map((site) => (

@@ -78,4 +78,12 @@ export const siteMoneyBody = z.object({
   amount: positiveAmount,
   entry_date: isoDate('Date'),
   note: optionalText('Note', { max: 300 }),
+  // for the company share: the place it went into (the safe, Whish...); left out: not recorded in any
+  place_id: optionalIdString('Place'),
+})
+
+// The company's own money, all places together: one month, one place, or everything
+export const companyMoneyQuery = z.object({
+  month: z.union([z.null(), z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'month must look like 2026-12')]).optional().default(null),
+  place: z.union([z.null(), z.string().regex(/^\d+$/, 'place must be an id')]).optional().default(null),
 })

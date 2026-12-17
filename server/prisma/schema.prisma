@@ -1055,25 +1055,27 @@ model supplier_payments {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model account_book_entries {
-  id                                                           BigInt        @id @default(autoincrement())
+  id                                                           BigInt              @id @default(autoincrement())
   organization_id                                              BigInt
   book_id                                                      BigInt
   direction                                                    String
-  amount                                                       Decimal       @db.Decimal(14, 2)
-  entry_date                                                   DateTime?     @db.Date
+  amount                                                       Decimal             @db.Decimal(14, 2)
+  entry_date                                                   DateTime?           @db.Date
   description                                                  String
   category                                                     String?
   position                                                     Int?
   import_batch                                                 String?
   created_by_user_id                                           BigInt?
-  created_at                                                   DateTime      @default(now()) @db.Timestamptz(6)
-  cancelled_at                                                 DateTime?     @db.Timestamptz(6)
+  created_at                                                   DateTime            @default(now()) @db.Timestamptz(6)
+  cancelled_at                                                 DateTime?           @db.Timestamptz(6)
   cancelled_by                                                 BigInt?
   cancel_reason                                                String?
-  account_books                                                account_books @relation(fields: [organization_id, book_id], references: [organization_id, id], onUpdate: NoAction, map: "account_book_entries_book_fk")
-  app_users_account_book_entries_cancelled_byToapp_users       app_users?    @relation("account_book_entries_cancelled_byToapp_users", fields: [cancelled_by], references: [id], onUpdate: NoAction)
-  app_users_account_book_entries_created_by_user_idToapp_users app_users?    @relation("account_book_entries_created_by_user_idToapp_users", fields: [created_by_user_id], references: [id], onUpdate: NoAction)
-  organizations                                                organizations @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
+  site_money_entry_id                                          BigInt?             @unique(map: "account_book_entries_site_money_entry_key", where: raw("(site_money_entry_id IS NOT NULL)"))
+  account_books                                                account_books       @relation(fields: [organization_id, book_id], references: [organization_id, id], onUpdate: NoAction, map: "account_book_entries_book_fk")
+  app_users_account_book_entries_cancelled_byToapp_users       app_users?          @relation("account_book_entries_cancelled_byToapp_users", fields: [cancelled_by], references: [id], onUpdate: NoAction)
+  app_users_account_book_entries_created_by_user_idToapp_users app_users?          @relation("account_book_entries_created_by_user_idToapp_users", fields: [created_by_user_id], references: [id], onUpdate: NoAction)
+  organizations                                                organizations       @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
+  site_money_entries                                           site_money_entries? @relation(fields: [site_money_entry_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([organization_id, book_id, entry_date], map: "account_book_entries_book_idx")
   @@index([import_batch], where: raw("(import_batch IS NOT NULL)"))
@@ -1099,23 +1101,24 @@ model account_books {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model site_money_entries {
-  id                                                         BigInt        @id @default(autoincrement())
+  id                                                         BigInt                @id @default(autoincrement())
   organization_id                                            BigInt
   project_id                                                 BigInt
   kind                                                       String
-  amount                                                     Decimal       @db.Decimal(14, 2)
-  entry_date                                                 DateTime      @db.Date
+  amount                                                     Decimal               @db.Decimal(14, 2)
+  entry_date                                                 DateTime              @db.Date
   note                                                       String?
   import_batch                                               String?
   created_by_user_id                                         BigInt?
-  created_at                                                 DateTime      @default(now()) @db.Timestamptz(6)
-  cancelled_at                                               DateTime?     @db.Timestamptz(6)
+  created_at                                                 DateTime              @default(now()) @db.Timestamptz(6)
+  cancelled_at                                               DateTime?             @db.Timestamptz(6)
   cancelled_by                                               BigInt?
   cancel_reason                                              String?
-  app_users_site_money_entries_cancelled_byToapp_users       app_users?    @relation("site_money_entries_cancelled_byToapp_users", fields: [cancelled_by], references: [id], onUpdate: NoAction)
-  app_users_site_money_entries_created_by_user_idToapp_users app_users?    @relation("site_money_entries_created_by_user_idToapp_users", fields: [created_by_user_id], references: [id], onUpdate: NoAction)
-  organizations                                              organizations @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
-  projects                                                   projects      @relation(fields: [organization_id, project_id], references: [organization_id, id], onUpdate: NoAction, map: "site_money_entries_project_fk")
+  account_book_entries                                       account_book_entries?
+  app_users_site_money_entries_cancelled_byToapp_users       app_users?            @relation("site_money_entries_cancelled_byToapp_users", fields: [cancelled_by], references: [id], onUpdate: NoAction)
+  app_users_site_money_entries_created_by_user_idToapp_users app_users?            @relation("site_money_entries_created_by_user_idToapp_users", fields: [created_by_user_id], references: [id], onUpdate: NoAction)
+  organizations                                              organizations         @relation(fields: [organization_id], references: [id], onUpdate: NoAction)
+  projects                                                   projects              @relation(fields: [organization_id, project_id], references: [organization_id, id], onUpdate: NoAction, map: "site_money_entries_project_fk")
 
   @@index([import_batch], where: raw("(import_batch IS NOT NULL)"))
   @@index([organization_id, project_id, entry_date], map: "site_money_entries_project_idx")

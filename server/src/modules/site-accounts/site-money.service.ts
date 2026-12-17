@@ -3,6 +3,7 @@ import { prisma } from '../../db'
 import { HttpError, roundMoney } from '../../shared'
 import type { siteMoneyBody } from './site-accounts.schemas'
 import { selectDateNotInFuture, selectDivision } from './site-accounts.repository'
+import { selectBook } from './money-books.repository'
 import * as repository from './site-money.repository'
 
 // The money of a site: what the client paid in, what went out to suppliers and on costs, the
@@ -21,14 +22,17 @@ const KIND_LABEL: Record<repository.SiteMoneyKind, string> = {
 export async function loadSiteMoney(organizationId: string, projectId: string) {
   const site = await repository.selectSite(prisma, organizationId, projectId)
   if (!site) throw new HttpError(404, 'Site not found')
-  const [totals, entries, companyName] = await Promise.all([
+  const [totals, entries, companyName, places] = await Promise.all([
     repository.selectSiteMoneyTotals(organizationId, projectId),
     repository.selectSiteMoneyEntries(organizationId, projectId),
     repository.selectCompanyName(organizationId),
+    repository.selectPlaces(organizationId),
   ])
   return {
     site,
     company_name: companyName,
+    // where the company keeps its own money: the share can go straight into one of these
+    places,
     money: totals[0],
     entries: entries.map((entry) => ({ ...entry, label: KIND_LABEL[entry.kind], direction: entry.kind === 'client_in' || entry.kind === 'from_company' || entry.kind === 'other_in' ? 'in' : 'out' })),
   }
@@ -39,8 +43,18 @@ export async function addSiteMoney(organizationId: string, projectId: string, bo
   if (amount <= 0) throw new HttpError(400, 'Amount must be greater than 0')
   await prisma.$transaction(async (tx) => {
     if (!(await selectDateNotInFuture(tx, body.entry_date))) throw new HttpError(400, 'The date cannot be in the future')
-    if (!(await repository.selectSite(tx, organizationId, projectId))) throw new HttpError(404, 'Site not found')
-    await repository.insertSiteMoneyEntry(tx, organizationId, projectId, { kind: body.kind, amount, entry_date: body.entry_date, note: body.note }, userId)
+    const site = await repository.selectSite(tx, organizationId, projectId)
+    if (!site) throw new HttpError(404, 'Site not found')
+    const intoPlace = body.kind === 'to_company' ? body.place_id : null
+    if (intoPlace !== null) {
+      const place = await selectBook(tx, organizationId, intoPlace)
+      if (!place || place.kind !== 'company') throw new HttpError(400, 'That place does not exist')
+    }
+    const entryId = await repository.insertSiteMoneyEntry(tx, organizationId, projectId, { kind: body.kind, amount, entry_date: body.entry_date, note: body.note }, userId)
+    // the share lands in the company's own money in the same step, so nobody enters it twice
+    if (intoPlace !== null) {
+      await repository.insertShareIntoPlace(tx, organizationId, intoPlace, entryId, { amount, entry_date: body.entry_date, description: `Share from ${site.name}${body.note ? ` (${body.note})` : ''}`, category: site.name }, userId)
+    }
   })
   return loadSiteMoney(organizationId, projectId)
 }
@@ -51,6 +65,8 @@ export async function cancelSiteMoney(organizationId: string, entryId: string, r
     if (!current) throw new HttpError(404, 'Entry not found')
     if (current.cancelled_at) throw new HttpError(400, 'This entry is already cancelled')
     await repository.updateSiteMoneyEntryCancelled(tx, entryId, userId, reason)
+    // and the matching entry in the company's own money, if the share was put into a place
+    await repository.updateShareInPlaceCancelled(tx, entryId, userId, reason)
   })
 }
 

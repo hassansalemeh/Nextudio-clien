@@ -94,14 +94,40 @@ export async function insertEntry(tx: Prisma.TransactionClient, organizationId: 
 
 // FOR UPDATE: two people cancelling the same entry at once must not both pass the "already cancelled?" check
 export async function selectEntryForUpdate(tx: Prisma.TransactionClient, organizationId: string, entryId: string) {
-  const rows = await tx.$queryRaw<{ cancelled_at: Date | null; book_id: bigint }[]>`
-    SELECT cancelled_at, book_id FROM account_book_entries
+  const rows = await tx.$queryRaw<{ cancelled_at: Date | null; book_id: bigint; site_money_entry_id: bigint | null }[]>`
+    SELECT cancelled_at, book_id, site_money_entry_id FROM account_book_entries
     WHERE id = ${BigInt(entryId)} AND organization_id = ${BigInt(organizationId)} FOR UPDATE`
-  return rows[0] ? { cancelled_at: rows[0].cancelled_at, book_id: rows[0].book_id.toString() } : null
+  return rows[0] ? { cancelled_at: rows[0].cancelled_at, book_id: rows[0].book_id.toString(), from_site: rows[0].site_money_entry_id !== null } : null
 }
 
 export async function updateEntryCancelled(tx: Prisma.TransactionClient, entryId: string, userId: string, reason: string) {
   await tx.$executeRaw`
     UPDATE account_book_entries SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason}
     WHERE id = ${BigInt(entryId)}`
+}
+
+type CompanyEntryRow = EntryRow & { book_id: bigint; book_name: string; from_site: boolean }
+
+// Every entry of the company's own money, all places together, in date order
+export async function selectCompanyEntries(organizationId: string) {
+  const rows = await prisma.$queryRaw<CompanyEntryRow[]>`
+    SELECT e.id, e.direction, e.amount, e.entry_date, e.description, e.category, e.cancelled_at, e.cancel_reason,
+           b.id AS book_id, b.name AS book_name, e.site_money_entry_id IS NOT NULL AS from_site
+    FROM account_book_entries e JOIN account_books b ON b.id = e.book_id
+    WHERE e.organization_id = ${BigInt(organizationId)} AND b.kind = 'company' AND b.is_active
+    ORDER BY e.entry_date NULLS FIRST, e.position NULLS LAST, e.created_at, e.id`
+  return rows.map((row) => ({
+    id: row.id.toString(),
+    direction: row.direction,
+    amount: money(row.amount),
+    date: row.entry_date ? dateOnly(row.entry_date) : null,
+    description: row.description,
+    category: row.category,
+    cancelled_at: row.cancelled_at,
+    cancel_reason: row.cancel_reason,
+    place_id: row.book_id.toString(),
+    place_name: row.book_name,
+    // it is the company's share from a site: it is cancelled on that site, not here
+    from_site: row.from_site,
+  }))
 }

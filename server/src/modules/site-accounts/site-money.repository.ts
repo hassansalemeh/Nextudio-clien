@@ -69,20 +69,24 @@ export async function selectSiteMoneyTotals(organizationId: string, projectId: s
   })
 }
 
-type EntryRow = { id: bigint; kind: SiteMoneyKind; amount: Prisma.Decimal; entry_date: Date; note: string | null; cancelled_at: Date | null; cancel_reason: string | null }
+type EntryRow = { id: bigint; kind: SiteMoneyKind; amount: Prisma.Decimal; entry_date: Date; note: string | null; cancelled_at: Date | null; cancel_reason: string | null; place_name: string | null }
 
 export async function selectSiteMoneyEntries(organizationId: string, projectId: string) {
   const rows = await prisma.$queryRaw<EntryRow[]>`
-    SELECT id, kind, amount, entry_date, note, cancelled_at, cancel_reason
-    FROM site_money_entries
-    WHERE organization_id = ${BigInt(organizationId)} AND project_id = ${BigInt(projectId)}
-    ORDER BY entry_date, created_at, id`
+    SELECT m.id, m.kind, m.amount, m.entry_date, m.note, m.cancelled_at, m.cancel_reason, b.name AS place_name
+    FROM site_money_entries m
+    LEFT JOIN account_book_entries e ON e.site_money_entry_id = m.id
+    LEFT JOIN account_books b ON b.id = e.book_id
+    WHERE m.organization_id = ${BigInt(organizationId)} AND m.project_id = ${BigInt(projectId)}
+    ORDER BY m.entry_date, m.created_at, m.id`
   return rows.map((row) => ({
     id: row.id.toString(),
     kind: row.kind,
     amount: money(row.amount),
     date: dateOnly(row.entry_date),
     note: row.note,
+    // for the company share: the place it went into, when that was recorded
+    place_name: row.place_name,
     cancelled_at: row.cancelled_at,
     cancel_reason: row.cancel_reason,
   }))
@@ -95,9 +99,39 @@ export async function insertSiteMoneyEntry(
   input: { kind: SiteMoneyKind; amount: number; entry_date: string; note: string | null },
   userId: string
 ) {
-  await tx.$executeRaw`
+  const rows = await tx.$queryRaw<{ id: bigint }[]>`
     INSERT INTO site_money_entries (organization_id, project_id, kind, amount, entry_date, note, created_by_user_id)
-    VALUES (${BigInt(organizationId)}, ${BigInt(projectId)}, ${input.kind}, ${input.amount}, ${input.entry_date}::date, ${input.note}, ${BigInt(userId)})`
+    VALUES (${BigInt(organizationId)}, ${BigInt(projectId)}, ${input.kind}, ${input.amount}, ${input.entry_date}::date, ${input.note}, ${BigInt(userId)})
+    RETURNING id`
+  return rows[0].id.toString()
+}
+
+// The company's share going into one of its own places: one entry there, tied to the site entry
+export async function insertShareIntoPlace(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  placeId: string,
+  siteMoneyEntryId: string,
+  input: { amount: number; entry_date: string; description: string; category: string },
+  userId: string
+) {
+  await tx.$executeRaw`
+    INSERT INTO account_book_entries (organization_id, book_id, direction, amount, entry_date, description, category, created_by_user_id, site_money_entry_id)
+    VALUES (${BigInt(organizationId)}, ${BigInt(placeId)}, 'in', ${input.amount}, ${input.entry_date}::date, ${input.description}, ${input.category},
+            ${BigInt(userId)}, ${BigInt(siteMoneyEntryId)})`
+}
+
+export async function updateShareInPlaceCancelled(tx: Prisma.TransactionClient, siteMoneyEntryId: string, userId: string, reason: string) {
+  await tx.$executeRaw`
+    UPDATE account_book_entries SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason}
+    WHERE site_money_entry_id = ${BigInt(siteMoneyEntryId)} AND cancelled_at IS NULL`
+}
+
+// The places the company keeps its own money, for the "where did it go?" choice
+export async function selectPlaces(organizationId: string) {
+  const rows = await prisma.$queryRaw<{ id: bigint; name: string }[]>`
+    SELECT id, name FROM account_books WHERE organization_id = ${BigInt(organizationId)} AND kind = 'company' AND is_active ORDER BY lower(name)`
+  return rows.map((row) => ({ id: row.id.toString(), name: row.name }))
 }
 
 // FOR UPDATE: two people cancelling the same entry at once must not both pass the "already cancelled?" check

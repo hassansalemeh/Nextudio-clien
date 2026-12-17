@@ -549,12 +549,42 @@ async function main() {
     expectStatus('two companies can each have an account with the same name', await b.call('POST', '/api/site-accounts/books', { name: 'Office safe', kind: 'company' }), 201)
     record("company A's balance is untouched after all of that", (await a.call('GET', `/api/site-accounts/books/${safeId}`)).json.book.balance === '850.00')
 
+    // ---- the company's own money as one page, and the site share going straight into a place ----
+    let cm = (await a.call('GET', '/api/site-accounts/company-money')).json
+    record('the company page lists its places with what is in each, and the total', cm.places.length === 1 && cm.places[0].name === 'Office safe' && cm.places[0].balance === '850.00' && cm.total_balance === '850.00' && cm.client_accounts.length === 1, JSON.stringify([cm.places, cm.total_balance]))
+    record('client money is never in the company total or its list', !cm.entries.some((x) => x.description === 'Down payment'))
+    const whish = (await a.call('POST', '/api/site-accounts/books', { name: 'Whish', kind: 'company' })).json.book.id
+    await entry(whish, { direction: 'in', amount: 40, entry_date: '2026-02-10', description: 'Whish top-up' })
+    cm = (await a.call('GET', '/api/site-accounts/company-money')).json
+    record('all places are listed together with one running balance', cm.total_balance === '890.00' && cm.entries.filter((x) => !x.cancelled_at).length === 4 && cm.entries[cm.entries.length - 1].balance === '890.00' && cm.money_in === '1090.00' && cm.money_out === '200.00', JSON.stringify([cm.total_balance, cm.money_in, cm.money_out]))
+    const febAll = (await a.call('GET', '/api/site-accounts/company-money?month=2026-02')).json
+    record('one month of all places: brought in, the month, carried out', febAll.opening_balance === '1000.00' && febAll.closing_balance === '890.00' && febAll.entries.length === 3, JSON.stringify([febAll.opening_balance, febAll.closing_balance, febAll.entries.length]))
+    const onlyWhish = (await a.call('GET', `/api/site-accounts/company-money?place=${whish}`)).json
+    record('one place only', onlyWhish.entries.length === 1 && onlyWhish.entries[0].balance === '40.00' && onlyWhish.total_balance === '890.00')
+    expectStatus('a place that does not exist is refused', await a.call('GET', '/api/site-accounts/company-money?place=999999'), 404)
+    expectStatus("company B cannot look at company A's place", await b.call('GET', `/api/site-accounts/company-money?place=${whish}`), 404)
+    expectStatus('the share cannot go into client money', await a.call('POST', `${siteUrl}/money`, { kind: 'to_company', amount: 10, entry_date: today, place_id: wolloId }), 400, 'does not exist')
+    const intoSafe = await a.call('POST', `${siteUrl}/money`, { kind: 'to_company', amount: 700, entry_date: today, note: '10%', place_id: safeId })
+    expectStatus('the company share can go straight into one of its places', intoSafe, 201)
+    cm = (await a.call('GET', '/api/site-accounts/company-money')).json
+    const shareLine = cm.entries.find((x) => x.from_site)
+    record('it shows in the company list by itself, as money in', cm.total_balance === '1590.00' && shareLine && shareLine.direction === 'in' && shareLine.amount === '700.00' && shareLine.description === 'Share from Sites Test A Office Design (10%)' && shareLine.place_name === 'Office safe', JSON.stringify([cm.total_balance, shareLine]))
+    record('the site says where its share went', intoSafe.json.entries.some((x) => x.kind === 'to_company' && x.place_name === 'Office safe' && !x.cancelled_at) && intoSafe.json.money.left === '4600.00', JSON.stringify(intoSafe.json.money))
+    expectStatus('that line cannot be cancelled from the company page', await a.call('POST', `/api/site-accounts/book-entries/${shareLine.id}/cancel`, { reason: 'x' }), 400, 'Cancel it on that site')
+    const siteShare = intoSafe.json.entries.find((x) => x.kind === 'to_company' && !x.cancelled_at)
+    expectStatus('cancelling the share on the site', await a.call('POST', `/api/site-accounts/site-money/${siteShare.id}/cancel`, { reason: 'wrong' }), 200)
+    cm = (await a.call('GET', '/api/site-accounts/company-money')).json
+    record('cancels it in the company money too', cm.total_balance === '890.00' && cm.entries.find((x) => x.id === shareLine.id).cancel_reason === 'wrong', cm.total_balance)
+    await a.call('POST', `${siteUrl}/money`, { kind: 'client_in', amount: 5, entry_date: today, place_id: safeId })
+    record('a client payment never goes into the company money', (await a.call('GET', '/api/site-accounts/company-money')).json.total_balance === '890.00')
+
     const e = makeClient(baseUrl)
     record('employee logs in', (await e.login(EMPLOYEE_EMAIL, EMPLOYEE_PASSWORD)).status === 200)
     expectStatus('an employee cannot open Site Accounts', await e.call('GET', '/api/site-accounts'), 403)
     expectStatus('an employee cannot see what suppliers are owed', await e.call('GET', '/api/site-accounts/suppliers'), 403)
     expectStatus('an employee cannot open the money of a site', await e.call('GET', `/api/site-accounts/sites/${A.officeId}`), 403)
     expectStatus('an employee cannot open division receipts', await e.call('GET', `/api/site-accounts/sites/${A.officeId}/divisions/${concrete.id}`), 403)
+    expectStatus("an employee cannot see the company's money", await e.call('GET', '/api/site-accounts/company-money'), 403)
     expectStatus('an employee cannot see the money accounts', await e.call('GET', '/api/site-accounts/books'), 403)
     expectStatus('an employee cannot open a statement', await e.call('GET', `/api/site-accounts/books/${safeId}`), 403)
     expectStatus('an employee cannot add a money entry', await e.call('POST', `/api/site-accounts/books/${safeId}/entries`, { direction: 'in', amount: 5, entry_date: today, description: 'x' }), 403)

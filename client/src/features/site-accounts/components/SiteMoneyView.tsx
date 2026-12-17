@@ -19,10 +19,14 @@ function SiteMoneyView({ projectId, onBack }: { projectId: string; onBack: () =>
   const [amount, setAmount] = useState('')
   const [date, setDate] = useState(today())
   const [note, setNote] = useState('')
+  // where the company's share goes (one of its own places); '' = not recorded in any
+  const [place, setPlace] = useState<string | null>(null)
   const [cancelTarget, setCancelTarget] = useState<SiteMoneyEntry | null>(null)
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const placeValue = place ?? page?.places[0]?.id ?? ''
 
   const load = useCallback(async () => {
     try {
@@ -52,7 +56,7 @@ function SiteMoneyView({ projectId, onBack }: { projectId: string; onBack: () =>
     setError('')
     setBusy(true)
     try {
-      setPage(await addSiteMoney(projectId, { kind: adding, amount: value, entry_date: date, note }))
+      setPage(await addSiteMoney(projectId, { kind: adding, amount: value, entry_date: date, note, place_id: adding === 'to_company' && placeValue ? placeValue : null }))
       setAdding(null)
       setAmount('')
       setNote('')
@@ -152,6 +156,15 @@ function SiteMoneyView({ projectId, onBack }: { projectId: string; onBack: () =>
               <input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
             </label>
           </div>
+          {adding === 'to_company' && page.places.length > 0 && (
+            <label className={styles.field}>
+              Where did the money go?
+              <select value={placeValue} onChange={(e) => setPlace(e.target.value)}>
+                {page.places.map((item) => <option key={item.id} value={item.id}>{company}'s {item.name}</option>)}
+                <option value="">Do not add it to {company}'s money</option>
+              </select>
+            </label>
+          )}
           <label className={styles.field}>
             Note (optional)
             <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder={adding === 'client_in' ? 'e.g. Cash, second payment' : 'e.g. 10% of November'} />
@@ -204,6 +217,7 @@ function SiteMoneyView({ projectId, onBack }: { projectId: string; onBack: () =>
                 <td data-label="What">
                   <span>{entry.kind === 'to_company' ? `${company}'s share` : entry.kind === 'from_company' ? `Put back by ${company}` : entry.label}</span>
                   {entry.note && <span className={styles.divisionNote}>{entry.note}</span>}
+                  {entry.place_name && <span className={styles.divisionNote}>Added to {company}'s {entry.place_name}</span>}
                   {entry.cancelled_at && <span className={styles.cancelledTag}>Cancelled: {entry.cancel_reason}</span>}
                 </td>
                 <td className={styles.num} data-label="In">{entry.direction === 'in' ? usd.format(Number(entry.amount)) : ''}</td>
