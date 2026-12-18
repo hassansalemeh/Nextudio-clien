@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { addSite, fetchOverview, removeSite } from '../api'
-import ScanReceipt from './ScanReceipt'
-import type { DivisionTotal, Overview, SavedReceipt, Site } from '../types'
+import type { DivisionTotal, Overview, Site } from '../types'
 import styles from '../SiteAccounts.module.css'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -86,11 +85,8 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [scanning, setScanning] = useState(false)
   const [addingSite, setAddingSite] = useState(false)
   const [projectToAdd, setProjectToAdd] = useState('')
-  // the receipt that was just saved: its division is highlighted and a confirmation is shown
-  const [saved, setSaved] = useState<{ receipt: SavedReceipt; fileMissing: boolean } | null>(null)
 
   useEffect(() => {
     fetchOverview()
@@ -115,46 +111,21 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
     }
   }
 
-  async function handleSaved(receipt: SavedReceipt, fileMissing: boolean) {
-    setScanning(false)
-    setSaved({ receipt, fileMissing })
-    try {
-      setOverview(await fetchOverview())
-      window.setTimeout(() => jumpTo(receipt.project_id), 50)
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'The receipt was saved, but the totals could not be refreshed. Reload the page.')
-    }
-  }
-
   const sites = overview?.sites ?? []
   const available = overview?.available_projects ?? []
-  const savedSite = saved ? sites.find((site) => site.id === saved.receipt.project_id) : undefined
-  const savedDivision = savedSite?.divisions.find((division) => division.id === saved?.receipt.division_id)
 
   return (
     <>
         <div className={styles.intro}>
           <div>
             <h1 className={styles.title}>Site Accounts</h1>
-            <p className={styles.lead}>Every construction site: what the client paid in, what it cost by division, and what is left. Press a division to see its receipts.</p>
+            <p className={styles.lead}>Every construction site: what the client paid in, what it cost by division, and what is left. Press a division to see its receipts. To record anything, use Add at the top.</p>
           </div>
-          {sites.length > 0 && (
-            <button type="button" className={styles.scan} onClick={() => { setSaved(null); setActionError(''); setScanning(true) }}>
-              <span className={styles.scanIcon} aria-hidden="true" />
-              Scan a receipt
-            </button>
-          )}
         </div>
 
         {loadError && <p className={styles.formError} role="alert">{loadError}</p>}
         {!overview && !loadError && <p className={styles.empty} role="status">Loading the sites...</p>}
 
-        {saved && savedSite && (
-          <p className={styles.savedNote} role="status">
-            Saved: {usd.format(Number(saved.receipt.amount))} under {savedDivision?.name ?? 'its division'}, {savedSite.name}.
-            {saved.fileMissing && ' Its file was not uploaded.'}
-          </p>
-        )}
         {actionError && <p className={styles.formError} role="alert">{actionError}</p>}
 
         {overview && (
@@ -162,7 +133,7 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
             {sites.map((site) => (
               <button key={site.id} type="button" onClick={() => jumpTo(site.id)}>{site.name}</button>
             ))}
-            {!addingSite && <button type="button" className={styles.jumpAdd} onClick={() => { setActionError(''); setAddingSite(true) }}>+ Add a project as a site</button>}
+            {!addingSite && <button type="button" className={styles.jumpAdd} onClick={() => { setActionError(''); setAddingSite(true) }}>Show another project as a site</button>}
           </nav>
         )}
 
@@ -172,8 +143,8 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
               <p className={styles.empty}>Every project in Control is already a site here. A new site starts as a project in Control.</p>
             ) : (
               <label className={styles.field}>
-                <span className={styles.panelTitle}>Add a project as a site</span>
-                <span className={styles.empty}>Choose a project from Control. It will appear here so its receipts can be filed.</span>
+                <span className={styles.panelTitle}>Show another project as a site</span>
+                <span className={styles.empty}>Choose a project from Control. It will appear here even before it has a receipt. (Add at the top does this by itself when you file something under a new project.)</span>
                 Which project is a construction site?
                 <select value={projectToAdd} onChange={(e) => setProjectToAdd(e.target.value)}>
                   <option value="">Choose a project</option>
@@ -186,7 +157,7 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
             <div className={styles.formActions}>
               {available.length > 0 && (
                 <button type="button" className={styles.scan} disabled={busy || !projectToAdd} onClick={() => changeSites(() => addSite(projectToAdd), 'Could not add the site.')}>
-                  Add it as a site
+                  Show it as a site
                 </button>
               )}
               <button type="button" className={styles.back} onClick={() => { setAddingSite(false); setProjectToAdd('') }}>Cancel</button>
@@ -195,7 +166,7 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
         )}
 
         {overview && sites.length === 0 && !addingSite && (
-          <p className={styles.placeholder}>No sites yet. Use "Add a project as a site" to choose which projects from Control are construction sites.</p>
+          <p className={styles.placeholder}>No sites yet. Use "Show another project as a site" to choose which projects from Control are construction sites, or just use Add at the top: a project becomes a site the first time something is filed under it.</p>
         )}
 
         {sites.map((site) => (
@@ -206,26 +177,11 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
             onOpenSite={onOpenSite}
             onOpenDivision={onOpenDivision}
             busy={busy}
-            addedDivisionId={saved?.receipt.project_id === site.id ? saved.receipt.division_id : null}
+            addedDivisionId={null}
             onRemove={(target) => changeSites(() => removeSite(target.id), 'Could not remove the site.')}
           />
         ))}
 
-      {scanning && overview && (
-        <ScanReceipt
-          sites={sites}
-          divisions={overview.divisions}
-          suppliers={overview.suppliers}
-          onSupplierCreated={(supplier) => setOverview((current) => (current
-            ? { ...current, suppliers: [...current.suppliers, supplier].sort((a, b) => a.name.localeCompare(b.name)) }
-            : current))}
-          onClose={() => setScanning(false)}
-          onDivisionCreated={(division) => setOverview((current) => (current
-            ? { ...current, divisions: [...current.divisions, division].sort((a, b) => a.name.localeCompare(b.name)) }
-            : current))}
-          onSaved={handleSaved}
-        />
-      )}
     </>
   )
 }

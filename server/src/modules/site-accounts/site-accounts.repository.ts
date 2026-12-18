@@ -100,7 +100,7 @@ export async function selectDateNotInFuture(db: Db, date: string) {
   return rows[0].ok
 }
 
-export type ExpenseValues = { project_id: string; division_id: string; supplier_id: string | null; amount: number; expense_date: string; reference: string | null }
+export type ExpenseValues = { project_id: string; division_id: string; supplier_id: string | null; amount: number; expense_date: string; reference: string | null; note: string | null }
 
 const EXPENSE_SELECT = {
   id: true,
@@ -141,6 +141,7 @@ export async function insertExpense(tx: Prisma.TransactionClient, organizationId
       amount: input.amount,
       expense_date: dateOnlyInput(input.expense_date),
       reference: input.reference,
+      note: input.note,
       created_by_user_id: BigInt(userId),
     },
     select: EXPENSE_SELECT,

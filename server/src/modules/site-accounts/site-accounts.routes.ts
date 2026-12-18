@@ -10,6 +10,7 @@ import {
   bookEntryBody,
   bookEntryIdParams,
   bookIdParams,
+  captureSuggestBody,
   companyMoneyQuery,
   cancelBody,
   divisionBody,
@@ -26,6 +27,7 @@ import {
   supplierBody,
   supplierIdParams,
 } from './site-accounts.schemas'
+import { suggestCapture } from './capture.service'
 import { addSiteMoney, cancelSiteMoney, loadDivisionReceipts, loadSiteMoney } from './site-money.service'
 import { addBookEntry, cancelBookEntry, createBook, listBooks, loadBookStatement, loadCompanyMoney } from './money-books.service'
 import {
@@ -287,6 +289,18 @@ export function registerSiteAccountsRoutes(app: Express) {
       res.json(await loadDivisionReceipts(organizationIdOf(req), req.params.projectId, req.params.divisionId))
     } catch (err) {
       sendError(res, err, 'Failed to load the receipts')
+    }
+  })
+
+  // ---- Add: one place to record anything ----
+
+  // Given who was paid (or who paid), what it most likely is and where it belongs, from the company's
+  // own history. Saves nothing: the user confirms or corrects the proposal.
+  app.post('/api/site-accounts/capture/suggest', allow(Role.Admin), siteAccountsEnabled, validate({ body: captureSuggestBody }), async (req, res) => {
+    try {
+      res.json(await suggestCapture(organizationIdOf(req), req.body.who))
+    } catch (err) {
+      sendError(res, err, 'Failed to work out where this belongs')
     }
   })
 }

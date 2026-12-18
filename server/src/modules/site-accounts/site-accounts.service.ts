@@ -14,7 +14,7 @@ type Division = { id: string; name: string; spent: string; receipts: number }
 
 // Everything the page shows, in one request
 export async function loadOverview(organizationId: string) {
-  const [sites, spending, divisions, availableProjects, suppliers, moneyTotals, companyName] = await Promise.all([
+  const [sites, spending, divisions, availableProjects, suppliers, moneyTotals, companyName, places] = await Promise.all([
     repository.selectSites(organizationId),
     repository.selectSpendingBySiteAndDivision(organizationId),
     repository.selectDivisions(organizationId),
@@ -22,6 +22,7 @@ export async function loadOverview(organizationId: string) {
     repository.selectSupplierOptions(organizationId),
     siteMoney.selectSiteMoneyTotals(organizationId),
     siteMoney.selectCompanyName(organizationId),
+    siteMoney.selectPlaces(organizationId),
   ])
   const moneyBySite = new Map(moneyTotals.map((row) => [row.project_id, row]))
   const bySite = new Map<string, Division[]>()
@@ -43,6 +44,8 @@ export async function loadOverview(organizationId: string) {
       }
     }),
     company_name: companyName,
+    // where the company keeps its own money (the safe, Whish, the bank...)
+    places,
     divisions,
     suppliers,
     available_projects: availableProjects,
@@ -94,7 +97,7 @@ export async function createExpense(organizationId: string, body: z.infer<typeof
     const expense = await repository.insertExpense(
       tx,
       organizationId,
-      { project_id: body.project_id, division_id: body.division_id, supplier_id: body.supplier_id, amount, expense_date: body.expense_date, reference: body.reference },
+      { project_id: body.project_id, division_id: body.division_id, supplier_id: body.supplier_id, amount, expense_date: body.expense_date, reference: body.reference, note: body.note },
       userId
     )
     // Paid on the spot to a known supplier: the bill and its payment are recorded together, so the

@@ -13,11 +13,11 @@ export type ProjectOption = { id: string; name: string; client_name: string }
 export type SupplierOption = { id: string; name: string; trade: string | null }
 
 // Everything the Sites page shows, as the server sends it
-export type Overview = { sites: Site[]; divisions: DivisionOption[]; suppliers: SupplierOption[]; available_projects: ProjectOption[]; company_name: string }
+export type Overview = { sites: Site[]; divisions: DivisionOption[]; suppliers: SupplierOption[]; available_projects: ProjectOption[]; company_name: string; places: { id: string; name: string }[] }
 
 // 'paid': the money was handed over with the receipt. 'later': a bill, added to what the supplier is owed.
 export type PaymentChoice = 'paid' | 'later'
-export type ReceiptInput = { project_id: string; division_id: string; supplier_id: string | null; payment: PaymentChoice; amount: number; expense_date: string; reference: string }
+export type ReceiptInput = { project_id: string; division_id: string; supplier_id: string | null; payment: PaymentChoice; amount: number; expense_date: string; reference: string; note: string }
 export type SavedReceipt = { id: string; project_id: string; division_id: string; amount: string; has_file: boolean }
 
 // ---- suppliers and what they are owed ----
@@ -156,4 +156,30 @@ export type CompanyMoney = {
   site_share_total: string
   // money held for clients that is not a site; never in the totals
   client_accounts: Book[]
+}
+
+// ---- Add: one place to record anything ----
+
+// site_cost: a supplier's receipt or a cost on a site.   client_in: the client paid for their site.
+// company_out / company_in: the company's own money going out or coming in.
+export type CaptureKind = 'site_cost' | 'client_in' | 'company_out' | 'company_in'
+export type CaptureOption = { id: string; name: string; times: number }
+
+// What the system proposes for a name, from the company's own history. Empty parts are questions
+// for the user: it never guesses.
+export type CaptureSuggestion = {
+  who: string
+  kind: CaptureKind | null
+  // one sentence saying why it proposes this
+  reason: string
+  supplier: { id: string; name: string } | null
+  // suppliers whose name looks like this one: "is it the same person?"
+  similar_suppliers: { id: string; name: string }[]
+  site: { id: string; name: string } | null
+  site_options: CaptureOption[]
+  division: { id: string; name: string } | null
+  division_options: CaptureOption[]
+  place: { id: string; name: string } | null
+  // for a supplier: each site + division pair of their earlier receipts
+  history: { site_id: string; division_id: string; division_name: string; times: number }[]
 }

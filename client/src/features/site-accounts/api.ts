@@ -1,5 +1,5 @@
 import { apiDelete, apiFetch, apiGet, apiPost } from '../../shared/api/client'
-import type { BookKind, BookList, BookStatement, CompanyMoney, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
+import type { BookKind, BookList, BookStatement, CaptureSuggestion, CompanyMoney, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
 
 // Turns a response into its JSON body, or throws the server's own message (falling back to `fallback`)
 async function readBody<T>(response: Response, fallback: string): Promise<T> {
@@ -120,4 +120,9 @@ export async function fetchCompanyMoney(month: string, place: string): Promise<C
   if (place) query.set('place', place)
   const suffix = query.toString()
   return readBody(await apiGet(`/api/site-accounts/company-money${suffix ? `?${suffix}` : ''}`), 'Could not load the money.')
+}
+
+// Add: given who was paid (or who paid), what it most likely is and where it belongs
+export async function fetchCaptureSuggestion(who: string): Promise<CaptureSuggestion> {
+  return readBody(await apiPost('/api/site-accounts/capture/suggest', { who }), 'Could not work out where this belongs.')
 }

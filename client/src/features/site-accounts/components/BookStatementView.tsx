@@ -96,7 +96,7 @@ function BookStatementView({ bookId, onBack }: { bookId: string; onBack: () => v
   if (!statement) {
     return (
       <>
-        <button type="button" className={styles.textButton} onClick={onBack}>← All accounts</button>
+        <button type="button" className={styles.textButton} onClick={onBack}>← Back</button>
         {loadError ? <p className={styles.formError} role="alert">{loadError}</p> : <p className={styles.empty} role="status">Loading the statement...</p>}
       </>
     )
@@ -107,7 +107,7 @@ function BookStatementView({ bookId, onBack }: { bookId: string; onBack: () => v
 
   return (
     <>
-      <button type="button" className={styles.textButton} onClick={onBack}>← All accounts</button>
+      <button type="button" className={styles.textButton} onClick={onBack}>← Back</button>
 
       <div className={styles.intro}>
         <div>

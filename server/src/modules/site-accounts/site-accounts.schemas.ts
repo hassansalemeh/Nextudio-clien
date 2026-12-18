@@ -18,6 +18,8 @@ export const expenseBody = z.object({
   amount: z.number({ error: 'Amount must be greater than 0' }).finite('Amount must be greater than 0').positive('Amount must be greater than 0'),
   expense_date: isoDate('Date'),
   reference: optionalText('Receipt no.', { max: 100 }),
+  // what it was for, in the user's words
+  note: optionalText('Note', { max: 300 }),
 })
 
 // The file itself is the request body; only its name travels in the address
@@ -86,4 +88,11 @@ export const siteMoneyBody = z.object({
 export const companyMoneyQuery = z.object({
   month: z.union([z.null(), z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'month must look like 2026-12')]).optional().default(null),
   place: z.union([z.null(), z.string().regex(/^\d+$/, 'place must be an id')]).optional().default(null),
+})
+
+// ---- Add: one place to record anything; the system works out where it belongs ----
+
+export const captureSuggestBody = z.object({
+  // who was paid, or who paid: a supplier, a client, an employee...
+  who: text('Who', { max: 150 }),
 })

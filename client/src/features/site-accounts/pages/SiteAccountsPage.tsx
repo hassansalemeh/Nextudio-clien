@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../app/auth'
 import { circleNavigate } from '../circleTransition'
+import AddAnything from '../components/AddAnything'
 import BookStatementView from '../components/BookStatementView'
 import DivisionReceiptsView from '../components/DivisionReceiptsView'
 import CompanyMoneyView from '../components/CompanyMoneyView'
@@ -25,6 +27,11 @@ function SiteAccountsPage() {
   const { user } = useAuth()
   // the tab that holds the company's own money carries the company's name
   const companyName = user?.organizationName ?? 'Company'
+  // Add: the one place where anything is recorded, reachable from every page
+  const [adding, setAdding] = useState(false)
+  const [savedMessage, setSavedMessage] = useState('')
+  // bumped after something is saved, so the page underneath loads its numbers again
+  const [refresh, setRefresh] = useState(0)
 
   const supplierMatch = pathname.match(/^\/site-accounts\/suppliers\/(\d+)\/?$/)
   const onSuppliers = pathname.startsWith(SUPPLIERS_PATH)
@@ -52,12 +59,16 @@ function SiteAccountsPage() {
           <button type="button" aria-current={onSuppliers ? 'page' : undefined} onClick={() => navigate(SUPPLIERS_PATH)}>Suppliers</button>
           <button type="button" aria-current={onMoney ? 'page' : undefined} onClick={() => navigate(MONEY_PATH)}>{companyName}</button>
         </nav>
-        <button type="button" className={styles.back} onClick={goBack}>
-          <span aria-hidden="true">←</span> Back to Control
-        </button>
+        <div className={styles.topbarActions}>
+          <button type="button" className={styles.addButton} onClick={() => { setSavedMessage(''); setAdding(true) }}>+ Add</button>
+          <button type="button" className={styles.back} onClick={goBack}>
+            <span aria-hidden="true">←</span> Back to Control
+          </button>
+        </div>
       </header>
 
-      <main className={styles.body}>
+      <main className={styles.body} key={refresh}>
+        {savedMessage && <p className={styles.savedNote} role="status">{savedMessage}</p>}
         {supplierMatch ? (
           // keyed by supplier so opening another one starts from a clean state
           <SupplierStatementView key={supplierMatch[1]} supplierId={supplierMatch[1]} onBack={() => navigate(SUPPLIERS_PATH)} />
@@ -75,6 +86,13 @@ function SiteAccountsPage() {
           <SitesView onOpenSite={(siteId) => navigate(`${SITES_PATH}/sites/${siteId}`)} onOpenDivision={(siteId, divisionId) => navigate(`${SITES_PATH}/sites/${siteId}/divisions/${divisionId}`)} />
         )}
       </main>
+
+      {adding && (
+        <AddAnything
+          onClose={() => setAdding(false)}
+          onSaved={(message) => { setAdding(false); setSavedMessage(message); setRefresh((count) => count + 1) }}
+        />
+      )}
     </div>
   )
 }

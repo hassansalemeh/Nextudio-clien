@@ -578,12 +578,45 @@ async function main() {
     await a.call('POST', `${siteUrl}/money`, { kind: 'client_in', amount: 5, entry_date: today, place_id: safeId })
     record('a client payment never goes into the company money', (await a.call('GET', '/api/site-accounts/company-money')).json.total_balance === '890.00')
 
+    // ---- Add: what something is and where it belongs, worked out from the company's own history ----
+    const suggest = (client, who) => client.call('POST', '/api/site-accounts/capture/suggest', { who })
+    expectStatus('Add needs a name', await suggest(a, '  '), 400)
+    let sg = (await suggest(a, 'site money mason')).json
+    record('a known supplier with one site and one division: both are filled in, with the reason', sg.kind === 'site_cost' && sg.supplier.id === mason.id && sg.site && sg.site.id === A.officeId && sg.division && sg.division.id === concrete.id && /earlier receipts/.test(sg.reason), JSON.stringify(sg))
+    const tiles = (await a.call('POST', '/api/site-accounts/divisions', { name: 'Capture Tiles' })).json
+    await a.call('POST', '/api/site-accounts/expenses', { ...officeBase, division_id: tiles.id, supplier_id: mason.id, amount: 10, payment: 'paid', note: 'grout' })
+    sg = (await suggest(a, 'Site Money Mason')).json
+    record('two divisions on the one site: the site is filled in, the division is asked', sg.site && sg.site.id === A.officeId && sg.division === null && sg.division_options.length === 2 && sg.division_options[0].id === concrete.id, JSON.stringify([sg.site, sg.division, sg.division_options]))
+    const anySite = (await a.call('GET', '/api/site-accounts')).json.sites.find((x) => x.id !== A.officeId)
+    await a.call('POST', '/api/site-accounts/expenses', { project_id: anySite.id, division_id: concrete.id, expense_date: today, supplier_id: mason.id, amount: 10, payment: 'paid' })
+    sg = (await suggest(a, 'Site Money Mason')).json
+    record('two sites: nothing is guessed, both are offered, most used first', sg.site === null && sg.site_options.length === 2 && sg.site_options[0].id === A.officeId && sg.division === null, JSON.stringify([sg.site, sg.site_options]))
+    sg = (await suggest(a, anySite.client_name.toUpperCase())).json
+    record("a site's client: money coming in for that site", sg.kind === 'client_in' && sg.site_options.some((x) => x.id === anySite.id), JSON.stringify(sg))
+    sg = (await suggest(a, 'reem')).json
+    record("someone the company's own money mentions: its own money, from the place it usually comes from", sg.kind === 'company_out' && sg.place && sg.place.id === safeId, JSON.stringify(sg))
+    sg = (await suggest(a, 'Site Mony Masson')).json
+    record('an unknown name that looks like a supplier: offered as the same person, nothing decided', sg.kind === null && sg.supplier === null && sg.similar_suppliers.some((x) => x.id === mason.id), JSON.stringify(sg))
+    await entry(safeId, { direction: 'out', amount: 5, entry_date: '2026-02-07', description: 'Tip to Site Mony Masson' })
+    sg = (await suggest(a, 'Site Mony Masson')).json
+    record("a name that looks like a supplier AND is in the company's own money: asked, not guessed, with the place kept ready", sg.kind === null && sg.similar_suppliers.some((x) => x.id === mason.id) && sg.place && sg.place.id === safeId && /Which is it/.test(sg.reason), JSON.stringify(sg))
+    sg = (await suggest(a, 'Zzyzx Qwfp')).json
+    record('a name nobody knows: everything is left to the user', sg.kind === null && sg.similar_suppliers.length === 0 && sg.site === null && sg.place === null)
+    sg = (await suggest(a, '100%_')).json
+    record('a name with % or _ in it is matched as plain text', sg.kind === null, JSON.stringify(sg.kind))
+    sg = (await suggest(b, 'Site Money Mason')).json
+    record("company B learns nothing from company A's history", sg.kind === null && sg.similar_suppliers.length === 0, JSON.stringify(sg))
+    const tileReceipts = (await a.call('GET', `${siteUrl}/divisions/${tiles.id}`)).json
+    record('a receipt keeps what it was for', tileReceipts.receipts.length === 1 && tileReceipts.receipts[0].note === 'grout', JSON.stringify(tileReceipts.receipts))
+    record('the overview carries the places the company keeps its money', (await a.call('GET', '/api/site-accounts')).json.places.some((x) => x.id === safeId))
+
     const e = makeClient(baseUrl)
     record('employee logs in', (await e.login(EMPLOYEE_EMAIL, EMPLOYEE_PASSWORD)).status === 200)
     expectStatus('an employee cannot open Site Accounts', await e.call('GET', '/api/site-accounts'), 403)
     expectStatus('an employee cannot see what suppliers are owed', await e.call('GET', '/api/site-accounts/suppliers'), 403)
     expectStatus('an employee cannot open the money of a site', await e.call('GET', `/api/site-accounts/sites/${A.officeId}`), 403)
     expectStatus('an employee cannot open division receipts', await e.call('GET', `/api/site-accounts/sites/${A.officeId}/divisions/${concrete.id}`), 403)
+    expectStatus('an employee cannot use Add', await e.call('POST', '/api/site-accounts/capture/suggest', { who: 'x' }), 403)
     expectStatus("an employee cannot see the company's money", await e.call('GET', '/api/site-accounts/company-money'), 403)
     expectStatus('an employee cannot see the money accounts', await e.call('GET', '/api/site-accounts/books'), 403)
     expectStatus('an employee cannot open a statement', await e.call('GET', `/api/site-accounts/books/${safeId}`), 403)

@@ -1038,3 +1038,124 @@ ul.divisions > li {
   display: flex;
   min-width: 0;
 }
+
+/* Add: the one place where anything is recorded */
+.addButton {
+  padding: 10px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: #c8f0e2;
+  color: #0b1f1a;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.addButton:hover {
+  background: #e0f8ee;
+}
+
+.addButton:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.topbarActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.capture {
+  display: grid;
+  gap: 18px;
+  width: 100%;
+  max-width: 620px;
+  margin: 0 auto;
+}
+
+.captureCard {
+  display: grid;
+  gap: 6px;
+  padding: 22px 24px;
+  border: 1px solid rgba(127, 199, 179, 0.45);
+  border-radius: 18px;
+  background: rgba(8, 18, 16, 0.7);
+}
+
+.captureHeadline {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  color: #f2fbf7;
+}
+
+.captureWhere {
+  margin: 0;
+  font-size: 1.05rem;
+  color: #c8f0e2;
+}
+
+.captureReason {
+  margin: 8px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.9rem;
+  color: rgba(226, 240, 234, 0.75);
+}
+
+.question {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  padding: 10px 16px;
+  border: 1px solid rgba(127, 199, 179, 0.5);
+  border-radius: 999px;
+  background: transparent;
+  color: #e6f6ef;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chip:hover:not(:disabled) {
+  background: rgba(127, 199, 179, 0.18);
+}
+
+.chip:focus-visible {
+  outline: 2px solid #c8f0e2;
+  outline-offset: 2px;
+}
+
+.chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (max-width: 720px) {
+  .topbarActions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .captureHeadline {
+    font-size: 1.25rem;
+  }
+
+  .chip {
+    flex: 1 1 100%;
+  }
+}
