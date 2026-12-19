@@ -4,6 +4,7 @@ import { HttpError, roundMoney } from '../../shared'
 import { MAX_RECEIPT_FILE_BYTES, cleanFileName, detectReceiptMimeType } from './site-accounts.files'
 import type { expenseBody, paymentBody, supplierBody } from './site-accounts.schemas'
 import * as repository from './site-accounts.repository'
+import { countMissingReceipts } from './capture.repository'
 import * as siteMoney from './site-money.repository'
 
 // Site Accounts: each construction site with its divisions and what was spent on each. One receipt =
@@ -14,7 +15,7 @@ type Division = { id: string; name: string; spent: string; receipts: number }
 
 // Everything the page shows, in one request
 export async function loadOverview(organizationId: string) {
-  const [sites, spending, divisions, availableProjects, suppliers, moneyTotals, companyName, places] = await Promise.all([
+  const [sites, spending, divisions, availableProjects, suppliers, moneyTotals, companyName, places, missingReceipts] = await Promise.all([
     repository.selectSites(organizationId),
     repository.selectSpendingBySiteAndDivision(organizationId),
     repository.selectDivisions(organizationId),
@@ -23,6 +24,7 @@ export async function loadOverview(organizationId: string) {
     siteMoney.selectSiteMoneyTotals(organizationId),
     siteMoney.selectCompanyName(organizationId),
     siteMoney.selectPlaces(organizationId),
+    countMissingReceipts(organizationId),
   ])
   const moneyBySite = new Map(moneyTotals.map((row) => [row.project_id, row]))
   const bySite = new Map<string, Division[]>()
@@ -46,6 +48,8 @@ export async function loadOverview(organizationId: string) {
     company_name: companyName,
     // where the company keeps its own money (the safe, Whish, the bank...)
     places,
+    // receipts entered through the app that still have no photo or PDF
+    missing_receipts: missingReceipts,
     divisions,
     suppliers,
     available_projects: availableProjects,

@@ -13,7 +13,7 @@ export type ProjectOption = { id: string; name: string; client_name: string }
 export type SupplierOption = { id: string; name: string; trade: string | null }
 
 // Everything the Sites page shows, as the server sends it
-export type Overview = { sites: Site[]; divisions: DivisionOption[]; suppliers: SupplierOption[]; available_projects: ProjectOption[]; company_name: string; places: { id: string; name: string }[] }
+export type Overview = { sites: Site[]; divisions: DivisionOption[]; suppliers: SupplierOption[]; available_projects: ProjectOption[]; company_name: string; places: { id: string; name: string }[]; missing_receipts: number }
 
 // 'paid': the money was handed over with the receipt. 'later': a bill, added to what the supplier is owed.
 export type PaymentChoice = 'paid' | 'later'
@@ -183,3 +183,9 @@ export type CaptureSuggestion = {
   // for a supplier: each site + division pair of their earlier receipts
   history: { site_id: string; division_id: string; division_name: string; times: number }[]
 }
+
+// Something already in that looks like what is being added
+export type CaptureMatch = { id: string; date: string; amount: string; reference: string | null; who: string | null; where: string; has_file: boolean; same_number: boolean }
+
+// A receipt entered through the app that still has no photo or PDF
+export type MissingReceipt = { id: string; date: string; amount: string; who: string | null; where: string; note: string | null; days: number }

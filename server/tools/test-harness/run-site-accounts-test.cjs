@@ -610,12 +610,50 @@ async function main() {
     record('a receipt keeps what it was for', tileReceipts.receipts.length === 1 && tileReceipts.receipts[0].note === 'grout', JSON.stringify(tileReceipts.receipts))
     record('the overview carries the places the company keeps its money', (await a.call('GET', '/api/site-accounts')).json.places.some((x) => x.id === safeId))
 
+    // ---- the safety net: the same thing twice, the late receipt, what still has no paper ----
+    const check = (client, body) => client.call('POST', '/api/site-accounts/capture/check', body)
+    const dup = (await a.call('POST', '/api/site-accounts/expenses', { ...officeBase, supplier_id: mason.id, amount: 77.5, payment: 'paid', reference: 'R-900' })).json
+    let ck = (await check(a, { kind: 'site_cost', amount: 77.5, date: today, who: 'x', supplier_id: mason.id })).json
+    record('the same supplier and amount within a week is found', ck.matches.length === 1 && ck.matches[0].id === dup.id && ck.matches[0].has_file === false && ck.matches[0].same_number === false, JSON.stringify(ck))
+    ck = (await check(a, { kind: 'site_cost', amount: 77.51, date: today, who: 'x', supplier_id: mason.id })).json
+    record('a different amount is not', ck.matches.length === 0)
+    ck = (await check(a, { kind: 'site_cost', amount: 5, date: '2026-01-01', who: 'x', supplier_id: mason.id, reference: ' r-900 ' })).json
+    record('the same receipt number from the same supplier is found whatever the amount or date', ck.matches.length === 1 && ck.matches[0].same_number === true, JSON.stringify(ck))
+    ck = (await check(a, { kind: 'site_cost', amount: 77.5, date: today, who: 'x' })).json
+    record('with no supplier, a receipt that has one is not a match', ck.matches.length === 0, JSON.stringify(ck))
+    ck = (await check(b, { kind: 'site_cost', amount: 77.5, date: today, who: 'x' })).json
+    record("company B finds nothing of company A's", ck.matches.length === 0)
+    let missing = (await a.call('GET', '/api/site-accounts/missing-receipts')).json
+    const missingBefore = missing.receipts.length
+    record('a receipt entered with no file is listed as missing its paper', missing.receipts.some((x) => x.id === dup.id && x.who === 'Site Money Mason' && x.days === 0) && (await a.call('GET', '/api/site-accounts')).json.missing_receipts === missingBefore, JSON.stringify(missing.receipts.slice(-1)))
+    expectStatus('the late receipt can be attached to it', await a.upload(`/api/site-accounts/expenses/${dup.id}/file?name=late.jpg`, JPEG, 'image/jpeg'), 200)
+    missing = (await a.call('GET', '/api/site-accounts/missing-receipts')).json
+    record('and it leaves the missing list', missing.receipts.length === missingBefore - 1 && !missing.receipts.some((x) => x.id === dup.id))
+    ck = (await check(a, { kind: 'site_cost', amount: 77.5, date: today, who: 'x', supplier_id: mason.id })).json
+    record('a match says when it already has its file', ck.matches[0].has_file === true)
+    await a.call('POST', `/api/site-accounts/expenses/${dup.id}/cancel`, { reason: 'test' })
+    ck = (await check(a, { kind: 'site_cost', amount: 77.5, date: today, who: 'x', supplier_id: mason.id })).json
+    record('a cancelled receipt is never a match', ck.matches.length === 0)
+    ck = (await check(a, { kind: 'company_out', amount: 200, date: '2026-02-06', who: 'reem', place_id: safeId })).json
+    record("the company's own money: same person, amount and place within three days is found", ck.matches.length === 1 && ck.matches[0].where === 'Office safe', JSON.stringify(ck))
+    ck = (await check(a, { kind: 'company_out', amount: 200, date: '2026-02-06', who: 'someone else', place_id: safeId })).json
+    record('a different person is not', ck.matches.length === 0)
+    ck = (await check(a, { kind: 'company_out', amount: 200, date: '2026-02-20', who: 'reem', place_id: safeId })).json
+    record('nor the same person two weeks later (a salary repeats)', ck.matches.length === 0)
+    ck = (await check(a, { kind: 'client_in', amount: 10000, date: today, who: 'x', site_id: A.officeId })).json
+    record('a client payment of the same amount into the same site is found', ck.matches.length === 1, JSON.stringify(ck))
+    expectStatus('the check needs to know what it is', await check(a, { amount: 5, date: today }), 400)
+    expectStatus("company B cannot see company A's missing receipts", await b.call('GET', '/api/site-accounts/missing-receipts'), 200)
+    record("and gets none of them", (await b.call('GET', '/api/site-accounts/missing-receipts')).json.receipts.every((x) => x.who !== 'Site Money Mason'))
+
     const e = makeClient(baseUrl)
     record('employee logs in', (await e.login(EMPLOYEE_EMAIL, EMPLOYEE_PASSWORD)).status === 200)
     expectStatus('an employee cannot open Site Accounts', await e.call('GET', '/api/site-accounts'), 403)
     expectStatus('an employee cannot see what suppliers are owed', await e.call('GET', '/api/site-accounts/suppliers'), 403)
     expectStatus('an employee cannot open the money of a site', await e.call('GET', `/api/site-accounts/sites/${A.officeId}`), 403)
     expectStatus('an employee cannot open division receipts', await e.call('GET', `/api/site-accounts/sites/${A.officeId}/divisions/${concrete.id}`), 403)
+    expectStatus('an employee cannot see missing receipts', await e.call('GET', '/api/site-accounts/missing-receipts'), 403)
+    expectStatus('an employee cannot run the look-alike check', await e.call('POST', '/api/site-accounts/capture/check', { kind: 'site_cost', amount: 1, date: today }), 403)
     expectStatus('an employee cannot use Add', await e.call('POST', '/api/site-accounts/capture/suggest', { who: 'x' }), 403)
     expectStatus("an employee cannot see the company's money", await e.call('GET', '/api/site-accounts/company-money'), 403)
     expectStatus('an employee cannot see the money accounts', await e.call('GET', '/api/site-accounts/books'), 403)

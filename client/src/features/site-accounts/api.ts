@@ -1,5 +1,5 @@
 import { apiDelete, apiFetch, apiGet, apiPost } from '../../shared/api/client'
-import type { BookKind, BookList, BookStatement, CaptureSuggestion, CompanyMoney, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
+import type { BookKind, BookList, BookStatement, CaptureKind, CaptureMatch, CaptureSuggestion, CompanyMoney, MissingReceipt, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
 
 // Turns a response into its JSON body, or throws the server's own message (falling back to `fallback`)
 async function readBody<T>(response: Response, fallback: string): Promise<T> {
@@ -125,4 +125,22 @@ export async function fetchCompanyMoney(month: string, place: string): Promise<C
 // Add: given who was paid (or who paid), what it most likely is and where it belongs
 export async function fetchCaptureSuggestion(who: string): Promise<CaptureSuggestion> {
   return readBody(await apiPost('/api/site-accounts/capture/suggest', { who }), 'Could not work out where this belongs.')
+}
+
+// Add: before saving, does this look like something already in?
+export async function checkCapture(input: {
+  kind: CaptureKind
+  amount: number
+  date: string
+  who: string
+  supplier_id: string | null
+  reference: string
+  site_id: string | null
+  place_id: string | null
+}): Promise<{ matches: CaptureMatch[] }> {
+  return readBody(await apiPost('/api/site-accounts/capture/check', input), 'Could not check for the same entry.')
+}
+
+export async function fetchMissingReceipts(): Promise<{ receipts: MissingReceipt[] }> {
+  return readBody(await apiGet('/api/site-accounts/missing-receipts'), 'Could not load the missing receipts.')
 }

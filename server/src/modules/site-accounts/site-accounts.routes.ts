@@ -10,6 +10,7 @@ import {
   bookEntryBody,
   bookEntryIdParams,
   bookIdParams,
+  captureCheckBody,
   captureSuggestBody,
   companyMoneyQuery,
   cancelBody,
@@ -27,7 +28,7 @@ import {
   supplierBody,
   supplierIdParams,
 } from './site-accounts.schemas'
-import { suggestCapture } from './capture.service'
+import { checkCapture, listMissingReceipts, suggestCapture } from './capture.service'
 import { addSiteMoney, cancelSiteMoney, loadDivisionReceipts, loadSiteMoney } from './site-money.service'
 import { addBookEntry, cancelBookEntry, createBook, listBooks, loadBookStatement, loadCompanyMoney } from './money-books.service'
 import {
@@ -301,6 +302,24 @@ export function registerSiteAccountsRoutes(app: Express) {
       res.json(await suggestCapture(organizationIdOf(req), req.body.who))
     } catch (err) {
       sendError(res, err, 'Failed to work out where this belongs')
+    }
+  })
+
+  // Before saving: does this look like something already in? Finds; the user decides.
+  app.post('/api/site-accounts/capture/check', allow(Role.Admin), siteAccountsEnabled, validate({ body: captureCheckBody }), async (req, res) => {
+    try {
+      res.json(await checkCapture(organizationIdOf(req), req.body))
+    } catch (err) {
+      sendError(res, err, 'Failed to check for the same entry')
+    }
+  })
+
+  // Receipts entered through the app that still have no photo or PDF
+  app.get('/api/site-accounts/missing-receipts', allow(Role.Admin), siteAccountsEnabled, async (req, res) => {
+    try {
+      res.json(await listMissingReceipts(organizationIdOf(req)))
+    } catch (err) {
+      sendError(res, err, 'Failed to load the missing receipts')
     }
   })
 }

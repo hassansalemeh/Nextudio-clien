@@ -164,3 +164,36 @@ export async function suggestCapture(organizationId: string, who: string) {
     similar_suppliers: similar,
   }
 }
+
+// ---- the safety net ----
+
+type CheckInput = {
+  kind: CaptureKind
+  amount: number
+  date: string
+  who: string
+  supplier_id: string | null
+  reference: string | null
+  site_id: string | null
+  place_id: string | null
+}
+
+// Before something is saved: does it look like something already in? Returns what it found, for the
+// user to say "same one" or "different one". Finds, never decides.
+export async function checkCapture(organizationId: string, input: CheckInput) {
+  const amount = Math.round(input.amount * 100) / 100
+  if (input.kind === 'site_cost') {
+    return { matches: await capture.selectReceiptMatches(organizationId, { supplier_id: input.supplier_id, amount, date: input.date, reference: input.reference }) }
+  }
+  if (input.kind === 'client_in') {
+    return { matches: input.site_id === null ? [] : await capture.selectClientInMatches(organizationId, { site_id: input.site_id, amount, date: input.date }) }
+  }
+  if (input.place_id === null || input.who.trim().length < 2) return { matches: [] }
+  return {
+    matches: await capture.selectCompanyMatches(organizationId, { place_id: input.place_id, direction: input.kind === 'company_out' ? 'out' : 'in', amount, date: input.date, who: input.who.trim() }),
+  }
+}
+
+export async function listMissingReceipts(organizationId: string) {
+  return { receipts: await capture.selectMissingReceipts(organizationId) }
+}

@@ -96,3 +96,15 @@ export const captureSuggestBody = z.object({
   // who was paid, or who paid: a supplier, a client, an employee...
   who: text('Who', { max: 150 }),
 })
+
+// Before saving: does this look like something already in?
+export const captureCheckBody = z.object({
+  kind: z.enum(['site_cost', 'client_in', 'company_out', 'company_in'], { error: 'Say what it is' }),
+  amount: positiveAmount,
+  date: isoDate('Date'),
+  who: optionalText('Who', { max: 150 }).transform((value) => value ?? ''),
+  supplier_id: optionalIdString('Supplier'),
+  reference: optionalText('Receipt no.', { max: 100 }),
+  site_id: optionalIdString('Site'),
+  place_id: optionalIdString('Place'),
+})

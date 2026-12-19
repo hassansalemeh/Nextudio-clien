@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { addBookEntry, addSite, addSiteMoney, createDivision, createReceipt, createSupplier, fetchCaptureSuggestion, fetchOverview, uploadReceiptFile } from '../api'
-import type { CaptureKind, CaptureSuggestion, Overview, SavedReceipt } from '../types'
+import { addBookEntry, addSite, addSiteMoney, checkCapture, createDivision, createReceipt, createSupplier, fetchCaptureSuggestion, fetchOverview, uploadReceiptFile } from '../api'
+import type { CaptureKind, CaptureMatch, CaptureSuggestion, Overview, SavedReceipt } from '../types'
 import styles from '../SiteAccounts.module.css'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -48,10 +48,17 @@ function AddAnything({ onClose, onSaved }: Props) {
   const [reference, setReference] = useState('')
   const [changing, setChanging] = useState(false)
   const [newDivision, setNewDivision] = useState('')
+  // things already in that look like this one; shown once, for the user to say same or different
+  const [matches, setMatches] = useState<CaptureMatch[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   // set once a receipt is saved but its file failed to upload: only the upload is retried
   const [savedWithoutFile, setSavedWithoutFile] = useState<{ receipt: SavedReceipt; message: string } | null>(null)
+  // whatever is changed on the card, an earlier look-alike warning no longer applies to it
+  useEffect(() => {
+    setMatches(null)
+  }, [kind, person, siteId, divisionId, placeId, paidNow, date, reference, amount, who, file])
+
   const cameraInput = useRef<HTMLInputElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -216,11 +223,27 @@ function AddAnything({ onClose, onSaved }: Props) {
     return ''
   }
 
-  async function handleConfirm() {
+  // Confirm: first look for the same thing already in. If something turns up, stop and ask; the
+  // user's "it is a different one" then saves without looking again.
+  async function handleConfirm(skipCheck = false) {
     if (!ready || !kind) return
     setError('')
     setBusy(true)
     try {
+      if (!skipCheck) {
+        const found = await checkCapture({
+          kind,
+          amount: value,
+          date,
+          who: name,
+          supplier_id: person?.type === 'existing' ? person.id : null,
+          reference,
+          site_id: isSiteKind && site ? site.id : null,
+          place_id: isCompanyKind ? placeId : null,
+        })
+        if (found.matches.length > 0) return setMatches(found.matches)
+      }
+      setMatches(null)
       // a project that is not a site yet becomes one first
       if (isSiteKind && newSite) await addSite(newSite.id)
 
@@ -265,6 +288,21 @@ function AddAnything({ onClose, onSaved }: Props) {
     }
   }
 
+  // A late receipt for something already entered: the file goes onto that entry, nothing new is added
+  async function attachTo(match: CaptureMatch) {
+    if (!file) return
+    setError('')
+    setBusy(true)
+    try {
+      await uploadReceiptFile(match.id, file)
+      onSaved(`Receipt attached to the ${usd.format(Number(match.amount))} entered on ${match.date} (${match.where}). Nothing new was added.`)
+    } catch (err) {
+      setError(`Could not attach the file: ${err instanceof Error ? err.message : 'unknown problem'}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function retryUpload() {
     if (!savedWithoutFile || !file) return
     setError('')
@@ -296,6 +334,7 @@ function AddAnything({ onClose, onSaved }: Props) {
     </div>
   )
 
+  // (the warning about a look-alike belongs to exactly what was on the card when Confirm was pressed)
   const fileLine = file ? `${isPdfFile(file) ? 'PDF' : 'Photo'} attached: ${file.name} (${formatSize(file.size)})` : 'No receipt yet'
 
   return (
@@ -544,9 +583,40 @@ function AddAnything({ onClose, onSaved }: Props) {
             )}
 
             {laterWithoutSupplier && <p className={styles.formError} role="alert">Something to pay later is owed to someone: choose the supplier.</p>}
+
+            {matches && (
+              <div className={`${styles.question} ${styles.warning}`} role="alert">
+                {kind === 'site_cost' && file && matches.some((match) => !match.has_file) ? (
+                  <>
+                    <h3 className={styles.panelTitle}>Is this the receipt for something already entered?</h3>
+                    {matches.filter((match) => !match.has_file).map((match) => (
+                      <div key={match.id} className={styles.matchRow}>
+                        <span>{usd.format(Number(match.amount))}{match.who ? ` to ${match.who}` : ''}, entered for {match.date} · {match.where} · no receipt yet</span>
+                        <button type="button" className={styles.chip} disabled={busy} onClick={() => attachTo(match)}>Yes, attach it to that one</button>
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    <h3 className={styles.panelTitle}>This looks like one already in</h3>
+                    {matches.map((match) => (
+                      <p key={match.id} className={styles.matchRow}>
+                        {usd.format(Number(match.amount))}{match.who ? ` · ${match.who}` : ''} · {match.date} · {match.where}
+                        {match.reference ? ` · no. ${match.reference}` : ''}{match.same_number ? ' (the same receipt number)' : ''}
+                      </p>
+                    ))}
+                  </>
+                )}
+                <div className={styles.chips}>
+                  <button type="button" className={styles.chip} disabled={busy} onClick={close}>It is the same one: do not add it</button>
+                  <button type="button" className={styles.chip} disabled={busy} onClick={() => handleConfirm(true)}>It is a different one: save it</button>
+                </div>
+              </div>
+            )}
+
             {error && <p className={styles.formError} role="alert">{error}</p>}
             <div className={styles.formActions}>
-              <button type="button" className={styles.scan} onClick={handleConfirm} disabled={busy || !ready}>{busy ? 'Saving...' : 'Confirm'}</button>
+              {!matches && <button type="button" className={styles.scan} onClick={() => handleConfirm()} disabled={busy || !ready}>{busy ? 'Checking...' : 'Confirm'}</button>}
               {!changing && <button type="button" className={styles.back} onClick={() => setChanging(true)} disabled={busy}>Change something</button>}
               <button type="button" className={styles.textButton} onClick={() => { setError(''); setStage('what') }} disabled={busy}>Back</button>
             </div>

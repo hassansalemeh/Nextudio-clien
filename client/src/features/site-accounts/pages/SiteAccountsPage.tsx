@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../../app/auth'
 import { circleNavigate } from '../circleTransition'
 import AddAnything from '../components/AddAnything'
 import BookStatementView from '../components/BookStatementView'
 import DivisionReceiptsView from '../components/DivisionReceiptsView'
+import MissingReceiptsView from '../components/MissingReceiptsView'
 import CompanyMoneyView from '../components/CompanyMoneyView'
 import SiteMoneyView from '../components/SiteMoneyView'
 import SitesView from '../components/SitesView'
@@ -32,6 +33,11 @@ function SiteAccountsPage() {
   const [savedMessage, setSavedMessage] = useState('')
   // bumped after something is saved, so the page underneath loads its numbers again
   const [refresh, setRefresh] = useState(0)
+
+  // the "Saved: ..." line belongs to the page it was shown on; moving to another page clears it
+  useEffect(() => {
+    setSavedMessage('')
+  }, [pathname])
 
   const supplierMatch = pathname.match(/^\/site-accounts\/suppliers\/(\d+)\/?$/)
   const onSuppliers = pathname.startsWith(SUPPLIERS_PATH)
@@ -78,12 +84,14 @@ function SiteAccountsPage() {
           <BookStatementView key={bookMatch[1]} bookId={bookMatch[1]} onBack={() => navigate(MONEY_PATH)} />
         ) : onMoney ? (
           <CompanyMoneyView onOpenAccount={(bookId) => navigate(`${MONEY_PATH}/${bookId}`)} onOpenSite={(siteId) => navigate(`${SITES_PATH}/sites/${siteId}`)} />
+        ) : pathname.replace(/\/$/, '') === `${SITES_PATH}/missing` ? (
+          <MissingReceiptsView onBack={() => navigate(SITES_PATH)} />
         ) : divisionMatch ? (
           <DivisionReceiptsView key={`${divisionMatch[1]}-${divisionMatch[2]}`} projectId={divisionMatch[1]} divisionId={divisionMatch[2]} onBack={() => navigate(SITES_PATH)} onOpenSupplier={(supplierId) => navigate(`${SUPPLIERS_PATH}/${supplierId}`)} />
         ) : siteMatch ? (
           <SiteMoneyView key={siteMatch[1]} projectId={siteMatch[1]} onBack={() => navigate(SITES_PATH)} />
         ) : (
-          <SitesView onOpenSite={(siteId) => navigate(`${SITES_PATH}/sites/${siteId}`)} onOpenDivision={(siteId, divisionId) => navigate(`${SITES_PATH}/sites/${siteId}/divisions/${divisionId}`)} />
+          <SitesView onOpenMissing={() => navigate(`${SITES_PATH}/missing`)} onOpenSite={(siteId) => navigate(`${SITES_PATH}/sites/${siteId}`)} onOpenDivision={(siteId, divisionId) => navigate(`${SITES_PATH}/sites/${siteId}/divisions/${divisionId}`)} />
         )}
       </main>
 

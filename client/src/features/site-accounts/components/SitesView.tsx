@@ -80,7 +80,9 @@ function SiteSection({ site, companyName, addedDivisionId, busy, onRemove, onOpe
 
 // The Sites page of the space: one section per construction site (a project marked as one), each
 // showing its divisions and what was spent on them.
-function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string) => void; onOpenDivision: (siteId: string, divisionId: string) => void }) {
+type ViewProps = { onOpenSite: (siteId: string) => void; onOpenDivision: (siteId: string, divisionId: string) => void; onOpenMissing: () => void }
+
+function SitesView({ onOpenSite, onOpenDivision, onOpenMissing }: ViewProps) {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
@@ -127,6 +129,11 @@ function SitesView({ onOpenSite, onOpenDivision }: { onOpenSite: (siteId: string
         {!overview && !loadError && <p className={styles.empty} role="status">Loading the sites...</p>}
 
         {actionError && <p className={styles.formError} role="alert">{actionError}</p>}
+        {overview && overview.missing_receipts > 0 && (
+          <button type="button" className={styles.missingLink} onClick={onOpenMissing}>
+            {overview.missing_receipts} {overview.missing_receipts === 1 ? 'entry has' : 'entries have'} no receipt yet · see them
+          </button>
+        )}
 
         {overview && (
           <nav className={styles.jump} aria-label="Sites">
