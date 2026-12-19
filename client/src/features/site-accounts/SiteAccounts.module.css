@@ -1196,3 +1196,195 @@ ul.divisions > li {
   outline: 2px solid #f2e6cf;
   outline-offset: 2px;
 }
+
+/* ---- the one search box, under the top bar on every page ---- */
+
+.search {
+  position: relative;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 1rem clamp(1rem, 4vw, 2.5rem) 0;
+}
+
+.searchInput,
+.filterFind {
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0.6rem 1rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 12px;
+  color: #eef3f0;
+  font: inherit;
+}
+
+.searchInput::placeholder,
+.filterFind::placeholder {
+  color: rgba(238, 243, 240, 0.55);
+}
+
+.searchInput:focus-visible,
+.filterFind:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.searchResults {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.4rem);
+  left: clamp(1rem, 4vw, 2.5rem);
+  right: clamp(1rem, 4vw, 2.5rem);
+  max-height: min(70vh, 34rem);
+  overflow-y: auto;
+  padding: 0.5rem;
+  background: #16302b;
+  border: 1px solid rgba(159, 211, 196, 0.4);
+  border-radius: 14px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+.searchGroup {
+  margin: 0.6rem 0.6rem 0.25rem;
+  color: rgba(238, 243, 240, 0.6);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.searchRow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.6rem;
+  background: none;
+  border: 0;
+  border-radius: 10px;
+  color: #eef3f0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.searchRow:hover,
+.searchRow:focus-visible {
+  background: rgba(127, 199, 179, 0.18);
+  outline: none;
+}
+
+.searchMain {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.searchSide {
+  color: rgba(238, 243, 240, 0.68);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.searchNote {
+  margin: 0.6rem;
+  color: rgba(238, 243, 240, 0.68);
+  font-size: 0.9rem;
+}
+
+/* ---- the Suppliers page filters ---- */
+
+.filters {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.25rem 0 0.5rem;
+}
+
+.filterChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.filterChip {
+  min-height: 2.5rem;
+  padding: 0.4rem 1rem;
+  background: transparent;
+  border: 1px solid rgba(127, 199, 179, 0.5);
+  border-radius: 999px;
+  color: #e6f6ef;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filterChip:hover {
+  background: rgba(127, 199, 179, 0.18);
+}
+
+.filterChip[aria-pressed='true'] {
+  background: #d9f2e6;
+  border-color: #d9f2e6;
+  color: #0f211d;
+}
+
+.filterChip:focus-visible,
+.filterClear:focus-visible {
+  outline: 2px solid #c8f0e2;
+  outline-offset: 2px;
+}
+
+.filterSelects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.filterSelect {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: rgba(238, 243, 240, 0.72);
+  font-size: 0.92rem;
+}
+
+.filterSelect select {
+  min-height: 2.5rem;
+  max-width: 100%;
+  padding: 0.35rem 0.6rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  color: #eef3f0;
+  font: inherit;
+}
+
+.filterSelect select option {
+  color: #0f211d;
+}
+
+.filterCount {
+  margin: 0;
+  color: rgba(238, 243, 240, 0.78);
+}
+
+.filterClear {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: #9fd3c4;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (max-width: 720px) {
+  .filterSelects {
+    flex-direction: column;
+  }
+
+  .filterSelect {
+    justify-content: space-between;
+  }
+}

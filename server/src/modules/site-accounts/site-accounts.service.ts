@@ -5,6 +5,7 @@ import { MAX_RECEIPT_FILE_BYTES, cleanFileName, detectReceiptMimeType } from './
 import type { expenseBody, paymentBody, supplierBody } from './site-accounts.schemas'
 import * as repository from './site-accounts.repository'
 import { countMissingReceipts } from './capture.repository'
+import { selectSuppliersSites } from './search.repository'
 import * as siteMoney from './site-money.repository'
 
 // Site Accounts: each construction site with its divisions and what was spent on each. One receipt =
@@ -139,13 +140,63 @@ export async function createSupplier(organizationId: string, input: z.infer<type
 }
 
 export async function listSuppliers(organizationId: string) {
-  const rows = await repository.selectSuppliersWithBalance(organizationId)
-  const suppliers = rows.map((row) => ({ ...row, owed: (Number(row.billed) - Number(row.paid)).toFixed(2) }))
+  const [rows, worked] = await Promise.all([repository.selectSuppliersWithBalance(organizationId), selectSuppliersSites(organizationId)])
+  const suppliers = rows.map((row) => {
+    const mine = worked.filter((item) => item.supplier_id === row.id)
+    return {
+      ...row,
+      owed: (Number(row.billed) - Number(row.paid)).toFixed(2),
+      // for the page's filters: the sites they have bills on, and the date of their latest bill
+      sites: mine.map((item) => item.site).sort(),
+      last_date: mine.reduce<string | null>((latest, item) => (latest === null || item.last_date > latest ? item.last_date : latest), null),
+    }
+  })
   return {
     suppliers,
     // what the company owes in total: suppliers paid in advance (a negative balance) do not reduce it
     total_owed: suppliers.reduce((sum, supplier) => sum + Math.max(Number(supplier.owed), 0), 0).toFixed(2),
   }
+}
+
+type RawEntry = Awaited<ReturnType<typeof repository.selectSupplierEntries>>[number]
+// paid_from: for 'paid', the site whose money paid it
+type StatementLine = Omit<RawEntry, 'kind'> & { kind: 'bill' | 'payment' | 'paid'; payment_id: string | null; paid_from: string | null }
+
+// Something bought and paid for at once is stored as two things, a bill and its payment, and used to
+// show as two lines with the same amount - which read as if it had been paid twice. Here each such
+// pair becomes one line, 'paid'. A pair is:
+//   - a payment saved together with its receipt ("Paid now"): it carries the receipt's id; or
+//   - in the history loaded from the old accounting: a bill and a payment of the same day, the same
+//     amount and the same wording, each used once.
+// Anything else (a bill paid later, or in parts) stays as separate lines. Nothing stored changes.
+function pairPaidOnTheSpot(all: RawEntry[]): StatementLine[] {
+  const bills = all.filter((entry) => entry.kind === 'bill')
+  const paymentOf = new Map<string, RawEntry>()
+  const used = new Set<string>()
+  for (const payment of all) {
+    if (payment.kind !== 'payment') continue
+    const same = (bill: RawEntry) => bill.date === payment.date && bill.amount === payment.amount && Boolean(bill.cancelled_at) === Boolean(payment.cancelled_at) && !paymentOf.has(bill.id)
+    const bill = payment.bill_id
+      ? bills.find((candidate) => candidate.id === payment.bill_id && same(candidate))
+      : payment.imported && !payment.cancelled_at && payment.note
+        ? bills.find((candidate) => candidate.imported && !candidate.cancelled_at && candidate.note === payment.note && same(candidate))
+        : undefined
+    if (bill) {
+      paymentOf.set(bill.id, payment)
+      used.add(payment.id)
+    }
+  }
+  const lines: StatementLine[] = []
+  for (const entry of all) {
+    if (entry.kind === 'payment') {
+      if (!used.has(entry.id)) lines.push({ ...entry, payment_id: null, paid_from: null })
+      continue
+    }
+    const payment = paymentOf.get(entry.id)
+    // the pair takes the bill's details; the site whose money paid it stays with it
+    lines.push(payment ? { ...entry, kind: 'paid', payment_id: payment.id, paid_from: payment.project_name, with_bill: payment.bill_id !== null } : { ...entry, payment_id: null, paid_from: null })
+  }
+  return lines
 }
 
 // A supplier's statement of account: every bill and payment with the balance after each one.
@@ -156,19 +207,18 @@ export async function loadSupplierStatement(organizationId: string, supplierId: 
   if (!supplier) throw new HttpError(404, 'Supplier not found')
   const [all, sites] = await Promise.all([repository.selectSupplierEntries(organizationId, supplierId), siteMoney.selectSupplierSites(organizationId, supplierId)])
 
+  const lines = pairPaidOnTheSpot(all)
   let balance = 0
   let billed = 0
   let paid = 0
-  const withBalance = all.map((entry) => {
+  const withBalance = lines.map((entry) => {
     if (!entry.cancelled_at) {
       const amount = Number(entry.amount)
-      if (entry.kind === 'bill') {
-        balance += amount
-        billed += amount
-      } else {
-        balance -= amount
-        paid += amount
-      }
+      // 'paid': bought and paid at once, so it counts on both sides and leaves the balance where it was
+      if (entry.kind !== 'payment') billed += amount
+      if (entry.kind !== 'bill') paid += amount
+      if (entry.kind === 'bill') balance += amount
+      if (entry.kind === 'payment') balance -= amount
       balance = Math.round(balance * 100) / 100
     }
     return { ...entry, balance: balance.toFixed(2) }

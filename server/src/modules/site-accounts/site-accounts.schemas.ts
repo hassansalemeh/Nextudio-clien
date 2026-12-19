@@ -108,3 +108,6 @@ export const captureCheckBody = z.object({
   site_id: optionalIdString('Site'),
   place_id: optionalIdString('Place'),
 })
+
+// One search box for everything
+export const searchQuery = z.object({ q: z.string().max(100).optional().default('') })

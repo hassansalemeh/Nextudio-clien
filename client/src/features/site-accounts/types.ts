@@ -22,13 +22,19 @@ export type SavedReceipt = { id: string; project_id: string; division_id: string
 
 // ---- suppliers and what they are owed ----
 
-export type SupplierBalance = { id: string; name: string; trade: string | null; phone: string | null; billed: string; paid: string; owed: string }
+// sites: the sites they have bills on; last_date: their latest bill (null when they have none)
+export type SupplierBalance = { id: string; name: string; trade: string | null; phone: string | null; billed: string; paid: string; owed: string; sites: string[]; last_date: string | null }
 export type SupplierList = { suppliers: SupplierBalance[]; total_owed: string }
 
-// One line of a supplier's statement: a bill (it adds to what is owed) or a payment (it brings it down)
+// One line of a supplier's statement: a bill (it adds to what is owed), a payment (it brings it down),
+// or 'paid': something bought and paid for at once - one line, and what is owed does not move.
 export type StatementEntry = {
-  kind: 'bill' | 'payment'
+  kind: 'bill' | 'payment' | 'paid'
   id: string
+  // for 'paid': the payment that goes with the bill (the id above is the bill's)
+  payment_id: string | null
+  // for 'paid': the site whose money paid it
+  paid_from: string | null
   date: string
   amount: string
   reference: string | null
@@ -189,3 +195,14 @@ export type CaptureMatch = { id: string; date: string; amount: string; reference
 
 // A receipt entered through the app that still has no photo or PDF
 export type MissingReceipt = { id: string; date: string; amount: string; who: string | null; where: string; note: string | null; days: number }
+
+// ---- the one search box ----
+
+export type SearchResults = {
+  query: string
+  suppliers: { id: string; name: string; trade: string | null }[]
+  sites: { id: string; name: string; client_name: string }[]
+  receipts: { id: string; date: string; amount: string; note: string | null; reference: string | null; who: string | null; site_id: string; division_id: string; where: string; cancelled: boolean }[]
+  money: { id: string; date: string | null; amount: string; direction: 'in' | 'out'; description: string; category: string | null; place_id: string; place_name: string; kind: 'company' | 'client'; cancelled: boolean }[]
+  site_money: { id: string; date: string; amount: string; kind: string; note: string | null; site_id: string; site_name: string; cancelled: boolean }[]
+}

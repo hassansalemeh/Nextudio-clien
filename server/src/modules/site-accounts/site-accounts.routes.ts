@@ -21,6 +21,7 @@ import {
   paymentBody,
   paymentIdParams,
   projectIdParams,
+  searchQuery,
   siteDivisionParams,
   siteMoneyBody,
   siteMoneyEntryIdParams,
@@ -29,6 +30,7 @@ import {
   supplierIdParams,
 } from './site-accounts.schemas'
 import { checkCapture, listMissingReceipts, suggestCapture } from './capture.service'
+import { searchEverything } from './search.service'
 import { addSiteMoney, cancelSiteMoney, loadDivisionReceipts, loadSiteMoney } from './site-money.service'
 import { addBookEntry, cancelBookEntry, createBook, listBooks, loadBookStatement, loadCompanyMoney } from './money-books.service'
 import {
@@ -320,6 +322,16 @@ export function registerSiteAccountsRoutes(app: Express) {
       res.json(await listMissingReceipts(organizationIdOf(req)))
     } catch (err) {
       sendError(res, err, 'Failed to load the missing receipts')
+    }
+  })
+
+  // One search box for everything: suppliers, sites, receipts, the company's money, client payments
+  app.get('/api/site-accounts/search', allow(Role.Admin), siteAccountsEnabled, validate({ query: searchQuery }), async (req, res) => {
+    try {
+      const { q } = req.query as unknown as { q: string }
+      res.json(await searchEverything(organizationIdOf(req), q))
+    } catch (err) {
+      sendError(res, err, 'Failed to search')
     }
   })
 }

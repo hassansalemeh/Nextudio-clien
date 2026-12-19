@@ -403,12 +403,13 @@ async function main() {
 
     let statement = await statementOf(a, supplier.id)
     const shape = statement.entries.map((x) => `${x.kind}:${x.amount}:${x.balance}`).join(' | ')
-    record('the statement lists every bill and payment with the balance after each',
-      shape === 'bill:1250.50:1250.50 | payment:1250.50:0.00 | bill:10000.00:10000.00 | payment:3000.00:7000.00 | payment:2500.25:4499.75', shape)
+    // something bought and paid at once is ONE line ('paid'): the amount is never shown twice
+    record('the statement lists every bill and payment with the balance after each; bought-and-paid is one line',
+      shape === 'paid:1250.50:0.00 | bill:10000.00:10000.00 | payment:3000.00:7000.00 | payment:2500.25:4499.75', shape)
     checkFields('the statement header adds up', statement.supplier, { name: 'Sabeh Beton', billed: '11250.50', paid: '6750.75', owed: '4499.75' })
-    checkFields('a bill row says where the cost belongs and whether it has a file', statement.entries[0], { project_name: 'Sites Test A Villa', division_name: 'Concrete Works', reference: 'INV-2291', has_file: true, with_bill: false })
-    checkFields('a payment row carries its note', statement.entries[3], { kind: 'payment', note: 'First part', with_bill: false, has_file: false })
-    record('the payment made with a receipt is marked as such', statement.entries[1].with_bill === true)
+    checkFields('the bought-and-paid line says where the cost belongs and whether it has a file', statement.entries[0], { kind: 'paid', project_name: 'Sites Test A Villa', division_name: 'Concrete Works', reference: 'INV-2291', has_file: true, with_bill: true })
+    checkFields('a payment row carries its note', statement.entries[2], { kind: 'payment', note: 'First part', with_bill: false, has_file: false })
+    record('the bought-and-paid line knows its payment, a plain bill has none', statement.entries[0].payment_id !== null && statement.entries[1].kind === 'bill' && statement.entries[1].payment_id === null)
 
     // one month of the statement: move the first receipt and its payment into last month
     const lastMonthDate = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 1, 15)).toISOString().slice(0, 10)
@@ -416,7 +417,7 @@ async function main() {
     const thisMonth = today.slice(0, 7)
     statement = await statementOf(a, supplier.id, `?month=${thisMonth}`)
     record("this month's statement opens with what was owed from before (the 10000 bill)", statement.opening_balance === '10000.00' && statement.month === thisMonth, `opening=${statement.opening_balance}`)
-    record("it lists only this month's entries and closes on today's balance", statement.entries.length === 4 && statement.closing_balance === '4499.75', `entries=${statement.entries.length} closing=${statement.closing_balance}`)
+    record("it lists only this month's entries and closes on today's balance", statement.entries.length === 3 && statement.closing_balance === '4499.75', `entries=${statement.entries.length} closing=${statement.closing_balance}`)
     record('the months that have entries are offered, newest first', statement.months.length === 2 && statement.months[0] === thisMonth && statement.months[1] === lastMonthDate.slice(0, 7), JSON.stringify(statement.months))
     statement = await statementOf(a, supplier.id, `?month=${lastMonthDate.slice(0, 7)}`)
     record("last month's statement opens at zero and closes on the bill", statement.opening_balance === '0.00' && statement.closing_balance === '10000.00' && statement.entries.length === 1, `${statement.opening_balance} -> ${statement.closing_balance}`)
@@ -424,7 +425,7 @@ async function main() {
 
     // cancelling
     const pay1Id = (await statementOf(a, supplier.id)).entries.find((x) => x.kind === 'payment' && x.note === 'First part').id
-    const linkedPaymentId = (await statementOf(a, supplier.id)).entries.find((x) => x.kind === 'payment' && x.with_bill).id
+    const linkedPaymentId = (await statementOf(a, supplier.id)).entries.find((x) => x.kind === 'paid' && x.with_bill).payment_id
     expectStatus('cancelling a payment needs a reason', await a.call('POST', `/api/site-accounts/payments/${pay1Id}/cancel`, { reason: ' ' }), 400)
     expectStatus('a payment is cancelled', await a.call('POST', `/api/site-accounts/payments/${pay1Id}/cancel`, { reason: 'Entered twice' }), 200)
     statement = await statementOf(a, supplier.id)
@@ -488,7 +489,7 @@ async function main() {
     sm = share.json
     record('left = paid in - paid out - the company share', sm.money.client_paid === '10000.00' && sm.money.paid_out === '4700.00' && sm.money.company_share === '1000.00' && sm.money.left === '4300.00', JSON.stringify(sm.money))
     const masonStatement = (await a.call('GET', `/api/site-accounts/suppliers/${mason.id}`)).json
-    record('the supplier statement says which site paid, and offers that site', masonStatement.sites.length === 1 && masonStatement.sites[0].id === A.officeId && masonStatement.entries.filter((x) => x.kind === 'payment' && x.project_name === 'Sites Test A Office Design').length === 2 && masonStatement.supplier.owed === '500.00', JSON.stringify([masonStatement.sites, masonStatement.supplier.owed]))
+    record('the supplier statement says which site paid, and offers that site', masonStatement.sites.length === 1 && masonStatement.sites[0].id === A.officeId && masonStatement.entries.filter((x) => (x.kind === 'payment' && x.project_name === 'Sites Test A Office Design') || (x.kind === 'paid' && x.paid_from === 'Sites Test A Office Design')).length === 2 && masonStatement.supplier.owed === '500.00', JSON.stringify([masonStatement.sites, masonStatement.supplier.owed]))
     const officeInOverview = (await a.call('GET', '/api/site-accounts')).json.sites.find((x) => x.id === A.officeId)
     record('the Sites page carries the same money for the site', officeInOverview.money.left === '4300.00' && officeInOverview.spent === '5500.00', JSON.stringify(officeInOverview.money))
     let shares = (await a.call('GET', '/api/site-accounts/books')).json
@@ -646,12 +647,53 @@ async function main() {
     expectStatus("company B cannot see company A's missing receipts", await b.call('GET', '/api/site-accounts/missing-receipts'), 200)
     record("and gets none of them", (await b.call('GET', '/api/site-accounts/missing-receipts')).json.receipts.every((x) => x.who !== 'Site Money Mason'))
 
+    // ---- the one search box, and what the Suppliers filters need ----
+    const find = async (who, q) => (await who.call('GET', `/api/site-accounts/search?q=${encodeURIComponent(q)}`)).json
+    let found = await find(a, 'money mas')
+    record('search finds a supplier by part of the name, whatever the capitals', found.suppliers.some((x) => x.id === mason.id), JSON.stringify(found.suppliers))
+    found = await find(a, '77.50')
+    record('search finds a receipt by its amount, cancelled ones marked', found.receipts.some((x) => x.id === dup.id && x.amount === '77.50' && x.cancelled === true && x.who === 'Site Money Mason'), JSON.stringify(found.receipts))
+    found = await find(a, '$10,000')
+    record('an amount typed with $ and commas finds the client payment on its site', found.site_money.some((x) => x.amount === '10000.00' && x.site_id === A.officeId), JSON.stringify(found.site_money))
+    found = await find(a, 'reem')
+    record("search finds the company's own money by who it was for, with the place", found.money.some((x) => x.place_name === 'Office safe'), JSON.stringify(found.money))
+    found = await find(a, 'm')
+    record('one letter finds nothing (it would match everything)', found.suppliers.length === 0 && found.receipts.length === 0)
+    found = await find(a, '%')
+    record('a % is searched as a plain character, not as "anything"', (await find(a, '%%')).suppliers.length === 0 && found.suppliers.length === 0)
+    found = await find(b, 'money mas')
+    record("company B's search never finds company A's supplier", found.suppliers.length === 0 && found.receipts.length === 0 && found.money.length === 0)
+    found = await find(b, '77.50')
+    record("nor company A's receipt by its amount", found.receipts.length === 0)
+    const withSites = (await a.call('GET', '/api/site-accounts/suppliers')).json.suppliers
+    record('each supplier in the list carries the sites they have bills on', withSites.every((x) => Array.isArray(x.sites)) && withSites.some((x) => x.sites.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(x.last_date)), JSON.stringify(withSites.slice(0, 2)))
+
+    // ---- history loaded from the old accounting: a bill and its payment of the same day show as one line ----
+    {
+      const before = await statementOf(a, mason.id)
+      const cols = "organization_id, supplier_id, amount, note, import_batch"
+      const orgId = (await db.query('select organization_id from suppliers where id = $1', [mason.id])).rows[0].organization_id
+      const anyBill = (await db.query('select project_id, division_id from site_expenses where organization_id = $1 limit 1', [orgId])).rows[0]
+      const addBill = (amount, note) => db.query(`insert into site_expenses (${cols}, project_id, division_id, expense_date) values ($1,$2,$3,$4,'t-batch',$5,$6,'2026-03-10')`, [orgId, mason.id, amount, note, anyBill.project_id, anyBill.division_id])
+      const addPay = (amount, note) => db.query(`insert into supplier_payments (${cols}, payment_date) values ($1,$2,$3,$4,'t-batch','2026-03-10')`, [orgId, mason.id, amount, note])
+      await addPay(400, 'Paid for blocks'); await addBill(400, 'Paid for blocks')   // the same thing, payment stored first
+      await addBill(250, 'Sand'); await addPay(250, 'On account')                  // same day and amount, different wording
+      const march = await statementOf(a, mason.id, '?month=2026-03')
+      const shapeMarch = march.entries.map((x) => `${x.kind}:${x.amount}`).sort().join(' | ')
+      record('loaded history: same day, amount and wording is one line; different wording stays two', shapeMarch === 'bill:250.00 | paid:400.00 | payment:250.00', shapeMarch)
+      const after = await statementOf(a, mason.id)
+      record('and the totals count every amount exactly once on each side', Number(after.supplier.billed) - Number(before.supplier.billed) === 650 && Number(after.supplier.paid) - Number(before.supplier.paid) === 650 && after.supplier.owed === before.supplier.owed, `${after.supplier.billed} / ${after.supplier.paid} / ${after.supplier.owed}`)
+      const listed = (await a.call('GET', '/api/site-accounts/suppliers')).json.suppliers.find((x) => x.id === mason.id)
+      record('the statement and the suppliers list agree', listed.billed === after.supplier.billed && listed.paid === after.supplier.paid && listed.owed === after.supplier.owed)
+    }
+
     const e = makeClient(baseUrl)
     record('employee logs in', (await e.login(EMPLOYEE_EMAIL, EMPLOYEE_PASSWORD)).status === 200)
     expectStatus('an employee cannot open Site Accounts', await e.call('GET', '/api/site-accounts'), 403)
     expectStatus('an employee cannot see what suppliers are owed', await e.call('GET', '/api/site-accounts/suppliers'), 403)
     expectStatus('an employee cannot open the money of a site', await e.call('GET', `/api/site-accounts/sites/${A.officeId}`), 403)
     expectStatus('an employee cannot open division receipts', await e.call('GET', `/api/site-accounts/sites/${A.officeId}/divisions/${concrete.id}`), 403)
+    expectStatus('an employee cannot search', await e.call('GET', '/api/site-accounts/search?q=mason'), 403)
     expectStatus('an employee cannot see missing receipts', await e.call('GET', '/api/site-accounts/missing-receipts'), 403)
     expectStatus('an employee cannot run the look-alike check', await e.call('POST', '/api/site-accounts/capture/check', { kind: 'site_cost', amount: 1, date: today }), 403)
     expectStatus('an employee cannot use Add', await e.call('POST', '/api/site-accounts/capture/suggest', { who: 'x' }), 403)

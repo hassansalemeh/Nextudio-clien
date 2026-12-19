@@ -1,5 +1,5 @@
 import { apiDelete, apiFetch, apiGet, apiPost } from '../../shared/api/client'
-import type { BookKind, BookList, BookStatement, CaptureKind, CaptureMatch, CaptureSuggestion, CompanyMoney, MissingReceipt, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption } from './types'
+import type { BookKind, BookList, BookStatement, CaptureKind, CaptureMatch, CaptureSuggestion, CompanyMoney, MissingReceipt, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption, SearchResults } from './types'
 
 // Turns a response into its JSON body, or throws the server's own message (falling back to `fallback`)
 async function readBody<T>(response: Response, fallback: string): Promise<T> {
@@ -143,4 +143,9 @@ export async function checkCapture(input: {
 
 export async function fetchMissingReceipts(): Promise<{ receipts: MissingReceipt[] }> {
   return readBody(await apiGet('/api/site-accounts/missing-receipts'), 'Could not load the missing receipts.')
+}
+
+// One search across suppliers, sites, receipts, the company's money and client payments
+export async function searchEverything(query: string): Promise<SearchResults> {
+  return readBody(await apiGet(`/api/site-accounts/search?q=${encodeURIComponent(query)}`), 'Could not search.')
 }

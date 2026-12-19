@@ -242,9 +242,11 @@ type EntryRow = {
   cancel_reason: string | null
   has_file: boolean
   site_expense_id: bigint | null
+  imported: boolean
 }
 
-// A supplier's bills and payments as one list, oldest first; on the same day a bill comes before its payment
+// A supplier's bills and payments as one list, oldest first; on the same day the bills always come before
+// the payments ('bill' sorts before 'payment'), so a day never reads as "paid in advance" halfway through
 export async function selectSupplierEntries(organizationId: string, supplierId: string) {
   const org = BigInt(organizationId)
   const supplier = BigInt(supplierId)
@@ -253,7 +255,7 @@ export async function selectSupplierEntries(organizationId: string, supplierId: 
       SELECT 'bill' AS kind, e.id, e.expense_date AS entry_date, e.amount, e.reference, e.note,
              p.name AS project_name, d.name AS division_name, e.cancelled_at, e.cancel_reason, e.created_at,
              EXISTS (SELECT 1 FROM site_expense_files f WHERE f.site_expense_id = e.id) AS has_file,
-             NULL::bigint AS site_expense_id
+             NULL::bigint AS site_expense_id, e.import_batch IS NOT NULL AS imported
       FROM site_expenses e
       JOIN projects p ON p.id = e.project_id
       JOIN site_divisions d ON d.id = e.division_id
@@ -261,12 +263,12 @@ export async function selectSupplierEntries(organizationId: string, supplierId: 
       UNION ALL
       SELECT 'payment' AS kind, sp.id, sp.payment_date AS entry_date, sp.amount, NULL::text AS reference, sp.note,
              pp.name AS project_name, NULL::text AS division_name, sp.cancelled_at, sp.cancel_reason, sp.created_at,
-             false AS has_file, sp.site_expense_id
+             false AS has_file, sp.site_expense_id, sp.import_batch IS NOT NULL AS imported
       FROM supplier_payments sp
       LEFT JOIN projects pp ON pp.id = sp.project_id
       WHERE sp.organization_id = ${org} AND sp.supplier_id = ${supplier}
     ) entries
-    ORDER BY entry_date, created_at, kind`
+    ORDER BY entry_date, kind, created_at, id`
   return rows.map((row) => ({
     kind: row.kind,
     id: row.id.toString(),
@@ -281,6 +283,10 @@ export async function selectSupplierEntries(organizationId: string, supplierId: 
     has_file: row.has_file,
     // a payment that was made together with a bill ("Paid now") is cancelled with that bill, not alone
     with_bill: row.site_expense_id !== null,
+    // the receipt this payment was made with (null: a payment on its own)
+    bill_id: row.site_expense_id === null ? null : row.site_expense_id.toString(),
+    // loaded from the old accounting history, not entered here
+    imported: row.imported,
   }))
 }
 

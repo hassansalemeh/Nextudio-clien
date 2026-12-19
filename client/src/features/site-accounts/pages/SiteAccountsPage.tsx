@@ -5,6 +5,7 @@ import { circleNavigate } from '../circleTransition'
 import AddAnything from '../components/AddAnything'
 import BookStatementView from '../components/BookStatementView'
 import DivisionReceiptsView from '../components/DivisionReceiptsView'
+import SearchBox from '../components/SearchBox'
 import MissingReceiptsView from '../components/MissingReceiptsView'
 import CompanyMoneyView from '../components/CompanyMoneyView'
 import SiteMoneyView from '../components/SiteMoneyView'
@@ -72,6 +73,8 @@ function SiteAccountsPage() {
           </button>
         </div>
       </header>
+
+      <SearchBox onOpen={(path) => navigate(path)} />
 
       <main className={styles.body} key={refresh}>
         {savedMessage && <p className={styles.savedNote} role="status">{savedMessage}</p>}

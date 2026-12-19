@@ -83,7 +83,10 @@ function SupplierStatementView({ supplierId, onBack }: { supplierId: string; onB
     setError('')
     setBusy(true)
     try {
-      await cancelEntry(cancelTarget.kind, cancelTarget.id, reason)
+      // bought and paid at once: the receipt goes, and its payment with it. A payment saved with its
+      // receipt is cancelled by the server along with it; one from the loaded history is cancelled here.
+      await cancelEntry(cancelTarget.kind === 'payment' ? 'payment' : 'bill', cancelTarget.id, reason)
+      if (cancelTarget.kind === 'paid' && !cancelTarget.with_bill && cancelTarget.payment_id) await cancelEntry('payment', cancelTarget.payment_id, reason)
       setCancelTarget(null)
       setReason('')
       await load(month)
@@ -185,11 +188,11 @@ function SupplierStatementView({ supplierId, onBack }: { supplierId: string; onB
       {cancelTarget && (
         <form className={styles.addSite} onSubmit={handleCancel} noValidate>
           <h2 className={styles.panelTitle}>
-            Cancel this {cancelTarget.kind === 'bill' ? 'receipt' : 'payment'} of {usd.format(Number(cancelTarget.amount))} from {cancelTarget.date}?
+            Cancel this {cancelTarget.kind === 'payment' ? 'payment' : 'receipt'} of {usd.format(Number(cancelTarget.amount))} from {cancelTarget.date}?
           </h2>
           <p className={styles.empty}>
             It stays in the statement, marked as cancelled, and stops counting.
-            {cancelTarget.kind === 'bill' && ' If it was paid on the spot, that payment is cancelled with it.'}
+            {cancelTarget.kind === 'paid' && ' It was paid on the spot: the payment is cancelled with it.'}
           </p>
           <label className={styles.field}>
             Why is it being cancelled?
@@ -242,9 +245,10 @@ function SupplierStatementView({ supplierId, onBack }: { supplierId: string; onB
               <tr key={`${entry.kind}-${entry.id}`} className={entry.cancelled_at ? styles.cancelledRow : undefined}>
                 <td data-label="Date">{entry.date}</td>
                 <td data-label="What">
-                  {entry.kind === 'bill' ? (
+                  {entry.kind !== 'payment' ? (
                     <>
-                      <span>Bill · {entry.project_name} · {entry.division_name}</span>
+                      <span>{entry.kind === 'paid' ? 'Bought and paid' : 'Bill'} · {entry.project_name} · {entry.division_name}</span>
+                      {entry.kind === 'paid' && entry.paid_from && entry.paid_from !== entry.project_name && <span className={styles.divisionNote}>Paid from {entry.paid_from}</span>}
                       {entry.note && <span className={styles.divisionNote}>{entry.note}</span>}
                       {entry.reference && <span className={styles.divisionNote}>No. {entry.reference}</span>}
                       {entry.has_file && (
@@ -259,12 +263,15 @@ function SupplierStatementView({ supplierId, onBack }: { supplierId: string; onB
                   )}
                   {entry.cancelled_at && <span className={styles.cancelledTag}>Cancelled: {entry.cancel_reason}</span>}
                 </td>
-                <td className={styles.num} data-label="Bill">{entry.kind === 'bill' ? usd.format(Number(entry.amount)) : ''}</td>
-                <td className={styles.num} data-label="Payment">{entry.kind === 'payment' ? usd.format(Number(entry.amount)) : ''}</td>
+                <td className={styles.num} data-label="Bill">{entry.kind !== 'payment' ? usd.format(Number(entry.amount)) : ''}</td>
+                {/* bought and paid at once: the amount is written once, so it cannot be read as paid twice */}
+                <td className={styles.num} data-label="Payment">
+                  {entry.kind === 'payment' ? usd.format(Number(entry.amount)) : entry.kind === 'paid' ? <span className={styles.divisionNote}>paid the same day</span> : ''}
+                </td>
                 <td className={styles.num} data-label="Balance">{entry.cancelled_at ? '' : balanceText(entry.balance)}</td>
                 <td data-label="">
                   {/* a payment made with its receipt is cancelled through that receipt, not alone */}
-                  {!entry.cancelled_at && !entry.with_bill && (
+                  {!entry.cancelled_at && (entry.kind !== 'payment' || !entry.with_bill) && (
                     <button type="button" className={styles.textButton} onClick={() => startCancel(entry)}>Cancel</button>
                   )}
                 </td>
