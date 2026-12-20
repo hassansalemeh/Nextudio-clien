@@ -31,9 +31,13 @@ import SiteAccountsPage from '../features/site-accounts/pages/SiteAccountsPage'
 import { circleNavigate } from '../features/site-accounts/circleTransition'
 import AssignWorkPage from '../features/work-assignments/pages/AssignWorkPage'
 import TimeTrackingPage from '../features/time-tracking/pages/TimeTrackingPage'
+import AssistantPage from '../features/assistant/pages/AssistantPage'
 
 const NAV_SECTIONS = [
-  { title: 'Overview', links: [{ to: '/dashboard', label: 'Dashboard' }] },
+  { title: 'Overview', links: [
+    { to: '/dashboard', label: 'Dashboard' },
+    { to: '/assistant', label: 'Assistant' },
+  ] },
   { title: 'Clients & Projects', links: [
     { to: '/clients', label: 'Clients' },
     { to: '/projects', label: 'Projects' },
@@ -188,6 +192,7 @@ function App() {
         </Routes> : <Routes>
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
+          <Route path="/assistant" element={<AssistantPage />} />
           <Route path="/clients" element={<ClientsPage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
