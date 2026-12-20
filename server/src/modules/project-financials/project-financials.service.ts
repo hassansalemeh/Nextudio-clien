@@ -5,6 +5,10 @@ export async function recordedTimeByProjectEmployee(organizationId: string, proj
   return projectFinancialsRepository.selectRecordedTimeByProjectEmployee(organizationId, projectId)
 }
 
+export async function recordedHoursByProjectEmployeeInRange(organizationId: string, from: string, to: string, projectId?: string) {
+  return projectFinancialsRepository.selectRecordedHoursByProjectEmployeeInRange(organizationId, from, to, projectId)
+}
+
 // Each employee's cost is rounded to cents, then summed, so the totals always add up to the rows shown
 export function totalLaborCost(rows: { cost: string }[]) {
   return roundMoney(rows.reduce((sum, row) => sum + roundMoney(Number(row.cost)), 0))

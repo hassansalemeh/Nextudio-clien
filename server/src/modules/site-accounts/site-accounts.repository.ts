@@ -83,6 +83,33 @@ export async function selectSpendingBySiteAndDivision(organizationId: string) {
   }))
 }
 
+// Same as selectSpendingBySiteAndDivision above, but for one site, optionally narrowed to one month -
+// used by the AI assistant's get_site_spending tool.
+export async function selectSpendingForSiteByDivision(organizationId: string, projectId: string, month: string | null) {
+  const org = BigInt(organizationId)
+  const project = BigInt(projectId)
+  let expenseDate: { gte: Date; lt: Date } | undefined
+  if (month) {
+    const [year, monthNumber] = month.split('-').map(Number)
+    const first = new Date(Date.UTC(year, monthNumber - 1, 1))
+    const next = new Date(Date.UTC(monthNumber === 12 ? year + 1 : year, monthNumber === 12 ? 0 : monthNumber, 1))
+    expenseDate = { gte: first, lt: next }
+  }
+  const rows = await prisma.site_expenses.groupBy({
+    by: ['division_id'],
+    where: { organization_id: org, project_id: project, cancelled_at: null, ...(expenseDate ? { expense_date: expenseDate } : {}) },
+    _sum: { amount: true },
+    _count: { _all: true },
+  })
+  const divisions = await divisionsById(prisma, org, rows.map((row) => row.division_id))
+  return rows.map((row) => ({
+    division_id: row.division_id.toString(),
+    division_name: divisions.get(row.division_id.toString())?.name ?? '',
+    spent: money(row._sum.amount),
+    receipts: row._count._all,
+  }))
+}
+
 export async function selectActiveExpenseCount(organizationId: string, projectId: string) {
   return prisma.site_expenses.count({ where: { organization_id: BigInt(organizationId), project_id: BigInt(projectId), cancelled_at: null } })
 }

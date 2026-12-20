@@ -57,6 +57,11 @@ export async function loadOverview(organizationId: string) {
   }
 }
 
+// One site's spending by division, optionally narrowed to one month - used by the AI assistant.
+export async function siteSpendingByDivision(organizationId: string, projectId: string, month: string | null) {
+  return repository.selectSpendingForSiteByDivision(organizationId, projectId, month)
+}
+
 export async function addSite(organizationId: string, projectId: string) {
   const project = await repository.selectProject(prisma, organizationId, projectId)
   if (!project) throw new HttpError(400, 'Project does not exist')

@@ -1,9 +1,31 @@
 import { z } from 'zod'
 import { listProjectsTool } from './listProjects'
+import { getProjectFinancialsTool } from './getProjectFinancials'
+import { listUnpaidInvoicesTool } from './listUnpaidInvoices'
+import { listPaymentsTool } from './listPayments'
+import { getEmployeeHoursTool } from './getEmployeeHours'
+import { listSiteVisitsTool } from './listSiteVisits'
+import { getClientBalanceTool } from './getClientBalance'
+import { getMonthEndTool } from './getMonthEnd'
+import { getSiteSpendingTool } from './getSiteSpending'
+import { listSupplierBalancesTool } from './listSupplierBalances'
+import { listMissingReceiptsTool } from './listMissingReceipts'
 import type { AssistantTool } from './types'
 
 // The ONLY tools the AI can use. Adding a tool = import it + add it here.
-export const tools: AssistantTool[] = [listProjectsTool]
+export const tools: AssistantTool[] = [
+  listProjectsTool,
+  getProjectFinancialsTool,
+  listUnpaidInvoicesTool,
+  listPaymentsTool,
+  getEmployeeHoursTool,
+  listSiteVisitsTool,
+  getClientBalanceTool,
+  getMonthEndTool,
+  getSiteSpendingTool,
+  listSupplierBalancesTool,
+  listMissingReceiptsTool,
+]
 
 // The AI sends us a tool name as text. We look it up in OUR list.
 // If it's not in the list, we return null and nothing runs.
