@@ -22,7 +22,10 @@ function InvoiceItemsCard({ invoice, isClientFunds, isLumpSum, hasDiscount, mone
         <div className="scope-sections">
           {invoice.items.map((item) => (
             <div key={item.id} className="terms-view" style={{ marginTop: 0 }}>
-              <h3 style={{ marginBottom: item.description ? '0.35rem' : 0 }}>{item.name}</h3>
+              <h3 style={{ marginBottom: item.description ? '0.35rem' : 0 }}>
+                {item.name}
+                {item.is_free && <span className="doc-item-free-tag"> Free</span>}
+              </h3>
               {item.description && <div className="terms-text">{item.description}</div>}
             </div>
           ))}
@@ -47,8 +50,8 @@ function InvoiceItemsCard({ invoice, isClientFunds, isLumpSum, hasDiscount, mone
                 </td>
                 <td data-label="Quantity" className="num">{Number(item.quantity)}</td>
                 <td data-label="Unit">{UNIT_LABELS[item.unit] ?? item.unit}</td>
-                <td data-label="Unit Price" className="num">{money(item.unit_price)}</td>
-                <td data-label="Amount" className="num">{money(item.amount)}</td>
+                <td data-label="Unit Price" className="num">{item.is_free ? 'Free' : money(item.unit_price)}</td>
+                <td data-label="Amount" className="num">{item.is_free ? 'Free' : money(item.amount)}</td>
               </tr>
             ))}
           </tbody>

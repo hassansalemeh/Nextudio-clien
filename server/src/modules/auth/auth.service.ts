@@ -13,6 +13,8 @@ export type AuthUser = {
   organizationRole: 'owner' | 'admin' | 'employee'
   organizationId: string
   organizationName: string
+  // Whether this company has the Site Accounts space switched on (organizations.site_accounts_enabled)
+  siteAccountsEnabled: boolean
   // This session's own organization_members.id - every member has one (owner, admin or employee
   // alike), unlike employeeId below which is only set for staff with an employees row.
   memberId: string
@@ -94,6 +96,7 @@ export async function loadUser(token: string): Promise<AuthUser | null> {
     organizationRole: row.role,
     organizationId: row.organization_id,
     organizationName: row.organization_name,
+    siteAccountsEnabled: row.site_accounts_enabled === true,
     memberId: row.member_id,
     employeeId: row.employee_id,
     employeeName: row.employee_name,

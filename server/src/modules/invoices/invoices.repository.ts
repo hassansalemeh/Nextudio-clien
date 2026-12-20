@@ -145,7 +145,7 @@ export async function selectInvoiceById(organizationId: string, invoiceId: strin
 export async function selectInvoiceItems(invoiceId: string | number) {
   const rows = await prisma.invoice_items.findMany({
     where: { invoice_id: BigInt(invoiceId) },
-    select: { id: true, position: true, name: true, description: true, quantity: true, unit: true, unit_price: true, amount: true },
+    select: { id: true, position: true, name: true, description: true, quantity: true, unit: true, unit_price: true, amount: true, is_free: true },
     orderBy: [{ position: 'asc' }, { id: 'asc' }],
   })
   return rows.map((row) => ({
@@ -157,6 +157,7 @@ export async function selectInvoiceItems(invoiceId: string | number) {
     unit: row.unit,
     unit_price: decimalToString(row.unit_price),
     amount: decimalOrNull(row.amount),
+    is_free: row.is_free,
   }))
 }
 
@@ -204,10 +205,19 @@ export async function insertInvoiceItem(
   tx: Prisma.TransactionClient,
   invoiceId: string | number,
   position: number,
-  item: { name: string; description: string | null; quantity: number; unit: string; unit_price: number }
+  item: { name: string; description: string | null; quantity: number; unit: string; unit_price: number; is_free?: boolean }
 ) {
   await tx.invoice_items.create({
-    data: { invoice_id: BigInt(invoiceId), position, name: item.name, description: item.description, quantity: item.quantity, unit: item.unit, unit_price: item.unit_price },
+    data: {
+      invoice_id: BigInt(invoiceId),
+      position,
+      name: item.name,
+      description: item.description,
+      quantity: item.quantity,
+      unit: item.unit,
+      unit_price: item.unit_price,
+      is_free: item.is_free ?? false,
+    },
   })
 }
 

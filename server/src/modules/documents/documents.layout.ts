@@ -77,7 +77,7 @@ const longDate = (isoDate: string | null, language: DocumentLanguage) =>
 
 const plainNumber = (value: string | number) => String(Number(value))
 
-export type DocItem = { name: string; description: string | null; quantity: string; unit: string; unit_price: string; amount: string }
+export type DocItem = { name: string; description: string | null; quantity: string; unit: string; unit_price: string; amount: string; is_free: boolean }
 
 // A Professional Services Invoice's contract / Acceptance & Signatures block. Never set for an Estimate
 // or a Client Funds invoice - those always pass `contract: null` and the section is left out entirely.
@@ -216,6 +216,7 @@ const styleBlock = (language: DocumentLanguage) => `
     .scope-item { padding: 10px 2px; border-bottom: 1px solid #e5e6e8; page-break-inside: avoid; }
     .scope-item:last-child { border-bottom: none; }
     .scope-name { font-weight: 700; font-size: 10.5px; }
+    .free-tag { display: inline-block; font-weight: 700; font-size: 8px; text-transform: uppercase; letter-spacing: 0.5px; color: #555; background: #f1f2f3; border-radius: 3px; padding: 1px 5px; vertical-align: middle; }
     .scope-desc { white-space: pre-wrap; margin-top: 3px; line-height: 1.5; color: #333; overflow-wrap: anywhere; }
     .num-center { text-align: center; white-space: nowrap; }
     .num-right { text-align: right; white-space: nowrap; }
@@ -322,18 +323,19 @@ export function bodyHtml(doc: DocumentData) {
         }</td>
         <td class="num-center">${plainNumber(item.quantity)}</td>
         <td class="num-center">${escapeHtml(UNIT_LABELS[item.unit] ?? item.unit)}</td>
-        <td class="num-right">${money(item.unit_price, currency)}</td>
-        <td class="num-right">${money(item.amount, currency)}</td>
+        <td class="num-right">${item.is_free ? escapeHtml(t.free) : money(item.unit_price, currency)}</td>
+        <td class="num-right">${item.is_free ? escapeHtml(t.free) : money(item.amount, currency)}</td>
       </tr>`
     )
     .join('')
 
   // Lump Sum: scope sections (title + description) only - no per-item pricing columns beside them.
+  // A free item still carries no price in this mode, but gets a small "Free" tag beside its name.
   const scopeSections = doc.items
     .map(
       (item) => `
       <div class="scope-item">
-        <div class="scope-name">${escapeHtml(item.name)}</div>
+        <div class="scope-name">${escapeHtml(item.name)}${item.is_free ? ` <span class="free-tag">${escapeHtml(t.free)}</span>` : ''}</div>
         ${item.description ? `<div class="scope-desc">${escapeHtml(item.description)}</div>` : ''}
       </div>`
     )

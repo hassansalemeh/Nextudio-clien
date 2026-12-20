@@ -8,6 +8,7 @@ import InvoiceDisbursementsCard from '../components/InvoiceDisbursementsCard'
 import InvoiceItemsCard from '../components/InvoiceItemsCard'
 import InvoicePaymentsCard from '../components/InvoicePaymentsCard'
 import SendInvoiceEmailDialog from '../components/SendInvoiceEmailDialog'
+import SendReceiptEmailDialog from '../../receipts/components/SendReceiptEmailDialog'
 import { useInvoiceDetail } from '../hooks/useInvoiceDetail'
 
 function InvoiceDetailPage() {
@@ -31,6 +32,10 @@ function InvoiceDetailPage() {
     paymentError,
     saving,
     recordPayment,
+    paymentReceipt,
+    receiptEmailOpen,
+    setReceiptEmailOpen,
+    dismissPaymentReceipt,
     disbursements,
     dDate,
     setDDate,
@@ -153,6 +158,9 @@ function InvoiceDetailPage() {
         paymentError={paymentError}
         saving={saving}
         recordPayment={recordPayment}
+        paymentReceipt={paymentReceipt}
+        onSendReceiptEmail={() => setReceiptEmailOpen(true)}
+        onDismissReceipt={dismissPaymentReceipt}
       />
 
       {isClientFunds && (
@@ -190,6 +198,17 @@ function InvoiceDetailPage() {
           documentLanguage={invoice.document_language}
           onClose={() => setEmailOpen(false)}
           onSent={() => load()}
+        />
+      )}
+
+      {receiptEmailOpen && paymentReceipt.createdReceipt && (
+        <SendReceiptEmailDialog
+          receiptId={paymentReceipt.createdReceipt.id}
+          receiverEmail={paymentReceipt.receiverEmail || null}
+          receiverName={paymentReceipt.receiverName}
+          documentLanguage="en"
+          onClose={() => setReceiptEmailOpen(false)}
+          onSent={() => setReceiptEmailOpen(false)}
         />
       )}
     </>

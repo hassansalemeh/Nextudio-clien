@@ -23,6 +23,7 @@ import { registerLetterRoutes } from './modules/letters/letters.routes'
 import { registerLetterEmailRoutes } from './modules/letter-emails/letter-emails.routes'
 import { registerDisbursementRoutes } from './modules/disbursements/disbursements.routes'
 import { registerPaymentRoutes } from './modules/payments/payments.routes'
+import { registerSiteAccountsRoutes } from './modules/site-accounts/site-accounts.routes'
 import { registerDocumentRoutes } from './modules/documents/documents.routes'
 import { registerProjectRoutes } from './modules/projects/projects.routes'
 import { registerAssignmentRoutes } from './modules/assignments/assignments.routes'
@@ -78,6 +79,7 @@ registerLetterRoutes(app)
 registerLetterEmailRoutes(app)
 registerDisbursementRoutes(app)
 registerPaymentRoutes(app)
+registerSiteAccountsRoutes(app)
 registerDocumentRoutes(app)
 registerClientRoutes(app)
 registerEmployeeRoutes(app)

@@ -5,17 +5,6 @@ export type Client = {
   email: string | null
 }
 
-// The full client record, as returned by POST /api/clients (used by the inline "+ New Client" dialog)
-export type NewClient = {
-  id: string
-  name: string
-  contact_name: string | null
-  email: string | null
-  phone: string | null
-  address: string | null
-  created_at: string
-}
-
 export type Project = {
   id: string
   name: string
@@ -29,6 +18,7 @@ export type ItemForm = {
   quantity: string
   unit: string
   unit_price: string
+  is_free: boolean
 }
 
 export type EstimateListItem = {

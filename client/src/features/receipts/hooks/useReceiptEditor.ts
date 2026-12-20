@@ -54,6 +54,7 @@ export function useReceiptEditor() {
   const [signers, setSigners] = useState<DocumentSigner[]>([])
   const [loading, setLoading] = useState(!isNew)
   const [pickingCustomer, setPickingCustomer] = useState(false)
+  const [creatingClient, setCreatingClient] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -188,6 +189,21 @@ export function useReceiptEditor() {
     setPickingCustomer(false)
   }
 
+  // Created from the "+ New Client" modal without leaving the receipt: add it to the picker and select it
+  // immediately. Everything else already typed into the receipt is untouched.
+  function handleClientCreated(newClient: Client) {
+    setClients((previous) => [newClient, ...previous])
+    setSaved(false)
+    setForm((previous) => ({
+      ...previous,
+      client_id: newClient.id,
+      receiver_name: previous.receiver_name || newClient.contact_name || newClient.name || '',
+      receiver_email: previous.receiver_email || newClient.email || '',
+    }))
+    setPickingCustomer(false)
+    setCreatingClient(false)
+  }
+
   // Saves the receipt; returns the saved receipt, or null when something is wrong (the error is shown)
   async function save(): Promise<any | null> {
     setError('')
@@ -272,6 +288,8 @@ export function useReceiptEditor() {
     loading,
     pickingCustomer,
     setPickingCustomer,
+    creatingClient,
+    setCreatingClient,
     error,
     saved,
     busy,
@@ -280,6 +298,7 @@ export function useReceiptEditor() {
     toggleShowCompanyStamp,
     client,
     chooseClient,
+    handleClientCreated,
     handleSave,
     handlePreview,
     applyReceipt,

@@ -85,7 +85,7 @@ export async function checkPdfEngine(): Promise<{ ok: boolean; browser?: string;
       billTo: { name: 'Check', contact: null, phone: null, email: null, address: null },
       projectLocation: null,
       introduction: null,
-      items: [{ name: 'Test service', description: 'Line one\nLine two', quantity: '1', unit: 'ls', unit_price: '1', amount: '1' }],
+      items: [{ name: 'Test service', description: 'Line one\nLine two', quantity: '1', unit: 'ls', unit_price: '1', amount: '1', is_free: false }],
       pricingMethod: 'itemized',
       subtotal: '1',
       discount: '0',

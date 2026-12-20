@@ -8,6 +8,7 @@ type Props = {
   clients: Client[]
   pickingCustomer: boolean
   setPickingCustomer: (value: boolean) => void
+  setCreatingClient: (value: boolean) => void
   chooseClient: (clientId: string) => void
   formClientId: string
   isNew: boolean
@@ -49,6 +50,7 @@ function ReceiptCustomerAndDetails({
   clients,
   pickingCustomer,
   setPickingCustomer,
+  setCreatingClient,
   chooseClient,
   formClientId,
   isNew,
@@ -112,6 +114,9 @@ function ReceiptCustomerAndDetails({
             <div>
               <button type="button" className="doc-link" onClick={() => setPickingCustomer(false)}>
                 Cancel
+              </button>{' '}
+              <button type="button" className="doc-link" disabled={readOnly} onClick={() => setCreatingClient(true)}>
+                + New Client
               </button>
             </div>
           </div>
@@ -123,16 +128,24 @@ function ReceiptCustomerAndDetails({
               </span>
               Link a client (optional)
             </button>
+            <button type="button" className="doc-link" disabled={readOnly} onClick={() => setCreatingClient(true)}>
+              + New Client
+            </button>
           </div>
         )}
         {client && pickingCustomer && (
-          <select className="doc-customer-picker" autoFocus value={formClientId} onChange={(e) => chooseClient(e.target.value)}>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          <>
+            <select className="doc-customer-picker" autoFocus value={formClientId} onChange={(e) => chooseClient(e.target.value)}>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="doc-link" disabled={readOnly} onClick={() => setCreatingClient(true)}>
+              + New Client
+            </button>
+          </>
         )}
       </div>
 

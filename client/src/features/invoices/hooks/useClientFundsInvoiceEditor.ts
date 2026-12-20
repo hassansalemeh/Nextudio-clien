@@ -50,6 +50,7 @@ export function useClientFundsInvoiceEditor() {
   const [notClientFunds, setNotClientFunds] = useState(false)
   const [locked, setLocked] = useState(false)
   const [pickingCustomer, setPickingCustomer] = useState(false)
+  const [creatingClient, setCreatingClient] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -181,6 +182,16 @@ export function useClientFundsInvoiceEditor() {
     setPickingCustomer(false)
   }
 
+  // Created from the "+ New Client" modal without leaving the invoice: add it to the picker and select it
+  // immediately. Everything else already typed into the invoice is untouched.
+  function handleClientCreated(newClient: ClientFundsClient) {
+    setClients((previous) => [newClient, ...previous])
+    setSaved(false)
+    setForm((previous) => ({ ...previous, client_id: newClient.id, contact_name: newClient.contact_name ?? '' }))
+    setPickingCustomer(false)
+    setCreatingClient(false)
+  }
+
   function chooseProject(projectId: string) {
     const project = projects.find((p) => p.id === projectId)
     setSaved(false)
@@ -260,6 +271,8 @@ export function useClientFundsInvoiceEditor() {
     locked,
     pickingCustomer,
     setPickingCustomer,
+    creatingClient,
+    setCreatingClient,
     error,
     saved,
     busy,
@@ -276,6 +289,7 @@ export function useClientFundsInvoiceEditor() {
     client,
     clientProjects,
     chooseClient,
+    handleClientCreated,
     chooseProject,
     handleSave,
     handlePreview,

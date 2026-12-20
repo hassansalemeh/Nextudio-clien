@@ -6,6 +6,7 @@ type Props = {
   clients: Client[]
   clientId: string
   setClientId: (value: string) => void
+  onCreateClient: () => void
   name: string
   setName: (value: string) => void
   description: string
@@ -27,6 +28,7 @@ function AddProjectForm({
   clients,
   clientId,
   setClientId,
+  onCreateClient,
   name,
   setName,
   description,
@@ -60,6 +62,9 @@ function AddProjectForm({
                 </option>
               ))}
             </select>
+            <button type="button" className="doc-link" onClick={onCreateClient}>
+              + New Client
+            </button>
           </label>
           <label className="form-field">
             Project Name

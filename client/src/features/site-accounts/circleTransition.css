@@ -1,0 +1,39 @@
+/* The circle that opens and closes the Site Accounts space.
+   These rules only apply while one of the two classes below is on <html>, which circleTransition.ts
+   adds for the length of one transition - every other navigation in the app is untouched. */
+
+/* Entering: the new space grows as a circle out of the place that was clicked */
+html.circle-open::view-transition-old(root) {
+  animation: none;
+}
+html.circle-open::view-transition-new(root) {
+  animation: circle-grow 700ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+
+/* Leaving: the space shrinks back as a circle into the Back button, uncovering the app behind it */
+html.circle-close::view-transition-old(root) {
+  z-index: 2;
+  animation: circle-shrink 600ms cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+html.circle-close::view-transition-new(root) {
+  z-index: 1;
+  animation: none;
+}
+
+@keyframes circle-grow {
+  from { clip-path: circle(0 at var(--circle-x) var(--circle-y)); }
+  to   { clip-path: circle(var(--circle-r) at var(--circle-x) var(--circle-y)); }
+}
+
+@keyframes circle-shrink {
+  from { clip-path: circle(var(--circle-r) at var(--circle-x) var(--circle-y)); }
+  to   { clip-path: circle(0 at var(--circle-x) var(--circle-y)); }
+}
+
+/* Someone who asked their device for less motion gets a plain page change */
+@media (prefers-reduced-motion: reduce) {
+  html.circle-open::view-transition-new(root),
+  html.circle-close::view-transition-old(root) {
+    animation: none;
+  }
+}

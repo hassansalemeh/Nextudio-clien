@@ -13,6 +13,7 @@ type Props = {
   isLumpSum: boolean
   currency: string
   updateItem: (key: number, field: keyof ItemForm, value: string) => void
+  toggleItemFree: (key: number) => void
   moveItem: (index: number, direction: -1 | 1) => void
   deleteItem: (key: number) => void
   addItem: () => void
@@ -38,6 +39,7 @@ function EstimateItemsSection({
   isLumpSum,
   currency,
   updateItem,
+  toggleItemFree,
   moveItem,
   deleteItem,
   addItem,
@@ -99,6 +101,11 @@ function EstimateItemsSection({
                   value={item.name}
                   onChange={(e) => updateItem(item.key, 'name', e.target.value)}
                 />
+                {isLumpSum && (
+                  <label className="doc-item-free">
+                    <input type="checkbox" checked={item.is_free} onChange={() => toggleItemFree(item.key)} /> Free
+                  </label>
+                )}
                 <textarea
                   className="doc-item-desc"
                   placeholder="Description (scope, deliverables...). Line breaks are kept."
@@ -129,17 +136,23 @@ function EstimateItemsSection({
                     </select>
                   </td>
                   <td>
-                    <input
-                      className="doc-item-num"
-                      type="number"
-                      min="0"
-                      step="any"
-                      aria-label="Unit price"
-                      value={item.unit_price}
-                      onChange={(e) => updateItem(item.key, 'unit_price', e.target.value)}
-                    />
+                    <div className="doc-item-price">
+                      <input
+                        className="doc-item-num"
+                        type="number"
+                        min="0"
+                        step="any"
+                        aria-label="Unit price"
+                        value={item.unit_price}
+                        disabled={item.is_free}
+                        onChange={(e) => updateItem(item.key, 'unit_price', e.target.value)}
+                      />
+                      <label className="doc-item-free">
+                        <input type="checkbox" aria-label="Free" checked={item.is_free} onChange={() => toggleItemFree(item.key)} /> Free
+                      </label>
+                    </div>
                   </td>
-                  <td className="doc-amount">{formatMoney(lineAmount(item), currency)}</td>
+                  <td className="doc-amount">{item.is_free ? 'Free' : formatMoney(lineAmount(item), currency)}</td>
                 </>
               )}
               <td className="doc-item-actions">

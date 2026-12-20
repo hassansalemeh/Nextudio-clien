@@ -294,7 +294,9 @@ async function main() {
   log(`applied ${migrationFiles.length} migrations to the in-memory database`)
 
   // ---- seed one company with one admin ----
-  const org = await db.query("insert into organizations (name) values ('Validation Test Co') returning id")
+  // site_accounts_enabled: the Site Accounts routes answer 403 for a company that has the space off, before
+  // any validation runs - it has to be on here so their validation is actually what gets tested.
+  const org = await db.query("insert into organizations (name, site_accounts_enabled) values ('Validation Test Co', true) returning id")
   const orgId = org.rows[0].id
 
   const ADMIN_EMAIL = 'validation-test-admin@nextudio.local'

@@ -78,12 +78,12 @@ export async function createReceipt(organizationId: string, fields: ReceiptInput
           const amount = roundMoney(fields.amount)
           payment_id = await createPaymentWithinTransaction(tx, organizationId, {
             project_id: fields.project_id,
-            invoice_id: null,
+            invoice_id: fields.invoice_id,
             payment_date: fields.receipt_date,
             amount,
             reason: fields.reason,
-            method: null,
-            reference: null,
+            method: fields.method,
+            reference: fields.reference,
           })
           moneyFields = { receipt_date: fields.receipt_date, amount, project_id: fields.project_id, client_id }
         }

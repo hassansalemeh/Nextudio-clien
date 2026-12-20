@@ -4,19 +4,18 @@ import Spinner from '../../../shared/components/Spinner'
 import { useToast } from '../../../shared/components/Toast'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { createClient } from '../api'
-import type { NewClient } from '../types'
-
-type ClientForm = { name: string; contact_name: string; email: string; phone: string; address: string }
+import type { Client, ClientForm } from '../types'
 
 const emptyForm = (): ClientForm => ({ name: '', contact_name: '', email: '', phone: '', address: '' })
 
 type Props = {
   onClose: () => void
-  onCreated: (client: NewClient) => void
+  onCreated: (client: Client) => void
 }
 
-// Same fields/validation/endpoint as the Clients page's "Add Client" form (ClientsPage.tsx), just reachable
-// without leaving the estimate editor.
+// Same fields/validation/endpoint as the Clients page's "Add Client" form (ClientsPage.tsx), reachable from
+// any client picker in the app (estimate/letter/receipt/Client Funds invoice editors, the new project form, ...)
+// without leaving the page.
 function CreateClientDialog({ onClose, onCreated }: Props) {
   const toast = useToast()
   const [form, setForm] = useState<ClientForm>(emptyForm())

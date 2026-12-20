@@ -1,6 +1,7 @@
 import FormattedTextField from '../../../shared/components/FormattedTextField'
 import PageHeader from '../../../shared/components/PageHeader'
 import PageLoader from '../../../shared/components/PageLoader'
+import CreateClientDialog from '../../clients/components/CreateClientDialog'
 import LetterActions from '../components/LetterActions'
 import LetterCustomerAndDetails from '../components/LetterCustomerAndDetails'
 import LetterSignaturePreview from '../components/LetterSignaturePreview'
@@ -19,6 +20,8 @@ function LetterEditorPage() {
     loading,
     pickingCustomer,
     setPickingCustomer,
+    creatingClient,
+    setCreatingClient,
     error,
     saved,
     busy,
@@ -26,6 +29,7 @@ function LetterEditorPage() {
     useToWhomItMayConcern,
     client,
     chooseClient,
+    handleClientCreated,
     handleSave,
     handlePreview,
     handleDelete,
@@ -58,6 +62,7 @@ function LetterEditorPage() {
           clients={clients}
           pickingCustomer={pickingCustomer}
           setPickingCustomer={setPickingCustomer}
+          setCreatingClient={setCreatingClient}
           chooseClient={chooseClient}
           formClientId={form.client_id}
           isNew={isNew}
@@ -112,6 +117,8 @@ function LetterEditorPage() {
           onSent={(updated) => applyLetter(updated)}
         />
       )}
+
+      {creatingClient && <CreateClientDialog onClose={() => setCreatingClient(false)} onCreated={handleClientCreated} />}
     </>
   )
 }

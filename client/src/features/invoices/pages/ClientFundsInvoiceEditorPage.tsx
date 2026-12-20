@@ -3,6 +3,7 @@ import PageHeader from '../../../shared/components/PageHeader'
 import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { COMPANY } from '../../../shared/lib/companyProfile'
+import CreateClientDialog from '../../clients/components/CreateClientDialog'
 import ClientFundsCustomerAndMeta from '../components/ClientFundsCustomerAndMeta'
 import ClientFundsItemsSection from '../components/ClientFundsItemsSection'
 import { useClientFundsInvoiceEditor } from '../hooks/useClientFundsInvoiceEditor'
@@ -20,6 +21,8 @@ function ClientFundsInvoiceEditorPage() {
     locked,
     pickingCustomer,
     setPickingCustomer,
+    creatingClient,
+    setCreatingClient,
     error,
     saved,
     busy,
@@ -36,6 +39,7 @@ function ClientFundsInvoiceEditorPage() {
     client,
     clientProjects,
     chooseClient,
+    handleClientCreated,
     chooseProject,
     handleSave,
     handlePreview,
@@ -107,6 +111,7 @@ function ClientFundsInvoiceEditorPage() {
             clients={clients}
             pickingCustomer={pickingCustomer}
             setPickingCustomer={setPickingCustomer}
+            setCreatingClient={setCreatingClient}
             chooseClient={chooseClient}
             contactName={form.contact_name}
             onContactNameChange={(value) => update('contact_name', value)}
@@ -163,6 +168,8 @@ function ClientFundsInvoiceEditorPage() {
       <p className="doc-hint" style={{ marginTop: '0.5rem' }}>
         Business details: <strong>{COMPANY.name}</strong>, {COMPANY.addressLines.join(', ')}
       </p>
+
+      {creatingClient && <CreateClientDialog onClose={() => setCreatingClient(false)} onCreated={handleClientCreated} />}
     </>
   )
 }

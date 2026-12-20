@@ -3,14 +3,8 @@ import { useParams, useSearchParams } from 'react-router-dom'
 import { useToast } from '../../../shared/components/Toast'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
-import {
-  addInvoiceDisbursement,
-  deleteInvoiceDisbursement,
-  fetchInvoice,
-  fetchInvoiceDisbursements,
-  recordInvoicePayment,
-  saveInvoiceContract,
-} from '../api'
+import { useRecordPaymentReceipt } from '../../receipts/hooks/useRecordPaymentReceipt'
+import { addInvoiceDisbursement, deleteInvoiceDisbursement, fetchInvoice, fetchInvoiceDisbursements, saveInvoiceContract } from '../api'
 import type { Disbursement, InvoiceDetail } from '../types'
 
 // Everything the invoice detail page needs: the invoice itself, its disbursements, and every form/handler
@@ -30,6 +24,8 @@ export function useInvoiceDetail() {
   const [reference, setReference] = useState('')
   const [paymentError, setPaymentError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [receiptEmailOpen, setReceiptEmailOpen] = useState(false)
+  const paymentReceipt = useRecordPaymentReceipt()
 
   const [disbursements, setDisbursements] = useState<Disbursement[]>([])
   const [dDate, setDDate] = useState(localDateString())
@@ -75,6 +71,12 @@ export function useInvoiceDetail() {
     if (invoice?.invoice_type === 'client_funds') loadDisbursements()
   }, [invoice?.invoice_type, loadDisbursements])
 
+  // Prefills who the receipt's payment was received from, once, with this invoice's own client
+  useEffect(() => {
+    if (invoice) paymentReceipt.prefillReceiver(invoice.client_name, invoice.client_email)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoice?.id])
+
   // Opened via /invoices/:id?send=1 (e.g. from the PDF preview's "Send by Email" shortcut)
   useEffect(() => {
     if (!invoice) return
@@ -85,6 +87,8 @@ export function useInvoiceDetail() {
     }
   }, [invoice, searchParams, setSearchParams])
 
+  // Records the payment and its receipt together, in one step - every payment recorded here gets a
+  // receipt, the same business rule the Payments page's "Add Payment" form follows.
   async function recordPayment(event: React.FormEvent) {
     event.preventDefault()
     setPaymentError('')
@@ -96,27 +100,34 @@ export function useInvoiceDetail() {
 
     setSaving(true)
     try {
-      // the same payment record the Payments page creates: it belongs to the project and is applied to this invoice
-      await recordInvoicePayment({
+      const failure = await paymentReceipt.submit({
         project_id: invoice.project_id,
         invoice_id: invoice.id,
-        payment_date: paymentDate,
+        receipt_date: paymentDate,
         amount: value,
         reason,
         method: method || null,
         reference,
       })
+      if (failure) {
+        setPaymentError(failure)
+        toast.error(failure)
+        return
+      }
       load()
-      setAmount('')
-      setReference('')
       toast.success('Payment recorded.')
-    } catch (err) {
-      const message = getErrorMessage(err, 'Could not record the payment.')
-      setPaymentError(message)
-      toast.error(message)
     } finally {
       setSaving(false)
     }
+  }
+
+  // "Done" on the receipt-created panel: clears the payment form and signer selection for the next payment.
+  function dismissPaymentReceipt() {
+    paymentReceipt.reset()
+    setAmount('')
+    setReference('')
+    setReason('Payment')
+    if (invoice) paymentReceipt.prefillReceiver(invoice.client_name, invoice.client_email)
   }
 
   async function addDisbursement(event: React.FormEvent) {
@@ -219,6 +230,10 @@ export function useInvoiceDetail() {
     paymentError,
     saving,
     recordPayment,
+    paymentReceipt,
+    receiptEmailOpen,
+    setReceiptEmailOpen,
+    dismissPaymentReceipt,
     disbursements,
     dDate,
     setDDate,

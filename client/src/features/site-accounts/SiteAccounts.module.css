@@ -1,0 +1,1530 @@
+/* The Site Accounts space has its own look on purpose: it is a separate place, not another page of the
+   management app. Nothing here uses the app's cards or sidebar. */
+
+/* Padding must never make a block wider than the screen (this is what keeps a phone from scrolling sideways) */
+.space,
+.space *,
+.sheet,
+.sheet * {
+  box-sizing: border-box;
+}
+
+.space {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: radial-gradient(120% 90% at 15% 0%, #24463f 0%, #132622 55%, #0c1816 100%);
+  color: #eef3f0;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem clamp(1rem, 4vw, 2.5rem);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* The space's own two pages */
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin-right: auto;
+  padding: 0.25rem;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+}
+
+.tabs button {
+  min-height: 2.5rem;
+  padding: 0.4rem 1.1rem;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  color: rgba(238, 243, 240, 0.75);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tabs button:hover {
+  color: #eef3f0;
+}
+
+.tabs button[aria-current='page'] {
+  background: #d9f2e6;
+  color: #0f211d;
+}
+
+.tabs button:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.brandName {
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.brandNote {
+  color: rgba(238, 243, 240, 0.6);
+  font-size: 0.8rem;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.95rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.back:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.back:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.body {
+  flex: 1;
+  width: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 3.5rem) clamp(1rem, 4vw, 2.5rem);
+}
+
+.title {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.lead {
+  max-width: 46rem;
+  margin: 0;
+  color: rgba(238, 243, 240, 0.72);
+  font-size: 1.02rem;
+  line-height: 1.55;
+}
+
+.intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1.25rem;
+}
+
+/* The main action of the whole space */
+.scan {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.85rem 1.35rem;
+  background: #d9f2e6;
+  border: 0;
+  border-radius: 999px;
+  color: #0f211d;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.scan:hover {
+  background: #ffffff;
+}
+
+.scan:focus-visible,
+.jump button:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+/* a small camera drawn with CSS, so no new icon file is needed */
+.scanIcon {
+  position: relative;
+  width: 1.25rem;
+  height: 0.95rem;
+  border: 2px solid currentColor;
+  border-radius: 4px;
+}
+
+.scanIcon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: auto;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+}
+
+.placeholder {
+  margin: 2.5rem 0 0;
+  padding: 2.5rem 1.5rem;
+  border: 1px dashed rgba(255, 255, 255, 0.25);
+  border-radius: 16px;
+  color: rgba(238, 243, 240, 0.7);
+  text-align: center;
+}
+
+.sample {
+  display: inline-block;
+  margin: 1.5rem 0 0;
+  padding: 0.35rem 0.75rem;
+  border: 1px dashed rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  color: rgba(238, 243, 240, 0.7);
+  font-size: 0.82rem;
+}
+
+.jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 1.5rem 0 0;
+}
+
+.jump button {
+  padding: 0.45rem 0.9rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+
+.jump button:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+/* One construction site */
+.site {
+  margin-top: 2.25rem;
+  padding: clamp(1.1rem, 2.5vw, 1.75rem);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 18px;
+  scroll-margin-top: 1rem;
+}
+
+.siteHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.siteName {
+  margin: 0;
+  font-size: clamp(1.25rem, 2.4vw, 1.6rem);
+  font-weight: 650;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2rem;
+  margin: 0;
+}
+
+.facts dt {
+  color: rgba(238, 243, 240, 0.6);
+  font-size: 0.76rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.facts dd {
+  margin: 0.15rem 0 0;
+  font-size: 1.15rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  margin: 1.1rem 0 0;
+  color: rgba(238, 243, 240, 0.55);
+}
+
+.divisions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.75rem;
+  margin-top: 1.1rem;
+}
+
+/* One division of a site */
+.division {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+  padding: 0.9rem 1rem;
+  background: rgba(8, 18, 16, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+}
+
+.divisionName {
+  color: rgba(238, 243, 240, 0.8);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.divisionAmount {
+  font-size: 1.3rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  display: block;
+  height: 4px;
+  margin: 0.25rem 0 0.15rem;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.bar span {
+  display: block;
+  height: 100%;
+  background: #7fc7b3;
+  border-radius: 2px;
+}
+
+.divisionNote {
+  color: rgba(238, 243, 240, 0.55);
+  font-size: 0.78rem;
+}
+
+/* A quiet button that reads as a link */
+.textButton {
+  padding: 0.35rem 0.2rem;
+  background: none;
+  border: 0;
+  color: #9fd3c4;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.textButton:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.scan:disabled,
+.back:disabled,
+.textButton:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.jump .jumpAdd {
+  border-style: dashed;
+  color: #9fd3c4;
+}
+
+/* Choosing which project becomes a site */
+.addSite {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 34rem;
+  margin-top: 1.25rem;
+  padding: 1.1rem;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+}
+
+.addSite .empty {
+  margin: 0;
+}
+
+/* a picker or an input with its buttons beside it */
+.inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.inline select,
+.inline input {
+  flex: 1 1 12rem;
+  width: auto;
+}
+
+/* a receipt entered without a photo or PDF: the form alone, kept to a readable width */
+.reviewNoFile {
+  max-width: 34rem;
+  margin: 0 auto;
+}
+
+/* A division that just received a receipt */
+.divisionNew {
+  border-color: #9fd3c4;
+  box-shadow: 0 0 0 3px rgba(159, 211, 196, 0.22);
+}
+
+.savedNote {
+  margin: 1.25rem 0 0;
+  padding: 0.75rem 1rem;
+  background: rgba(127, 199, 179, 0.16);
+  border: 1px solid rgba(159, 211, 196, 0.5);
+  border-radius: 12px;
+  font-weight: 600;
+}
+
+/* ---- Scan a receipt: a full-screen sheet over the space ---- */
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: #0c1816;
+  color: #eef3f0;
+  animation: sheet-in 260ms ease-out both;
+}
+
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(14px); }
+  to   { opacity: 1; transform: none; }
+}
+
+.sheetBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.1rem clamp(1rem, 4vw, 2.5rem);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.sheetBody {
+  flex: 1;
+  width: 100%;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: clamp(1.5rem, 5vw, 3rem) clamp(1rem, 4vw, 2.5rem);
+}
+
+.sheetTitle {
+  margin: 0 0 0.5rem;
+  font-size: clamp(1.4rem, 3vw, 1.9rem);
+  font-weight: 650;
+}
+
+.pick {
+  max-width: 34rem;
+  margin: 8vh auto 0;
+  text-align: center;
+}
+
+.pick .lead {
+  margin: 0 auto;
+}
+
+.pickActions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  margin-top: 2rem;
+}
+
+.review {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  gap: clamp(1.25rem, 4vw, 2.5rem);
+  align-items: start;
+}
+
+.photo {
+  position: relative;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+}
+
+.photo img {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+}
+
+/* the line that sweeps down the photo while it is being read */
+.readingVeil {
+  position: absolute;
+  inset: 0;
+  background: rgba(12, 24, 22, 0.45);
+}
+
+.scanLine {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: #9fd3c4;
+  box-shadow: 0 0 18px 4px rgba(159, 211, 196, 0.6);
+  animation: scan-sweep 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes scan-sweep {
+  from { top: 4%; }
+  to   { top: 94%; }
+}
+
+.reading {
+  padding-top: 1rem;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.form .sample {
+  align-self: flex-start;
+  margin: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  color: rgba(238, 243, 240, 0.75);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.field input,
+.field select {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.75rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  color: #eef3f0;
+  color-scheme: dark;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.field select option {
+  background: #132622;
+  color: #eef3f0;
+}
+
+.field input:focus-visible,
+.field select:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 1px;
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.9rem;
+}
+
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.formError {
+  margin: 0;
+  color: #ffb4a8;
+  font-weight: 600;
+}
+
+/* A PDF receipt: shown as a file card */
+.pdfCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 260px;
+  padding: 2rem 1.25rem;
+  background: #132622;
+  text-align: center;
+}
+
+.pdfBadge {
+  padding: 0.5rem 0.9rem;
+  background: #d9f2e6;
+  border-radius: 8px;
+  color: #0f211d;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.pdfName {
+  max-width: 100%;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Suppliers: what each one is owed ---- */
+.owedTotal {
+  margin: 1.75rem 0 0;
+  color: rgba(238, 243, 240, 0.72);
+  font-size: 1rem;
+}
+
+.owedTotal strong {
+  display: block;
+  margin-top: 0.2rem;
+  color: #eef3f0;
+  font-size: clamp(1.7rem, 4vw, 2.3rem);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.supplierList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.supplierRow {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  width: 100%;
+  padding: 0.95rem 1.15rem;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.supplierRow:hover {
+  border-color: rgba(159, 211, 196, 0.6);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.supplierRow:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.supplierWho,
+.supplierFigure {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.supplierName {
+  font-size: 1.05rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.supplierFigure {
+  align-items: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.supplierOwed {
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+
+/* the three states of a balance */
+.owed dd,
+.supplierOwed.owed {
+  color: #ffd28a;
+}
+
+.advance dd,
+.supplierOwed.advance {
+  color: #9fd3c4;
+}
+
+.settled dd,
+.supplierOwed.settled {
+  color: rgba(238, 243, 240, 0.6);
+}
+
+.supplierFacts {
+  margin-top: 1.5rem;
+}
+
+.panelTitle {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 650;
+}
+
+.statementHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 2.25rem;
+}
+
+.statementHead .field {
+  min-width: 12rem;
+}
+
+.statement {
+  width: 100%;
+  margin-top: 1rem;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.statement th {
+  padding: 0.6rem 0.75rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
+  color: rgba(238, 243, 240, 0.6);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.statement td {
+  padding: 0.8rem 0.75rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  vertical-align: top;
+}
+
+.statement td > span,
+.statement td > a {
+  display: block;
+}
+
+.statement .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.carryRow td {
+  background: rgba(255, 255, 255, 0.05);
+  font-weight: 650;
+}
+
+.cancelledRow td {
+  color: rgba(238, 243, 240, 0.45);
+}
+
+.cancelledRow td:nth-child(3),
+.cancelledRow td:nth-child(4) {
+  text-decoration: line-through;
+}
+
+.cancelledTag {
+  margin-top: 0.2rem;
+  color: #ffb4a8;
+  font-size: 0.8rem;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Paid now / To pay later */
+.choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice legend {
+  margin-bottom: 0.35rem;
+  padding: 0;
+  color: rgba(238, 243, 240, 0.75);
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.choice label {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.75rem 0.85rem;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.choice label:has(input:checked) {
+  border-color: #9fd3c4;
+  background: rgba(159, 211, 196, 0.14);
+}
+
+.choice input {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-top: 0.15rem;
+  accent-color: #9fd3c4;
+}
+
+.choice strong,
+.choice small {
+  display: block;
+}
+
+.choice small {
+  margin-top: 0.15rem;
+  color: rgba(238, 243, 240, 0.65);
+  font-size: 0.8rem;
+}
+
+/* ---- Phones and narrow windows ---- */
+@media (max-width: 720px) {
+  .topbar {
+    flex-wrap: wrap;
+  }
+
+  /* the two pages get their own full-width row under the title */
+  .tabs {
+    order: 3;
+    width: 100%;
+    margin-right: 0;
+  }
+
+  .tabs button {
+    flex: 1;
+  }
+
+  .supplierRow {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .supplierWho {
+    grid-column: 1 / -1;
+  }
+
+  .supplierFigure {
+    align-items: flex-start;
+  }
+
+  .supplierOwed {
+    grid-column: 1 / -1;
+  }
+
+  /* the statement becomes one card per line, each figure with its own label */
+  .statement thead {
+    display: none;
+  }
+
+  .statement,
+  .statement tbody,
+  .statement tr,
+  .statement td {
+    display: block;
+  }
+
+  .statement tr {
+    margin-bottom: 0.6rem;
+    padding: 0.5rem 0.9rem;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+  }
+
+  .statement td {
+    padding: 0.3rem 0;
+    border: 0;
+  }
+
+  .statement td:empty {
+    display: none;
+  }
+
+  .statement .num {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    text-align: left;
+  }
+
+  .statement .num::before {
+    content: attr(data-label);
+    color: rgba(238, 243, 240, 0.6);
+  }
+
+  .carryRow td {
+    background: none;
+  }
+
+  .choice {
+    grid-template-columns: 1fr;
+  }
+
+  .statementHead .field {
+    width: 100%;
+  }
+
+  .review {
+    grid-template-columns: 1fr;
+  }
+
+  .photo img {
+    max-height: 38vh;
+  }
+
+  .pdfCard {
+    min-height: 150px;
+  }
+
+  .pick {
+    margin-top: 3vh;
+  }
+
+  /* the main actions become full-width and easy to hit with a thumb */
+  .intro .scan,
+  .pickActions .scan,
+  .pickActions .back,
+  .formActions .scan,
+  .formActions .back {
+    width: 100%;
+    justify-content: center;
+    min-height: 3rem;
+  }
+
+  .brandNote {
+    display: none;
+  }
+
+  .back,
+  .jump button {
+    min-height: 2.75rem;
+  }
+
+  /* the site chips scroll sideways in one row instead of stacking into a tall block */
+  .jump {
+    flex-wrap: nowrap;
+    margin-right: calc(-1 * clamp(1rem, 4vw, 2.5rem));
+    padding-right: clamp(1rem, 4vw, 2.5rem);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .jump button {
+    flex-shrink: 0;
+  }
+
+  /* two division tiles per row, so a site is not one endless column */
+  .divisions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+  }
+
+  .division {
+    padding: 0.75rem 0.8rem;
+  }
+
+  .divisionAmount {
+    font-size: 1.1rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .fieldRow {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet,
+  .scanLine {
+    animation: none;
+  }
+}
+
+/* Money page: the "Paid to each" tiles are a list */
+ul.divisions {
+  padding: 0;
+  list-style: none;
+}
+
+/* A division card that opens its receipts */
+.divisionButton {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.divisionButton:hover {
+  border-color: rgba(127, 199, 179, 0.6);
+  background: rgba(8, 18, 16, 0.8);
+}
+
+.divisionButton:focus-visible {
+  outline: 2px solid #c8f0e2;
+  outline-offset: 2px;
+}
+
+ul.divisions > li {
+  display: flex;
+  min-width: 0;
+}
+
+/* Add: the one place where anything is recorded */
+.addButton {
+  padding: 10px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: #c8f0e2;
+  color: #0b1f1a;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.addButton:hover {
+  background: #e0f8ee;
+}
+
+.addButton:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.topbarActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.capture {
+  display: grid;
+  gap: 18px;
+  width: 100%;
+  max-width: 620px;
+  margin: 0 auto;
+}
+
+.captureCard {
+  display: grid;
+  gap: 6px;
+  padding: 22px 24px;
+  border: 1px solid rgba(127, 199, 179, 0.45);
+  border-radius: 18px;
+  background: rgba(8, 18, 16, 0.7);
+}
+
+.captureHeadline {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  color: #f2fbf7;
+}
+
+.captureWhere {
+  margin: 0;
+  font-size: 1.05rem;
+  color: #c8f0e2;
+}
+
+.captureReason {
+  margin: 8px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.9rem;
+  color: rgba(226, 240, 234, 0.75);
+}
+
+.question {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  padding: 10px 16px;
+  border: 1px solid rgba(127, 199, 179, 0.5);
+  border-radius: 999px;
+  background: transparent;
+  color: #e6f6ef;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chip:hover:not(:disabled) {
+  background: rgba(127, 199, 179, 0.18);
+}
+
+.chip:focus-visible {
+  outline: 2px solid #c8f0e2;
+  outline-offset: 2px;
+}
+
+.chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@media (max-width: 720px) {
+  .topbarActions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .captureHeadline {
+    font-size: 1.25rem;
+  }
+
+  .chip {
+    flex: 1 1 100%;
+  }
+}
+
+/* Add: a look-alike was found; and the Missing receipts list */
+.warning {
+  border-color: rgba(240, 190, 110, 0.6);
+  background: rgba(240, 190, 110, 0.08);
+}
+
+.matchRow {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  color: #f2e6cf;
+}
+
+.missingLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding: 10px 16px;
+  border: 1px solid rgba(240, 190, 110, 0.55);
+  border-radius: 999px;
+  background: rgba(240, 190, 110, 0.08);
+  color: #f2e6cf;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.missingLink:hover {
+  background: rgba(240, 190, 110, 0.16);
+}
+
+.missingLink:focus-visible {
+  outline: 2px solid #f2e6cf;
+  outline-offset: 2px;
+}
+
+/* ---- search everything: a button in the top bar opens this panel ---- */
+
+.searchVeil {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(0.75rem, 8vh, 5rem) 1rem 1rem;
+  background: rgba(6, 16, 14, 0.72);
+}
+
+.searchPanel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 720px;
+  max-height: 100%;
+  padding: 0.75rem;
+  background: #16302b;
+  border: 1px solid rgba(159, 211, 196, 0.4);
+  border-radius: 16px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  color: #eef3f0;
+}
+
+.searchTop {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.searchInput,
+.filterFind {
+  width: 100%;
+  min-height: 2.9rem;
+  padding: 0.6rem 1rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 12px;
+  color: #eef3f0;
+  font: inherit;
+}
+
+.searchInput::placeholder,
+.filterFind::placeholder {
+  color: rgba(238, 243, 240, 0.55);
+}
+
+.searchInput:focus-visible,
+.filterFind:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.searchResults {
+  margin-top: 0.5rem;
+  overflow-y: auto;
+}
+
+.searchGroup {
+  margin: 0.6rem 0.6rem 0.25rem;
+  color: rgba(238, 243, 240, 0.6);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.searchRow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.6rem;
+  background: none;
+  border: 0;
+  border-radius: 10px;
+  color: #eef3f0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.searchRow:hover,
+.searchRow:focus-visible {
+  background: rgba(127, 199, 179, 0.18);
+  outline: none;
+}
+
+.searchMain {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.searchSide {
+  color: rgba(238, 243, 240, 0.68);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.searchNote {
+  margin: 0.6rem;
+  color: rgba(238, 243, 240, 0.68);
+  font-size: 0.9rem;
+}
+
+/* ---- the Suppliers page filters ---- */
+
+.filters {
+  display: grid;
+  gap: 0.75rem;
+  margin: 1.25rem 0 0.5rem;
+}
+
+.filterChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.filterChip {
+  min-height: 2.5rem;
+  padding: 0.4rem 1rem;
+  background: transparent;
+  border: 1px solid rgba(127, 199, 179, 0.5);
+  border-radius: 999px;
+  color: #e6f6ef;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filterChip:hover {
+  background: rgba(127, 199, 179, 0.18);
+}
+
+.filterChip[aria-pressed='true'] {
+  background: #d9f2e6;
+  border-color: #d9f2e6;
+  color: #0f211d;
+}
+
+.filterChip:focus-visible,
+.filterClear:focus-visible {
+  outline: 2px solid #c8f0e2;
+  outline-offset: 2px;
+}
+
+.filterSelects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.filterSelect {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: rgba(238, 243, 240, 0.72);
+  font-size: 0.92rem;
+}
+
+.filterSelect select {
+  min-height: 2.5rem;
+  max-width: 100%;
+  padding: 0.35rem 0.6rem;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  color: #eef3f0;
+  font: inherit;
+}
+
+.filterSelect select option {
+  color: #0f211d;
+}
+
+.filterCount {
+  margin: 0;
+  color: rgba(238, 243, 240, 0.78);
+}
+
+.filterClear {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: #9fd3c4;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (max-width: 720px) {
+  .filterSelects {
+    flex-direction: column;
+  }
+
+  .filterSelect {
+    justify-content: space-between;
+  }
+}
+
+/* ---- the month-end page ---- */
+
+.monthBlock {
+  margin-top: 2.25rem;
+}
+
+.monthBlock > .divisionNote {
+  display: block;
+  margin: 0.25rem 0 0.75rem;
+}
+
+.monthOk {
+  margin: 0.5rem 0 0;
+  padding: 0.75rem 1rem;
+  background: rgba(127, 199, 179, 0.12);
+  border: 1px solid rgba(159, 211, 196, 0.35);
+  border-radius: 12px;
+}
+
+.checkList {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checkList li {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.85rem 1rem;
+  background: rgba(240, 200, 120, 0.09);
+  border: 1px solid rgba(240, 200, 120, 0.4);
+  border-radius: 12px;
+}
+
+.checkLine {
+  padding: 0.35rem 0;
+  background: none;
+  border: 0;
+  color: #e6f6ef;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: rgba(230, 246, 239, 0.4);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.checkLine:hover {
+  text-decoration-color: #e6f6ef;
+}
+
+.checkLine:focus-visible {
+  outline: 2px solid #c8f0e2;
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  /* four pages now: the row wraps to two lines of two */
+  .tabs {
+    flex-wrap: wrap;
+    border-radius: 18px;
+  }
+
+  .tabs button {
+    flex: 1 1 45%;
+  }
+}
+
+/* three buttons in the top bar now: none of them may break its words */
+.addButton {
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .topbarActions {
+    flex-wrap: wrap;
+  }
+
+  .topbarActions .back {
+    padding: 0.5rem 0.8rem;
+  }
+
+  /* on a phone the button says "Back": the three buttons stay on one line */
+  .wideOnly {
+    display: none;
+  }
+}
+/* ---- the reader at work: shown while a receipt photo is being read, gone once the boxes are filled ---- */
+
+.extracting {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  padding: 0.85rem 1rem;
+  background: rgba(127, 199, 179, 0.14);
+  border: 1px solid rgba(159, 211, 196, 0.45);
+  border-radius: 12px;
+  color: #e6f6ef;
+  font-weight: 600;
+}
+
+.extractingSpinner {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 2px solid rgba(217, 242, 230, 0.3);
+  border-top-color: #d9f2e6;
+  border-radius: 50%;
+  animation: extracting-spin 0.8s linear infinite;
+}
+
+@keyframes extracting-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* for people who asked their device for less motion: the ring stays still, the words still say it */
+@media (prefers-reduced-motion: reduce) {
+  .extractingSpinner {
+    animation: none;
+  }
+}
