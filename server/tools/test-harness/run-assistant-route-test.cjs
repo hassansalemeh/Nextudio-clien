@@ -506,6 +506,30 @@ async function main() {
       JSON.stringify(similar)
     )
 
+    const visitSearch = await tool('search_text', { query: 'foundation' })
+    record(
+      'search_text: finds a matching site visit note by project',
+      visitSearch.ok && visitSearch.data.rows.some((r) => r.source_type === 'site_visit' && r.label === 'Acme Villa'),
+      JSON.stringify(visitSearch)
+    )
+
+    const expenseSearch = await tool('search_text', { query: 'concrete' })
+    record(
+      'search_text: finds a matching site expense note by project',
+      expenseSearch.ok && expenseSearch.data.rows.some((r) => r.source_type === 'site_expense' && r.label === 'Acme Villa'),
+      JSON.stringify(expenseSearch)
+    )
+
+    const expenseSearchOff = await tool('search_text', { query: 'concrete' }, OffCo.orgId)
+    record(
+      'search_text: skips site expenses for a company without Site Accounts',
+      expenseSearchOff.ok && !expenseSearchOff.data.rows.some((r) => r.source_type === 'site_expense'),
+      JSON.stringify(expenseSearchOff)
+    )
+
+    const noMatch = await tool('search_text', { query: 'zzz-nonexistent-word-zzz' })
+    record('search_text: no rows for a word that matches nothing', noMatch.ok && noMatch.data.rows.length === 0, JSON.stringify(noMatch))
+
     // ======================================================================
     // 4. POST /api/assistant/document: PDF text extraction, checked from bytes, never stored
     // ======================================================================
