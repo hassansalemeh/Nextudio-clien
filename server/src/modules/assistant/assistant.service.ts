@@ -44,7 +44,7 @@ export async function listLogs(organizationId: string) {
 
 // Order matters: role (checked by the route's allow(...)), request shape (validate(...)), then here -
 // company opt-in, configured, rate limit, and only then does a question ever reach the model.
-export async function ask(organizationId: string, userId: string, question: string, history: ChatMessage[]) {
+export async function ask(organizationId: string, userId: string, question: string, history: ChatMessage[], document: string | null = null) {
   const enabled = await assistantRepository.selectAssistantEnabled(organizationId)
   if (!enabled) throw new HttpError(403, 'The assistant is turned off for your company. An admin can turn it on in Assistant settings.')
 
@@ -55,9 +55,9 @@ export async function ask(organizationId: string, userId: string, question: stri
   if (wait > 0) throw new RateLimitedError(wait)
 
   const startedAt = Date.now()
-  const promptSent = { history, question }
+  const promptSent = { history, question, document }
   try {
-    const result = await askAssistant(clientInfo.llm, organizationId, question, history)
+    const result = await askAssistant(clientInfo.llm, organizationId, question, history, document)
     await assistantRepository.insertLog({
       organizationId,
       userId,

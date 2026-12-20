@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import type { ChangeEvent, KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import PageHeader from '../../../shared/components/PageHeader'
 import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { getErrorMessage } from '../../../shared/lib/apiError'
-import { askAssistant, fetchAssistantStatus, updateAssistantSettings, type ChatRole } from '../api'
+import { askAssistant, fetchAssistantStatus, updateAssistantSettings, uploadAssistantDocument, type ChatRole } from '../api'
 import AssistantChart, { type ChartSpec } from '../AssistantChart'
 
 type Source = { type: string; id: string; label: string; path: string }
@@ -24,6 +24,7 @@ const THINKING_STEPS = ['Looking at the data...', 'Checking invoices and payment
 const QUESTION_MAX = 1000
 const ASK_TIMEOUT_MS = 60000
 const HISTORY_SIZE = 10
+const MAX_PDF_BYTES = 10 * 1024 * 1024
 
 function AssistantPage() {
   const [status, setStatus] = useState<Status | null>(null)
@@ -35,8 +36,13 @@ function AssistantPage() {
   const [thinkingStep, setThinkingStep] = useState(0)
   const [error, setError] = useState('')
   const [lastQuestion, setLastQuestion] = useState<string | null>(null)
+  const [attachedName, setAttachedName] = useState<string | null>(null)
+  const [attachedText, setAttachedText] = useState<string | null>(null)
+  const [attaching, setAttaching] = useState(false)
+  const [attachError, setAttachError] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     fetchAssistantStatus()
@@ -67,11 +73,15 @@ function AssistantPage() {
     setLoading(true)
     setThinkingStep(0)
 
+    const document = attachedText
+    setAttachedName(null)
+    setAttachedText(null)
+
     const controller = new AbortController()
     abortRef.current = controller
     const timeout = setTimeout(() => controller.abort(), ASK_TIMEOUT_MS)
 
-    askAssistant(trimmed, history, controller.signal)
+    askAssistant(trimmed, history, document, controller.signal)
       .then((res) => (res.ok ? res.json() : res.json().then((body) => Promise.reject(new Error(body?.error)))))
       .then((result) => {
         setMessages((current) => [...current, { role: 'assistant', content: result.answer, sources: result.sources, charts: result.charts }])
@@ -84,6 +94,39 @@ function AssistantPage() {
         setLoading(false)
         abortRef.current = null
       })
+  }
+
+  function attachFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+
+    setAttachError('')
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setAttachError('Only PDF files can be attached.')
+      return
+    }
+    if (file.size > MAX_PDF_BYTES) {
+      setAttachError('The largest a PDF can be is 10 MB.')
+      return
+    }
+
+    setAttachedName(file.name)
+    setAttaching(true)
+    uploadAssistantDocument(file)
+      .then((res) => (res.ok ? res.json() : res.json().then((body) => Promise.reject(new Error(body?.error)))))
+      .then((result) => setAttachedText(result.text))
+      .catch((err) => {
+        setAttachError(getErrorMessage(err, 'Could not read that PDF.'))
+        setAttachedName(null)
+      })
+      .finally(() => setAttaching(false))
+  }
+
+  function removeAttachment() {
+    setAttachedName(null)
+    setAttachedText(null)
+    setAttachError('')
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -168,6 +211,20 @@ function AssistantPage() {
               <div ref={bottomRef} />
             </div>
 
+            {attachError && <p className="error-message assistant-attach-error">{attachError}</p>}
+
+            {attachedName && (
+              <div className="assistant-attachment">
+                <span className="assistant-file-chip">
+                  {attaching ? <Spinner /> : null}
+                  {attachedName}
+                  <button type="button" aria-label={`Remove ${attachedName}`} onClick={removeAttachment} disabled={attaching}>
+                    ×
+                  </button>
+                </span>
+              </div>
+            )}
+
             <div className="assistant-input-row">
               <textarea
                 className="assistant-textarea"
@@ -180,15 +237,28 @@ function AssistantPage() {
                 onKeyDown={handleKeyDown}
               />
               <div className="assistant-input-actions">
-                <span className="assistant-char-count">
-                  {input.length}/{QUESTION_MAX}
-                </span>
+                <div className="assistant-input-actions-left">
+                  <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" onChange={attachFile} hidden />
+                  <button
+                    type="button"
+                    className="btn-sm btn-outline"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={loading || attaching}
+                    aria-label="Attach a PDF"
+                    title="Attach a PDF"
+                  >
+                    Attach
+                  </button>
+                  <span className="assistant-char-count">
+                    {input.length}/{QUESTION_MAX}
+                  </span>
+                </div>
                 {loading ? (
                   <button type="button" className="btn-sm btn-outline" onClick={() => abortRef.current?.abort()}>
                     Stop
                   </button>
                 ) : (
-                  <button type="button" className="btn-sm btn-primary" onClick={() => send(input)} disabled={!input.trim()}>
+                  <button type="button" className="btn-sm btn-primary" onClick={() => send(input)} disabled={!input.trim() || attaching}>
                     Send
                   </button>
                 )}

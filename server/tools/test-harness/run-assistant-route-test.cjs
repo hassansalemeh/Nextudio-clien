@@ -78,11 +78,26 @@ function makeClient(baseUrl) {
     }
     return { status: res.status, json, headers: res.headers }
   }
+  async function postFile(pathName, bytes, contentType) {
+    const res = await fetch(baseUrl + pathName, {
+      method: 'POST',
+      headers: { 'Content-Type': contentType, ...(cookie ? { Cookie: cookie } : {}) },
+      body: bytes,
+    })
+    let json = null
+    try {
+      json = await res.json()
+    } catch {
+      /* no body */
+    }
+    return { status: res.status, json }
+  }
   return {
     login: (email, password) => raw('POST', '/api/auth/login', { email, password }),
     get: (p) => raw('GET', p),
     post: (p, body) => raw('POST', p, body),
     put: (p, body) => raw('PUT', p, body),
+    postFile,
   }
 }
 
@@ -490,6 +505,27 @@ async function main() {
       similar.ok && Boolean(similarRow) && similarRow.fee === '50000.00' && similarRow.area_sqm === null && !similar.data.rows.some((r) => r.name === 'Acme Office'),
       JSON.stringify(similar)
     )
+
+    // ======================================================================
+    // 4. POST /api/assistant/document: PDF text extraction, checked from bytes, never stored
+    // ======================================================================
+    const MINIMAL_PDF = Buffer.from(
+      '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n' +
+        '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n' +
+        '4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n5 0 obj<</Length 58>>stream\n' +
+        'BT /F1 12 Tf 10 50 Td (Villa project brief) Tj ET\nendstream\nendobj\n' +
+        'xref\n0 6\n0000000000 65535 f \ntrailer<</Size 6/Root 1 0 R>>\nstartxref\n0\n%%EOF',
+      'utf8'
+    )
+    const pdfUpload = await a.postFile('/api/assistant/document', MINIMAL_PDF, 'application/pdf')
+    record(
+      'POST /api/assistant/document: extracts text from a real PDF',
+      pdfUpload.status === 200 && typeof pdfUpload.json.text === 'string' && pdfUpload.json.text.includes('Villa project brief'),
+      JSON.stringify(pdfUpload)
+    )
+
+    const notAPdf = await a.postFile('/api/assistant/document', Buffer.from('not a pdf at all'), 'application/pdf')
+    record('POST /api/assistant/document: refuses a file that is not really a PDF (status=400)', notAPdf.status === 400, JSON.stringify(notAPdf))
   } finally {
     await new Promise((resolve) => httpServer.close(resolve))
   }
