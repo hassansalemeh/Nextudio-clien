@@ -96,26 +96,65 @@ function AddAnything({ onClose, onSaved }: Props) {
     readFrom(chosen)
   }
 
-  // Asks the reader what the receipt says and fills the boxes that are still empty. It never replaces
-  // something already typed, and if it cannot read the receipt the boxes simply stay as they are.
+  // What the reader last put in each box. A box is the reader's to change as long as it still holds
+  // exactly that (or is empty); once someone types in it, it is theirs and the reader leaves it alone.
+  const readerFilled = useRef({ who: '', amount: '', reference: '', note: '', date: '' })
+  // Counts the photos chosen: an answer that arrives for an older photo is dropped
+  const readCount = useRef(0)
+
+  // Puts a new reading in the boxes, replacing the reading of the photo before it. A value of '' clears
+  // what the last photo filled; anything typed by hand stays.
+  function fillFromReader(next: { who: string; amount: string; reference: string; note: string; date: string }) {
+    const last = readerFilled.current
+    const replace = (lastValue: string, nextValue: string) => (typed: string) => (typed === '' || typed === lastValue ? nextValue : typed)
+    setWho(replace(last.who, next.who))
+    setAmount(replace(last.amount, next.amount))
+    setReference(replace(last.reference, next.reference))
+    setNote(replace(last.note, next.note))
+    // the date box is never empty: it goes back to today when the reader has no date for this photo
+    setDate((current) => (current === today() || current === last.date ? next.date || today() : current))
+    readerFilled.current = next
+  }
+
+  // Asks the reader what the receipt says and fills the boxes. Choosing another photo replaces what the
+  // first one filled. It never replaces something typed by hand, and if it cannot read the receipt the
+  // boxes are left without the old photo's values.
   async function readFrom(chosen: File) {
+    const mine = (readCount.current += 1)
     setReading(true)
     setReadNote('')
     try {
       const form = await readReceiptFile(chosen)
-      if (form.who) setWho((typed) => typed || form.who!)
-      if (form.amount !== null) setAmount((typed) => typed || String(form.amount))
-      if (form.reference) setReference((typed) => typed || form.reference!)
-      if (form.date && form.date <= today()) setDate(form.date)
+      if (mine !== readCount.current) return
+      fillFromReader({
+        who: form.who ?? '',
+        amount: form.amount === null ? '' : String(form.amount),
+        reference: form.reference ?? '',
+        note: form.note ?? '',
+        date: form.date && form.date <= today() ? form.date : '',
+      })
       setReadNote(form.unsure.length > 0 ? `Filled from the photo. Please check: ${form.unsure.join(', ')}.` : 'Filled from the photo. Check it before you continue.')
     } catch (err) {
+      if (mine !== readCount.current) return
+      // what the photo before it filled does not belong to this one
+      fillFromReader({ who: '', amount: '', reference: '', note: '', date: '' })
       // the server's own words when it has some (for example: the reader is switched off, or the
       // photo is in a format it cannot open)
       setReadNote(err instanceof Error && err.message ? err.message : 'Could not read the receipt. Type the details.')
     } finally {
-      setReading(false)
+      if (mine === readCount.current) setReading(false)
     }
   }
+
+  // Taking the photo away takes away what was read from it
+  function removeFile() {
+    readCount.current += 1
+    setFile(null)
+    setReading(false)
+    setReadNote('')
+    fillFromReader({ who: '', amount: '', reference: '', note: '', date: '' })
+  }
+
   // Put a proposal on the card. Only what the history answered with one voice is filled in.
   function applySuggestion(suggestion: CaptureSuggestion, keepKind: boolean) {
     setReason(suggestion.reason)
@@ -389,7 +428,7 @@ function AddAnything({ onClose, onSaved }: Props) {
               <div className={styles.pickActions}>
                 <button type="button" className={styles.back} onClick={() => cameraInput.current?.click()}>Take a photo</button>
                 <button type="button" className={styles.back} onClick={() => fileInput.current?.click()}>Upload a photo or PDF</button>
-                {file && <button type="button" className={styles.textButton} onClick={() => setFile(null)}>Remove it</button>}
+                {file && <button type="button" className={styles.textButton} onClick={removeFile}>Remove it</button>}
               </div>
               <span className={styles.divisionNote}>{fileLine}</span>
                             {reading && (

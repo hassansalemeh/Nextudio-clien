@@ -1,5 +1,6 @@
 import * as capture from './capture.repository'
 import { selectSites, selectSupplierOptions } from './site-accounts.repository'
+import { likeness, sameWords, squash } from './names'
 
 // "Add": the user says who and how much; this works out what it is and where it belongs from the
 // company's own history, and says why. The rule it follows everywhere:
@@ -11,38 +12,6 @@ import { selectSites, selectSupplierOptions } from './site-accounts.repository'
 
 export type CaptureKind = 'site_cost' | 'client_in' | 'company_out' | 'company_in'
 type Option = { id: string; name: string; times: number }
-
-// Names are compared without case, accents, punctuation or doubled letters, so "Hammoud  Khweiss"
-// and "hamoud khweiss" look alike. Used to FIND look-alikes to offer, never to decide silently.
-const squash = (name: string) =>
-  name
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\u0600-\u06ff]+/g, '')
-    .replace(/(.)\1+/g, '$1')
-
-const sameWords = (a: string, b: string) => a.trim().toLowerCase().replace(/\s+/g, ' ') === b.trim().toLowerCase().replace(/\s+/g, ' ')
-
-// How alike two names are, 0 to 1 (shared letter pairs)
-function likeness(a: string, b: string) {
-  const x = squash(a)
-  const y = squash(b)
-  if (x === y) return 1
-  if (x.length < 2 || y.length < 2) return 0
-  // the same letters in a slightly different order (Hussien / Hussein) is the classic way one name gets two spellings
-  if (x.length === y.length && [...x].sort().join('') === [...y].sort().join('')) return 0.9
-  const pairs = (text: string) => {
-    const found = new Map<string, number>()
-    for (let i = 0; i < text.length - 1; i += 1) found.set(text.slice(i, i + 2), (found.get(text.slice(i, i + 2)) ?? 0) + 1)
-    return found
-  }
-  const px = pairs(x)
-  const py = pairs(y)
-  let shared = 0
-  for (const [pair, count] of px) shared += Math.min(count, py.get(pair) ?? 0)
-  return (2 * shared) / (x.length - 1 + (y.length - 1))
-}
 
 const byTimes = (a: Option, b: Option) => b.times - a.times || a.name.localeCompare(b.name)
 

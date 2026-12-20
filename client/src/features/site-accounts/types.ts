@@ -237,5 +237,7 @@ export type ReceiptForm = {
   amount: number | null
   date: string | null
   reference: string | null
+  // what it was for, as written on the receipt
+  note: string | null
   unsure: string[]
 }
