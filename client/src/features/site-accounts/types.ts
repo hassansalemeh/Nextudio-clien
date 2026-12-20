@@ -230,3 +230,12 @@ export type MonthEnd = {
     cancelled: { what: string; date: string | null; amount: string; label: string | null; reason: string | null }[]
   }
 }
+
+// What the reader proposes from a receipt photo: a box is null when it could not be read
+export type ReceiptForm = {
+  who: string | null
+  amount: number | null
+  date: string | null
+  reference: string | null
+  unsure: string[]
+}

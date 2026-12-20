@@ -4,6 +4,7 @@ import { allow, organizationIdOf } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
 import { Role, sendError } from '../../shared'
 import { MAX_RECEIPT_FILE_BYTES, RECEIPT_UPLOAD_TYPES } from './site-accounts.files'
+import { readReceiptFor } from './reader.service'
 import {
   addSiteBody,
   bookBody,
@@ -315,6 +316,15 @@ export function registerSiteAccountsRoutes(app: Express) {
       res.json(await checkCapture(organizationIdOf(req), req.body))
     } catch (err) {
       sendError(res, err, 'Failed to check for the same entry')
+    }
+  })
+
+    // Reads a receipt photo or PDF and proposes who, how much, when and its number. Saves nothing.
+  app.post('/api/site-accounts/capture/read', allow(Role.Admin), siteAccountsEnabled, receiptFile, async (req, res) => {
+    try {
+      res.json(await readReceiptFor(organizationIdOf(req), req.body))
+    } catch (err) {
+      sendError(res, err, 'Failed to read the receipt')
     }
   })
 

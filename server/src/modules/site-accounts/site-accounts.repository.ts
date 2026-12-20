@@ -1,34 +1,27 @@
 import { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
-
-type Db = typeof prisma | Prisma.TransactionClient
+import { type Db, clientNamesById, compareNames, dateOnly, divisionsById, money, projectsById, receiptsWithFile, toDate, zero } from './lookups'
 
 // Same conversions as the other money modules: ids go out as strings, money as a fixed "1234.50"
-// string, a calendar date as plain 'YYYY-MM-DD'.
-const money = (value: Prisma.Decimal) => value.toFixed(2)
-const dateOnly = (value: Date) => value.toISOString().slice(0, 10)
-const dateOnlyInput = (value: string) => new Date(`${value}T00:00:00Z`)
+// string, a calendar date as plain 'YYYY-MM-DD'. Everything goes through Prisma's model calls.
+const dateOnlyInput = toDate
 
 // ---- sites: the projects marked as construction sites ----
 
-export async function selectSites(organizationId: string) {
-  const rows = await prisma.$queryRaw<{ id: bigint; name: string; client_name: string }[]>`
-    SELECT p.id, p.name, c.name AS client_name
-    FROM projects p JOIN clients c ON c.id = p.client_id
-    WHERE p.organization_id = ${BigInt(organizationId)} AND p.is_construction_site
-    ORDER BY lower(p.name)`
-  return rows.map((row) => ({ id: row.id.toString(), name: row.name, client_name: row.client_name }))
+// The company's projects that are (or are not yet) construction sites, A to Z, each with its client
+async function selectProjectsBySiteFlag(organizationId: string, isSite: boolean) {
+  const org = BigInt(organizationId)
+  const rows = await prisma.projects.findMany({ where: { organization_id: org, is_construction_site: isSite }, select: { id: true, name: true, client_id: true } })
+  const clients = await clientNamesById(prisma, org, rows.map((row) => row.client_id))
+  return rows
+    .sort((a, b) => compareNames(a.name, b.name))
+    .map((row) => ({ id: row.id.toString(), name: row.name, client_name: clients.get(row.client_id.toString()) ?? '' }))
 }
 
+export const selectSites = (organizationId: string) => selectProjectsBySiteFlag(organizationId, true)
+
 // The projects that could still be added as a site
-export async function selectProjectsNotSites(organizationId: string) {
-  const rows = await prisma.$queryRaw<{ id: bigint; name: string; client_name: string }[]>`
-    SELECT p.id, p.name, c.name AS client_name
-    FROM projects p JOIN clients c ON c.id = p.client_id
-    WHERE p.organization_id = ${BigInt(organizationId)} AND NOT p.is_construction_site
-    ORDER BY lower(p.name)`
-  return rows.map((row) => ({ id: row.id.toString(), name: row.name, client_name: row.client_name }))
-}
+export const selectProjectsNotSites = (organizationId: string) => selectProjectsBySiteFlag(organizationId, false)
 
 export async function selectProject(db: Db, organizationId: string, projectId: string) {
   const row = await db.projects.findFirst({
@@ -73,18 +66,20 @@ export async function insertDivision(organizationId: string, name: string) {
 // ---- what was spent: per site and division, cancelled receipts never counted ----
 
 export async function selectSpendingBySiteAndDivision(organizationId: string) {
-  const rows = await prisma.$queryRaw<{ project_id: bigint; division_id: bigint; division_name: string; spent: Prisma.Decimal; receipts: bigint }[]>`
-    SELECT e.project_id, d.id AS division_id, d.name AS division_name,
-           sum(e.amount)::numeric(14,2) AS spent, count(*) AS receipts
-    FROM site_expenses e JOIN site_divisions d ON d.id = e.division_id
-    WHERE e.organization_id = ${BigInt(organizationId)} AND e.cancelled_at IS NULL
-    GROUP BY e.project_id, d.id, d.name`
+  const org = BigInt(organizationId)
+  const rows = await prisma.site_expenses.groupBy({
+    by: ['project_id', 'division_id'],
+    where: { organization_id: org, cancelled_at: null },
+    _sum: { amount: true },
+    _count: { _all: true },
+  })
+  const divisions = await divisionsById(prisma, org, rows.map((row) => row.division_id))
   return rows.map((row) => ({
     project_id: row.project_id.toString(),
     division_id: row.division_id.toString(),
-    division_name: row.division_name,
-    spent: money(row.spent),
-    receipts: Number(row.receipts),
+    division_name: divisions.get(row.division_id.toString())?.name ?? '',
+    spent: money(row._sum.amount),
+    receipts: row._count._all,
   }))
 }
 
@@ -94,10 +89,11 @@ export async function selectActiveExpenseCount(organizationId: string, projectId
 
 // ---- receipts ----
 
-// current_date is the DATABASE server's clock - same reason as payments.repository
-export async function selectDateNotInFuture(db: Db, date: string) {
-  const rows = await db.$queryRaw<{ ok: boolean }[]>`SELECT ${date}::date <= current_date + 1 AS ok`
-  return rows[0].ok
+// A date may be today or earlier; one day of slack covers a phone whose day has already turned
+// (Beirut is ahead of the server's clock, which runs on UTC)
+export async function selectDateNotInFuture(_db: Db, date: string) {
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+  return date <= tomorrow
 }
 
 export type ExpenseValues = { project_id: string; division_id: string; supplier_id: string | null; amount: number; expense_date: string; reference: string | null; note: string | null }
@@ -207,71 +203,89 @@ export async function insertSupplier(organizationId: string, input: { name: stri
   return { id: row.id.toString(), name: row.name, trade: row.trade }
 }
 
-// Every supplier with what they billed, what they were paid and the difference. Kept raw: two separate
-// sums per supplier (joining both tables at once would multiply one by the other).
+// Every supplier with what they billed, what they were paid and the difference: two separate sums per
+// supplier (their bills, their payments), the most owed first
 export async function selectSuppliersWithBalance(organizationId: string) {
   const org = BigInt(organizationId)
-  const rows = await prisma.$queryRaw<{ id: bigint; name: string; trade: string | null; phone: string | null; billed: Prisma.Decimal; paid: Prisma.Decimal }[]>`
-    SELECT s.id, s.name, s.trade, s.phone,
-           coalesce(b.billed, 0)::numeric(14,2) AS billed,
-           coalesce(p.paid, 0)::numeric(14,2) AS paid
-    FROM suppliers s
-    LEFT JOIN (
-      SELECT supplier_id, sum(amount) AS billed FROM site_expenses
-      WHERE organization_id = ${org} AND supplier_id IS NOT NULL AND cancelled_at IS NULL GROUP BY supplier_id
-    ) b ON b.supplier_id = s.id
-    LEFT JOIN (
-      SELECT supplier_id, sum(amount) AS paid FROM supplier_payments
-      WHERE organization_id = ${org} AND cancelled_at IS NULL GROUP BY supplier_id
-    ) p ON p.supplier_id = s.id
-    WHERE s.organization_id = ${org} AND (s.is_active OR b.billed IS NOT NULL OR p.paid IS NOT NULL)
-    ORDER BY coalesce(b.billed, 0) - coalesce(p.paid, 0) DESC, lower(s.name)`
-  return rows.map((row) => ({ id: row.id.toString(), name: row.name, trade: row.trade, phone: row.phone, billed: money(row.billed), paid: money(row.paid) }))
-}
-
-type EntryRow = {
-  kind: 'bill' | 'payment'
-  id: bigint
-  entry_date: Date
-  amount: Prisma.Decimal
-  reference: string | null
-  note: string | null
-  project_name: string | null
-  division_name: string | null
-  cancelled_at: Date | null
-  cancel_reason: string | null
-  has_file: boolean
-  site_expense_id: bigint | null
-  imported: boolean
+  const [suppliers, bills, payments] = await Promise.all([
+    prisma.suppliers.findMany({ where: { organization_id: org }, select: { id: true, name: true, trade: true, phone: true, is_active: true } }),
+    prisma.site_expenses.groupBy({ by: ['supplier_id'], where: { organization_id: org, supplier_id: { not: null }, cancelled_at: null }, _sum: { amount: true } }),
+    prisma.supplier_payments.groupBy({ by: ['supplier_id'], where: { organization_id: org, cancelled_at: null }, _sum: { amount: true } }),
+  ])
+  const billedOf = new Map(bills.map((row) => [row.supplier_id!.toString(), row._sum.amount ?? zero()]))
+  const paidOf = new Map(payments.map((row) => [row.supplier_id.toString(), row._sum.amount ?? zero()]))
+  return suppliers
+    // one that is no longer used still shows while it has bills or payments
+    .filter((supplier) => supplier.is_active || billedOf.has(supplier.id.toString()) || paidOf.has(supplier.id.toString()))
+    .map((supplier) => ({ supplier, billed: billedOf.get(supplier.id.toString()) ?? zero(), paid: paidOf.get(supplier.id.toString()) ?? zero() }))
+    .sort((a, b) => b.billed.minus(b.paid).comparedTo(a.billed.minus(a.paid)) || compareNames(a.supplier.name, b.supplier.name))
+    .map(({ supplier, billed, paid }) => ({ id: supplier.id.toString(), name: supplier.name, trade: supplier.trade, phone: supplier.phone, billed: money(billed), paid: money(paid) }))
 }
 
 // A supplier's bills and payments as one list, oldest first; on the same day the bills always come before
-// the payments ('bill' sorts before 'payment'), so a day never reads as "paid in advance" halfway through
+// the payments, so a day never reads as "paid in advance" halfway through
 export async function selectSupplierEntries(organizationId: string, supplierId: string) {
   const org = BigInt(organizationId)
   const supplier = BigInt(supplierId)
-  const rows = await prisma.$queryRaw<EntryRow[]>`
-    SELECT * FROM (
-      SELECT 'bill' AS kind, e.id, e.expense_date AS entry_date, e.amount, e.reference, e.note,
-             p.name AS project_name, d.name AS division_name, e.cancelled_at, e.cancel_reason, e.created_at,
-             EXISTS (SELECT 1 FROM site_expense_files f WHERE f.site_expense_id = e.id) AS has_file,
-             NULL::bigint AS site_expense_id, e.import_batch IS NOT NULL AS imported
-      FROM site_expenses e
-      JOIN projects p ON p.id = e.project_id
-      JOIN site_divisions d ON d.id = e.division_id
-      WHERE e.organization_id = ${org} AND e.supplier_id = ${supplier}
-      UNION ALL
-      SELECT 'payment' AS kind, sp.id, sp.payment_date AS entry_date, sp.amount, NULL::text AS reference, sp.note,
-             pp.name AS project_name, NULL::text AS division_name, sp.cancelled_at, sp.cancel_reason, sp.created_at,
-             false AS has_file, sp.site_expense_id, sp.import_batch IS NOT NULL AS imported
-      FROM supplier_payments sp
-      LEFT JOIN projects pp ON pp.id = sp.project_id
-      WHERE sp.organization_id = ${org} AND sp.supplier_id = ${supplier}
-    ) entries
-    ORDER BY entry_date, kind, created_at, id`
-  return rows.map((row) => ({
+  const [bills, payments] = await Promise.all([
+    prisma.site_expenses.findMany({
+      where: { organization_id: org, supplier_id: supplier },
+      select: { id: true, expense_date: true, amount: true, reference: true, note: true, project_id: true, division_id: true, cancelled_at: true, cancel_reason: true, created_at: true, import_batch: true },
+    }),
+    prisma.supplier_payments.findMany({
+      where: { organization_id: org, supplier_id: supplier },
+      select: { id: true, payment_date: true, amount: true, note: true, project_id: true, site_expense_id: true, cancelled_at: true, cancel_reason: true, created_at: true, import_batch: true },
+    }),
+  ])
+  const [projects, divisions, withFile] = await Promise.all([
+    projectsById(prisma, org, [...bills.map((bill) => bill.project_id), ...payments.map((payment) => payment.project_id)]),
+    divisionsById(prisma, org, bills.map((bill) => bill.division_id)),
+    receiptsWithFile(prisma, org, bills.map((bill) => bill.id)),
+  ])
+  const projectName = (id: bigint | null) => (id === null ? null : projects.get(id.toString())?.name ?? null)
+  const lines = [
+    ...bills.map((bill) => ({
+      kind: 'bill' as const,
+      key: bill.id,
+      entry_date: bill.expense_date,
+      created_at: bill.created_at,
+      amount: bill.amount,
+      reference: bill.reference,
+      note: bill.note,
+      project_name: projectName(bill.project_id),
+      division_name: divisions.get(bill.division_id.toString())?.name ?? null,
+      cancelled_at: bill.cancelled_at,
+      cancel_reason: bill.cancel_reason,
+      has_file: withFile.has(bill.id.toString()),
+      site_expense_id: null as bigint | null,
+      imported: bill.import_batch !== null,
+    })),
+    ...payments.map((payment) => ({
+      kind: 'payment' as const,
+      key: payment.id,
+      entry_date: payment.payment_date,
+      created_at: payment.created_at,
+      amount: payment.amount,
+      reference: null as string | null,
+      note: payment.note,
+      project_name: projectName(payment.project_id),
+      division_name: null as string | null,
+      cancelled_at: payment.cancelled_at,
+      cancel_reason: payment.cancel_reason,
+      has_file: false,
+      site_expense_id: payment.site_expense_id,
+      imported: payment.import_batch !== null,
+    })),
+  ]
+  // by date; then bills before payments; then the order they were entered
+  lines.sort((a, b) =>
+    a.entry_date.getTime() - b.entry_date.getTime() ||
+    (a.kind === b.kind ? 0 : a.kind === 'bill' ? -1 : 1) ||
+    a.created_at.getTime() - b.created_at.getTime() ||
+    (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+  return lines.map((row) => ({
     kind: row.kind,
-    id: row.id.toString(),
+    id: row.key.toString(),
     date: dateOnly(row.entry_date),
     amount: money(row.amount),
     reference: row.reference,
@@ -293,46 +307,52 @@ export async function selectSupplierEntries(organizationId: string, supplierId: 
 // project_id: the site whose money paid it (empty: not from a site's money)
 export type PaymentValues = { supplier_id: string; amount: number; payment_date: string; note: string | null; site_expense_id: string | null; project_id: string | null }
 
-// clock_timestamp(): the real moment, so a payment saved with its receipt sorts after that receipt
-// (now() would give the start of the transaction, which is before the receipt was written)
+// created_at is set here, to the real moment: a payment saved with its receipt is then written as
+// entered after that receipt
 export async function insertPayment(tx: Prisma.TransactionClient, organizationId: string, input: PaymentValues, userId: string) {
-  const rows = await tx.$queryRaw<{ id: bigint }[]>`
-    INSERT INTO supplier_payments (organization_id, supplier_id, amount, payment_date, note, site_expense_id, project_id, created_by_user_id, created_at)
-    VALUES (${BigInt(organizationId)}, ${BigInt(input.supplier_id)}, ${input.amount}, ${input.payment_date}::date, ${input.note},
-            ${input.site_expense_id === null ? null : BigInt(input.site_expense_id)}::bigint,
-            ${input.project_id === null ? null : BigInt(input.project_id)}::bigint, ${BigInt(userId)}, clock_timestamp())
-    RETURNING id`
-  return rows[0].id.toString()
+  const row = await tx.supplier_payments.create({
+    data: {
+      organization_id: BigInt(organizationId),
+      supplier_id: BigInt(input.supplier_id),
+      amount: input.amount,
+      payment_date: toDate(input.payment_date),
+      note: input.note,
+      site_expense_id: input.site_expense_id === null ? null : BigInt(input.site_expense_id),
+      project_id: input.project_id === null ? null : BigInt(input.project_id),
+      created_by_user_id: BigInt(userId),
+      created_at: new Date(),
+    },
+    select: { id: true },
+  })
+  return row.id.toString()
 }
 
 // ---- cancelling (nothing is ever deleted) ----
-// FOR UPDATE: two people cancelling the same row at once must not both pass the "already cancelled?" check.
+// Each "cancel" below changes the row only if it is not cancelled yet, and says whether it did: when two
+// people cancel the same thing at the same moment, the database lets exactly one of them through.
 
-export async function selectExpenseForUpdate(tx: Prisma.TransactionClient, organizationId: string, expenseId: string) {
-  const rows = await tx.$queryRaw<{ cancelled_at: Date | null }[]>`
-    SELECT cancelled_at FROM site_expenses WHERE id = ${BigInt(expenseId)} AND organization_id = ${BigInt(organizationId)} FOR UPDATE`
-  return rows[0] ?? null
+export async function selectExpenseState(tx: Prisma.TransactionClient, organizationId: string, expenseId: string) {
+  return tx.site_expenses.findFirst({ where: { id: BigInt(expenseId), organization_id: BigInt(organizationId) }, select: { cancelled_at: true } })
 }
 
 // The bill and, if it was paid on the spot, that payment with it
-export async function updateExpenseCancelled(tx: Prisma.TransactionClient, expenseId: string, userId: string, reason: string) {
-  await tx.$executeRaw`
-    UPDATE site_expenses SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason}, updated_at = now()
-    WHERE id = ${BigInt(expenseId)}`
-  await tx.$executeRaw`
-    UPDATE supplier_payments SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason}
-    WHERE site_expense_id = ${BigInt(expenseId)} AND cancelled_at IS NULL`
+export async function updateExpenseCancelled(tx: Prisma.TransactionClient, organizationId: string, expenseId: string, userId: string, reason: string) {
+  const now = new Date()
+  const cancel = { cancelled_at: now, cancelled_by: BigInt(userId), cancel_reason: reason }
+  const result = await tx.site_expenses.updateMany({ where: { id: BigInt(expenseId), organization_id: BigInt(organizationId), cancelled_at: null }, data: { ...cancel, updated_at: now } })
+  if (result.count !== 1) return false
+  await tx.supplier_payments.updateMany({ where: { organization_id: BigInt(organizationId), site_expense_id: BigInt(expenseId), cancelled_at: null }, data: cancel })
+  return true
 }
 
-export async function selectPaymentForUpdate(tx: Prisma.TransactionClient, organizationId: string, paymentId: string) {
-  const rows = await tx.$queryRaw<{ cancelled_at: Date | null; site_expense_id: bigint | null; supplier_id: bigint }[]>`
-    SELECT cancelled_at, site_expense_id, supplier_id FROM supplier_payments
-    WHERE id = ${BigInt(paymentId)} AND organization_id = ${BigInt(organizationId)} FOR UPDATE`
-  return rows[0] ?? null
+export async function selectPaymentState(tx: Prisma.TransactionClient, organizationId: string, paymentId: string) {
+  return tx.supplier_payments.findFirst({ where: { id: BigInt(paymentId), organization_id: BigInt(organizationId) }, select: { cancelled_at: true, site_expense_id: true, supplier_id: true } })
 }
 
-export async function updatePaymentCancelled(tx: Prisma.TransactionClient, paymentId: string, userId: string, reason: string) {
-  await tx.$executeRaw`
-    UPDATE supplier_payments SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason}
-    WHERE id = ${BigInt(paymentId)}`
+export async function updatePaymentCancelled(tx: Prisma.TransactionClient, organizationId: string, paymentId: string, userId: string, reason: string) {
+  const result = await tx.supplier_payments.updateMany({
+    where: { id: BigInt(paymentId), organization_id: BigInt(organizationId), cancelled_at: null },
+    data: { cancelled_at: new Date(), cancelled_by: BigInt(userId), cancel_reason: reason },
+  })
+  return result.count === 1
 }

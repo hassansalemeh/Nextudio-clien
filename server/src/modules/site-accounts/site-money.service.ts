@@ -61,12 +61,12 @@ export async function addSiteMoney(organizationId: string, projectId: string, bo
 
 export async function cancelSiteMoney(organizationId: string, entryId: string, reason: string, userId: string) {
   await prisma.$transaction(async (tx) => {
-    const current = await repository.selectSiteMoneyEntryForUpdate(tx, organizationId, entryId)
+    const current = await repository.selectSiteMoneyEntryState(tx, organizationId, entryId)
     if (!current) throw new HttpError(404, 'Entry not found')
-    if (current.cancelled_at) throw new HttpError(400, 'This entry is already cancelled')
-    await repository.updateSiteMoneyEntryCancelled(tx, entryId, userId, reason)
+    const cancelled = !current.cancelled_at && (await repository.updateSiteMoneyEntryCancelled(tx, organizationId, entryId, userId, reason))
+    if (!cancelled) throw new HttpError(400, 'This entry is already cancelled')
     // and the matching entry in the company's own money, if the share was put into a place
-    await repository.updateShareInPlaceCancelled(tx, entryId, userId, reason)
+    await repository.updateShareInPlaceCancelled(tx, organizationId, entryId, userId, reason)
   })
 }
 

@@ -1,5 +1,5 @@
 import { apiDelete, apiFetch, apiGet, apiPost } from '../../shared/api/client'
-import type { BookKind, BookList, BookStatement, CaptureKind, CaptureMatch, CaptureSuggestion, CompanyMoney, MissingReceipt, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption, SearchResults, MonthEnd } from './types'
+import type { BookKind, BookList, BookStatement, CaptureKind, CaptureMatch, CaptureSuggestion, CompanyMoney, MissingReceipt, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption, SearchResults, MonthEnd, ReceiptForm } from './types'
 
 // Turns a response into its JSON body, or throws the server's own message (falling back to `fallback`)
 async function readBody<T>(response: Response, fallback: string): Promise<T> {
@@ -153,4 +153,15 @@ export async function searchEverything(query: string): Promise<SearchResults> {
 // The month-end page for one month ('YYYY-MM'), or the latest month with anything when empty
 export async function fetchMonthEnd(month: string): Promise<MonthEnd> {
   return readBody(await apiGet(`/api/site-accounts/month-end${month ? `?month=${month}` : ''}`), 'Could not load the month.')
+}
+
+// Add: reads a receipt photo or PDF and proposes who, how much, when and its number. Saves nothing.
+export async function readReceiptFile(file: File): Promise<ReceiptForm> {
+  const response = await apiFetch('/api/site-accounts/capture/read', {
+    method: 'POST',
+    // some phones give a photo no type at all; the server decides what the file is from its contents anyway
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+  })
+  return readBody(response, 'Could not read the receipt.')
 }

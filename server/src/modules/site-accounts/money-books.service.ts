@@ -101,11 +101,11 @@ export async function addBookEntry(organizationId: string, bookId: string, body:
 
 export async function cancelBookEntry(organizationId: string, entryId: string, reason: string, userId: string) {
   await prisma.$transaction(async (tx) => {
-    const current = await repository.selectEntryForUpdate(tx, organizationId, entryId)
+    const current = await repository.selectEntryState(tx, organizationId, entryId)
     if (!current) throw new HttpError(404, 'Entry not found')
     if (current.cancelled_at) throw new HttpError(400, 'This entry is already cancelled')
     if (current.from_site) throw new HttpError(400, "This is the company's share from a site. Cancel it on that site and it is cancelled here too.")
-    await repository.updateEntryCancelled(tx, entryId, userId, reason)
+    if (!(await repository.updateEntryCancelled(tx, organizationId, entryId, userId, reason))) throw new HttpError(400, 'This entry is already cancelled')
   })
 }
 

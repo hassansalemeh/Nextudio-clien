@@ -257,19 +257,19 @@ export async function recordPayment(organizationId: string, supplierId: string, 
 
 export async function cancelExpense(organizationId: string, expenseId: string, reason: string, userId: string) {
   await prisma.$transaction(async (tx) => {
-    const current = await repository.selectExpenseForUpdate(tx, organizationId, expenseId)
+    const current = await repository.selectExpenseState(tx, organizationId, expenseId)
     if (!current) throw new HttpError(404, 'Receipt not found')
-    if (current.cancelled_at) throw new HttpError(400, 'This receipt is already cancelled')
-    await repository.updateExpenseCancelled(tx, expenseId, userId, reason)
+    const cancelled = !current.cancelled_at && (await repository.updateExpenseCancelled(tx, organizationId, expenseId, userId, reason))
+    if (!cancelled) throw new HttpError(400, 'This receipt is already cancelled')
   })
 }
 
 export async function cancelPayment(organizationId: string, paymentId: string, reason: string, userId: string) {
   await prisma.$transaction(async (tx) => {
-    const current = await repository.selectPaymentForUpdate(tx, organizationId, paymentId)
+    const current = await repository.selectPaymentState(tx, organizationId, paymentId)
     if (!current) throw new HttpError(404, 'Payment not found')
     if (current.cancelled_at) throw new HttpError(400, 'This payment is already cancelled')
     if (current.site_expense_id !== null) throw new HttpError(400, 'This payment was made together with its receipt. Cancel the receipt and both are cancelled.')
-    await repository.updatePaymentCancelled(tx, paymentId, userId, reason)
+    if (!(await repository.updatePaymentCancelled(tx, organizationId, paymentId, userId, reason))) throw new HttpError(400, 'This payment is already cancelled')
   })
 }

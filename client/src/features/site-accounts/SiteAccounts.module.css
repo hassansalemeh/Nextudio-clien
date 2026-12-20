@@ -1491,3 +1491,40 @@ ul.divisions > li {
     display: none;
   }
 }
+/* ---- the reader at work: shown while a receipt photo is being read, gone once the boxes are filled ---- */
+
+.extracting {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  padding: 0.85rem 1rem;
+  background: rgba(127, 199, 179, 0.14);
+  border: 1px solid rgba(159, 211, 196, 0.45);
+  border-radius: 12px;
+  color: #e6f6ef;
+  font-weight: 600;
+}
+
+.extractingSpinner {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 2px solid rgba(217, 242, 230, 0.3);
+  border-top-color: #d9f2e6;
+  border-radius: 50%;
+  animation: extracting-spin 0.8s linear infinite;
+}
+
+@keyframes extracting-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* for people who asked their device for less motion: the ring stays still, the words still say it */
+@media (prefers-reduced-motion: reduce) {
+  .extractingSpinner {
+    animation: none;
+  }
+}

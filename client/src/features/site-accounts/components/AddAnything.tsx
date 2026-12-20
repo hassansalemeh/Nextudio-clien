@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { addBookEntry, addSite, addSiteMoney, checkCapture, createDivision, createReceipt, createSupplier, fetchCaptureSuggestion, fetchOverview, uploadReceiptFile } from '../api'
+import { addBookEntry, addSite, addSiteMoney, checkCapture, createDivision, createReceipt, createSupplier, fetchCaptureSuggestion, fetchOverview, uploadReceiptFile, readReceiptFile } from '../api'
 import type { CaptureKind, CaptureMatch, CaptureSuggestion, Overview, SavedReceipt } from '../types'
 import styles from '../SiteAccounts.module.css'
 
@@ -52,6 +52,10 @@ function AddAnything({ onClose, onSaved }: Props) {
   const [matches, setMatches] = useState<CaptureMatch[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+    // the reader: while it is looking at the photo, and what it said afterwards
+  const [reading, setReading] = useState(false)
+  const [readNote, setReadNote] = useState('')
   // set once a receipt is saved but its file failed to upload: only the upload is retried
   const [savedWithoutFile, setSavedWithoutFile] = useState<{ receipt: SavedReceipt; message: string } | null>(null)
   // whatever is changed on the card, an earlier look-alike warning no longer applies to it
@@ -87,10 +91,29 @@ function AddAnything({ onClose, onSaved }: Props) {
     if (!chosen) return
     if (!isPdfFile(chosen) && !isPhotoFile(chosen)) return setError('Choose a photo or a PDF of the receipt.')
     if (chosen.size > MAX_FILE_BYTES) return setError(`That file is ${formatSize(chosen.size)}. The largest a receipt can be is 10 MB.`)
-    setError('')
+        setError('')
     setFile(chosen)
+    readFrom(chosen)
   }
 
+  // Asks the reader what the receipt says and fills the boxes that are still empty. It never replaces
+  // something already typed, and if it cannot read the receipt the boxes simply stay as they are.
+  async function readFrom(chosen: File) {
+    setReading(true)
+    setReadNote('')
+    try {
+      const form = await readReceiptFile(chosen)
+      if (form.who) setWho((typed) => typed || form.who!)
+      if (form.amount !== null) setAmount((typed) => typed || String(form.amount))
+      if (form.reference) setReference((typed) => typed || form.reference!)
+      if (form.date && form.date <= today()) setDate(form.date)
+      setReadNote(form.unsure.length > 0 ? `Filled from the photo. Please check: ${form.unsure.join(', ')}.` : 'Filled from the photo. Check it before you continue.')
+    } catch {
+      setReadNote('Could not read the receipt. Type the details.')
+    } finally {
+      setReading(false)
+    }
+  }
   // Put a proposal on the card. Only what the history answered with one voice is filled in.
   function applySuggestion(suggestion: CaptureSuggestion, keepKind: boolean) {
     setReason(suggestion.reason)
@@ -367,6 +390,13 @@ function AddAnything({ onClose, onSaved }: Props) {
                 {file && <button type="button" className={styles.textButton} onClick={() => setFile(null)}>Remove it</button>}
               </div>
               <span className={styles.divisionNote}>{fileLine}</span>
+                            {reading && (
+                <div className={styles.extracting} role="status">
+                  <span className={styles.extractingSpinner} aria-hidden="true" />
+                  Extracting the details from the receipt...
+                </div>
+              )}
+              {!reading && readNote && <span className={styles.divisionNote} role="status">{readNote}</span>}
               {/* capture="environment" opens the back camera on a phone; a computer shows its file picker */}
               <input ref={cameraInput} type="file" accept="image/*" capture="environment" hidden onChange={handleFile} />
               <input ref={fileInput} type="file" accept="image/*,application/pdf" hidden onChange={handleFile} />
@@ -393,7 +423,7 @@ function AddAnything({ onClose, onSaved }: Props) {
             <p className={styles.sample}>Reading these from the photo by itself is not connected yet, so type who and how much.</p>
             {error && <p className={styles.formError} role="alert">{error}</p>}
             <div className={styles.formActions}>
-              <button type="submit" className={styles.scan} disabled={busy}>{busy ? 'Working it out...' : 'Next'}</button>
+              <button type="submit" className={styles.scan} disabled={busy || reading}>{busy ? 'Working it out...' : 'Next'}</button>
             </div>
           </form>
         ) : (
