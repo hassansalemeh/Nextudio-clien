@@ -1,5 +1,5 @@
 import { apiDelete, apiFetch, apiGet, apiPost } from '../../shared/api/client'
-import type { BookKind, BookList, BookStatement, CaptureKind, CaptureMatch, CaptureSuggestion, CompanyMoney, MissingReceipt, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption, SearchResults } from './types'
+import type { BookKind, BookList, BookStatement, CaptureKind, CaptureMatch, CaptureSuggestion, CompanyMoney, MissingReceipt, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption, SearchResults, MonthEnd } from './types'
 
 // Turns a response into its JSON body, or throws the server's own message (falling back to `fallback`)
 async function readBody<T>(response: Response, fallback: string): Promise<T> {
@@ -148,4 +148,9 @@ export async function fetchMissingReceipts(): Promise<{ receipts: MissingReceipt
 // One search across suppliers, sites, receipts, the company's money and client payments
 export async function searchEverything(query: string): Promise<SearchResults> {
   return readBody(await apiGet(`/api/site-accounts/search?q=${encodeURIComponent(query)}`), 'Could not search.')
+}
+
+// The month-end page for one month ('YYYY-MM'), or the latest month with anything when empty
+export async function fetchMonthEnd(month: string): Promise<MonthEnd> {
+  return readBody(await apiGet(`/api/site-accounts/month-end${month ? `?month=${month}` : ''}`), 'Could not load the month.')
 }

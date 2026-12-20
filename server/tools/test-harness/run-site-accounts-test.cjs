@@ -687,12 +687,58 @@ async function main() {
       record('the statement and the suppliers list agree', listed.billed === after.supplier.billed && listed.paid === after.supplier.paid && listed.owed === after.supplier.owed)
     }
 
+    // ---- the month-end page: every figure must agree with the page it summarises ----
+    {
+      const far = (await a.call('GET', '/api/site-accounts/month-end?month=2099-12')).json   // after everything: its "start" is today's position
+      const overview = (await a.call('GET', '/api/site-accounts')).json
+      const sitesAgree = overview.sites.every((site) => { const line = far.sites.find((x) => x.id === site.id); return line && line.start === site.money.left && line.end === site.money.left })
+      record('month end: each site ends on the same "left" as the Sites page', sitesAgree && far.sites.length === overview.sites.length, JSON.stringify(far.sites.map((x) => [x.name, x.end])))
+      const company = (await a.call('GET', '/api/site-accounts/company-money')).json
+      const placesAgree = company.places.every((place) => { const line = far.places.find((x) => x.id === place.id); return line && line.end === place.balance && line.start === place.balance })
+      record("month end: each place ends on the same balance as the company's page", placesAgree && far.places.length === company.places.length, JSON.stringify(far.places.map((x) => [x.name, x.end])))
+      const supplierList = (await a.call('GET', '/api/site-accounts/suppliers')).json
+      record('month end: what is owed to suppliers agrees with the Suppliers page', far.supplier_totals.owed_end === supplierList.total_owed && far.supplier_totals.owed_start === supplierList.total_owed, `${far.supplier_totals.owed_end} vs ${supplierList.total_owed}`)
+      record('month end: client accounts are listed apart from the company places', far.client_accounts.every((x) => !far.places.some((place) => place.id === x.id)))
+
+      const latest = (await a.call('GET', '/api/site-accounts/month-end')).json
+      record('with no month asked, the latest month that has anything is shown', latest.month === latest.months[0] && /^\d{4}-\d{2}$/.test(latest.month), latest.month)
+      // month by month, each month must start where the one before ended
+      const ordered = [...latest.months].reverse()
+      let chained = true, previous = null
+      for (const month of ordered) {
+        const page = (await a.call('GET', `/api/site-accounts/month-end?month=${month}`)).json
+        const moves = page.sites.every((x) => (Number(x.start) + Number(x.money_in) - Number(x.money_out) - Number(x.share)).toFixed(2) === x.end) && page.places.every((x) => (Number(x.start) + Number(x.money_in) - Number(x.money_out)).toFixed(2) === x.end)
+        if (!moves) chained = false
+        if (previous && !(page.site_totals.start === previous.site_totals.end && page.place_totals.start === previous.place_totals.end && page.supplier_totals.owed_start === previous.supplier_totals.owed_end)) {
+          // a gap of empty months changes nothing, so the chain still has to hold
+          chained = false
+        }
+        previous = page
+      }
+      record('each month starts where the month before ended, and start + in - out = end on every line', chained, ordered.join(','))
+
+      const thisMonthPage = (await a.call('GET', `/api/site-accounts/month-end?month=${today.slice(0, 7)}`)).json
+      record('receipts of the month with no file are listed to look at', thisMonthPage.checks.missing_receipts.length === (await a.call('GET', '/api/site-accounts/missing-receipts')).json.receipts.filter((x) => x.date.slice(0, 7) === today.slice(0, 7)).length)
+      record('what was cancelled in the month is listed with its reason', thisMonthPage.checks.cancelled.length > 0 && thisMonthPage.checks.cancelled.every((x) => x.reason))
+      // two receipts alike within three days: the later one is listed once
+      const twin = { ...base, supplier_id: mason.id, payment: 'later', amount: 61.25 }
+      await a.call('POST', '/api/site-accounts/expenses', twin)
+      await a.call('POST', '/api/site-accounts/expenses', twin)
+      await a.call('POST', '/api/site-accounts/expenses', twin)
+      const withTwins = (await a.call('GET', `/api/site-accounts/month-end?month=${today.slice(0, 7)}`)).json
+      record('look-alike receipts are listed (the first one is not, the others once each)', withTwins.checks.twins.filter((x) => x.amount === '61.25').length === 2, JSON.stringify(withTwins.checks.twins))
+      expectStatus('a badly written month is refused on the month-end page', await a.call('GET', '/api/site-accounts/month-end?month=2026-13'), 400)
+      const other = (await b.call('GET', `/api/site-accounts/month-end?month=${today.slice(0, 7)}`)).json
+      record("company B's month end has none of company A's sites, places or suppliers", !other.sites.some((x) => far.sites.some((y) => y.id === x.id)) && !other.places.some((x) => far.places.some((y) => y.id === x.id)) && !other.suppliers.some((x) => x.name === 'Site Money Mason') && other.checks.twins.length === 0)
+    }
+
     const e = makeClient(baseUrl)
     record('employee logs in', (await e.login(EMPLOYEE_EMAIL, EMPLOYEE_PASSWORD)).status === 200)
     expectStatus('an employee cannot open Site Accounts', await e.call('GET', '/api/site-accounts'), 403)
     expectStatus('an employee cannot see what suppliers are owed', await e.call('GET', '/api/site-accounts/suppliers'), 403)
     expectStatus('an employee cannot open the money of a site', await e.call('GET', `/api/site-accounts/sites/${A.officeId}`), 403)
     expectStatus('an employee cannot open division receipts', await e.call('GET', `/api/site-accounts/sites/${A.officeId}/divisions/${concrete.id}`), 403)
+    expectStatus('an employee cannot open the month-end page', await e.call('GET', '/api/site-accounts/month-end'), 403)
     expectStatus('an employee cannot search', await e.call('GET', '/api/site-accounts/search?q=mason'), 403)
     expectStatus('an employee cannot see missing receipts', await e.call('GET', '/api/site-accounts/missing-receipts'), 403)
     expectStatus('an employee cannot run the look-alike check', await e.call('POST', '/api/site-accounts/capture/check', { kind: 'site_cost', amount: 1, date: today }), 403)

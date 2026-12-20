@@ -22,6 +22,7 @@ import {
   paymentIdParams,
   projectIdParams,
   searchQuery,
+  monthEndQuery,
   siteDivisionParams,
   siteMoneyBody,
   siteMoneyEntryIdParams,
@@ -31,6 +32,7 @@ import {
 } from './site-accounts.schemas'
 import { checkCapture, listMissingReceipts, suggestCapture } from './capture.service'
 import { searchEverything } from './search.service'
+import { loadMonthEnd } from './month-end.service'
 import { addSiteMoney, cancelSiteMoney, loadDivisionReceipts, loadSiteMoney } from './site-money.service'
 import { addBookEntry, cancelBookEntry, createBook, listBooks, loadBookStatement, loadCompanyMoney } from './money-books.service'
 import {
@@ -332,6 +334,16 @@ export function registerSiteAccountsRoutes(app: Express) {
       res.json(await searchEverything(organizationIdOf(req), q))
     } catch (err) {
       sendError(res, err, 'Failed to search')
+    }
+  })
+
+  // The month-end page: what every site, place and supplier started with, what moved, what is left
+  app.get('/api/site-accounts/month-end', allow(Role.Admin), siteAccountsEnabled, validate({ query: monthEndQuery }), async (req, res) => {
+    try {
+      const { month } = req.query as unknown as { month: string | null }
+      res.json(await loadMonthEnd(organizationIdOf(req), month))
+    } catch (err) {
+      sendError(res, err, 'Failed to load the month')
     }
   })
 }

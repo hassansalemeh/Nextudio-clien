@@ -111,3 +111,8 @@ export const captureCheckBody = z.object({
 
 // One search box for everything
 export const searchQuery = z.object({ q: z.string().max(100).optional().default('') })
+
+// The month-end page: one month ('YYYY-MM'), or none for the latest month that has anything
+export const monthEndQuery = z.object({
+  month: z.union([z.null(), z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'month must look like 2026-12')]).optional().default(null),
+})

@@ -206,3 +206,27 @@ export type SearchResults = {
   money: { id: string; date: string | null; amount: string; direction: 'in' | 'out'; description: string; category: string | null; place_id: string; place_name: string; kind: 'company' | 'client'; cancelled: boolean }[]
   site_money: { id: string; date: string; amount: string; kind: string; note: string | null; site_id: string; site_name: string; cancelled: boolean }[]
 }
+
+// ---- the month-end page ----
+
+type MonthLine = { id: string; name: string; start: string; money_in: string; money_out: string; end: string }
+type MonthReceipt = { id: string; date: string; amount: string; who: string | null; site_id: string; division_id: string; where: string }
+export type MonthEnd = {
+  month: string
+  months: string[]
+  sites: (MonthLine & { client_name: string; share: string; costs: string })[]
+  site_totals: { start: string; end: string; money_in: string; money_out: string; share: string; costs: string }
+  places: MonthLine[]
+  place_totals: { start: string; end: string; money_in: string; money_out: string }
+  client_accounts: MonthLine[]
+  suppliers: { id: string; name: string; start: string; billed: string; paid: string; end: string }[]
+  supplier_totals: { owed_start: string; billed: string; paid: string; owed_end: string }
+  checks: {
+    missing_receipts: MonthReceipt[]
+    twins: (MonthReceipt & { other_date: string })[]
+    sites_overspent: { id: string; name: string; end: string }[]
+    suppliers_in_advance: { id: string; name: string; end: string }[]
+    undated: { id: string; name: string; entries: number; net: string }[]
+    cancelled: { what: string; date: string | null; amount: string; label: string | null; reason: string | null }[]
+  }
+}

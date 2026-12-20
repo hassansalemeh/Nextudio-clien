@@ -6,6 +6,7 @@ import AddAnything from '../components/AddAnything'
 import BookStatementView from '../components/BookStatementView'
 import DivisionReceiptsView from '../components/DivisionReceiptsView'
 import SearchBox from '../components/SearchBox'
+import MonthEndView from '../components/MonthEndView'
 import MissingReceiptsView from '../components/MissingReceiptsView'
 import CompanyMoneyView from '../components/CompanyMoneyView'
 import SiteMoneyView from '../components/SiteMoneyView'
@@ -17,11 +18,12 @@ import styles from '../SiteAccounts.module.css'
 const SITES_PATH = '/site-accounts'
 const SUPPLIERS_PATH = '/site-accounts/suppliers'
 const MONEY_PATH = '/site-accounts/money'
+const MONTH_PATH = '/site-accounts/month'
 
 // The Site Accounts space: a separate, full-screen place (no sidebar, its own look) reached from the
 // management app through the circle transition. It has its own pages - Sites (each construction site
-// with its divisions), Suppliers (what each one is owed) and the company's own money (the tab with its
-// name) - chosen from the address, so the browser's Back button and a refresh both land
+// with its divisions), Suppliers (what each one is owed), the company's own money (the tab with its
+// name) and Month end (one month checked in one place) - chosen from the address, so the browser's Back button and a refresh both land
 // where they should.
 function SiteAccountsPage() {
   const navigate = useNavigate()
@@ -44,6 +46,7 @@ function SiteAccountsPage() {
   const onSuppliers = pathname.startsWith(SUPPLIERS_PATH)
   const bookMatch = pathname.match(/^\/site-accounts\/money\/(\d+)\/?$/)
   const onMoney = pathname.startsWith(MONEY_PATH)
+  const onMonth = pathname.replace(/\/$/, '') === MONTH_PATH
   const siteMatch = pathname.match(/^\/site-accounts\/sites\/(\d+)\/?$/)
   const divisionMatch = pathname.match(/^\/site-accounts\/sites\/(\d+)\/divisions\/(\d+)\/?$/)
 
@@ -62,9 +65,10 @@ function SiteAccountsPage() {
           <span className={styles.brandNote}>Construction sites and their expenses</span>
         </div>
         <nav className={styles.tabs} aria-label="Site Accounts pages">
-          <button type="button" aria-current={!onSuppliers && !onMoney ? 'page' : undefined} onClick={() => navigate(SITES_PATH)}>Sites</button>
+          <button type="button" aria-current={!onSuppliers && !onMoney && !onMonth ? 'page' : undefined} onClick={() => navigate(SITES_PATH)}>Sites</button>
           <button type="button" aria-current={onSuppliers ? 'page' : undefined} onClick={() => navigate(SUPPLIERS_PATH)}>Suppliers</button>
           <button type="button" aria-current={onMoney ? 'page' : undefined} onClick={() => navigate(MONEY_PATH)}>{companyName}</button>
+          <button type="button" aria-current={onMonth ? 'page' : undefined} onClick={() => navigate(MONTH_PATH)}>Month end</button>
         </nav>
         <div className={styles.topbarActions}>
           <button type="button" className={styles.addButton} onClick={() => { setSavedMessage(''); setAdding(true) }}>+ Add</button>
@@ -85,6 +89,8 @@ function SiteAccountsPage() {
           <SuppliersView onOpen={(supplierId) => navigate(`${SUPPLIERS_PATH}/${supplierId}`)} />
         ) : bookMatch ? (
           <BookStatementView key={bookMatch[1]} bookId={bookMatch[1]} onBack={() => navigate(MONEY_PATH)} />
+        ) : onMonth ? (
+          <MonthEndView onOpen={(path) => navigate(path)} />
         ) : onMoney ? (
           <CompanyMoneyView onOpenAccount={(bookId) => navigate(`${MONEY_PATH}/${bookId}`)} onOpenSite={(siteId) => navigate(`${SITES_PATH}/sites/${siteId}`)} />
         ) : pathname.replace(/\/$/, '') === `${SITES_PATH}/missing` ? (

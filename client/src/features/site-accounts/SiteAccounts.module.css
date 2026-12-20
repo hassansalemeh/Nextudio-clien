@@ -1388,3 +1388,73 @@ ul.divisions > li {
     justify-content: space-between;
   }
 }
+
+/* ---- the month-end page ---- */
+
+.monthBlock {
+  margin-top: 2.25rem;
+}
+
+.monthBlock > .divisionNote {
+  display: block;
+  margin: 0.25rem 0 0.75rem;
+}
+
+.monthOk {
+  margin: 0.5rem 0 0;
+  padding: 0.75rem 1rem;
+  background: rgba(127, 199, 179, 0.12);
+  border: 1px solid rgba(159, 211, 196, 0.35);
+  border-radius: 12px;
+}
+
+.checkList {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checkList li {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.85rem 1rem;
+  background: rgba(240, 200, 120, 0.09);
+  border: 1px solid rgba(240, 200, 120, 0.4);
+  border-radius: 12px;
+}
+
+.checkLine {
+  padding: 0.35rem 0;
+  background: none;
+  border: 0;
+  color: #e6f6ef;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: rgba(230, 246, 239, 0.4);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.checkLine:hover {
+  text-decoration-color: #e6f6ef;
+}
+
+.checkLine:focus-visible {
+  outline: 2px solid #c8f0e2;
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  /* four pages now: the row wraps to two lines of two */
+  .tabs {
+    flex-wrap: wrap;
+    border-radius: 18px;
+  }
+
+  .tabs button {
+    flex: 1 1 45%;
+  }
+}
