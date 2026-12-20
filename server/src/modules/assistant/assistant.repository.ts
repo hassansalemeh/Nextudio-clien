@@ -24,6 +24,9 @@ export type LogEntry = {
 }
 
 export async function insertLog(entry: LogEntry): Promise<void> {
+  // select: { id: true } - nothing here needs the created row back, and a PGlite-backed test database
+  // returns a jsonb column already parsed into an object (unlike real Postgres through node-pg, which
+  // hands Prisma raw text to parse itself); asking for only a scalar column back sidesteps that.
   await prisma.assistant_logs.create({
     data: {
       organization_id: BigInt(entry.organizationId),
@@ -38,6 +41,7 @@ export async function insertLog(entry: LogEntry): Promise<void> {
       latency_ms: entry.latencyMs,
       error: entry.error,
     },
+    select: { id: true },
   })
 }
 
