@@ -235,6 +235,9 @@ async function main() {
       'Which site expenses are missing a receipt?',
       'What is the total project value of our clients in Tripoli?', // no such data: must say so
       'Summarize the site visits logged on Harborview Tower this month.',
+      'Show me a bar chart of total hours worked by Dana and Omar in the last two weeks.', // Phase 2: show_chart
+      'We are pricing a new villa project for a client - based on our past villa work, what would be a fair price range?', // Phase 2: find_similar_projects
+      'Which site visit mentioned checking the structural frame?', // Phase 2: search_text
     ]
 
     let history = []
@@ -246,6 +249,7 @@ async function main() {
         out(`A: ${result.answer}`)
         out(`tool calls: ${result.toolCalls.map((c) => c.name).join(', ') || '(none)'}`)
         out(`sources: ${result.sources.map((s) => s.label).join(', ') || '(none)'}`)
+        if (result.charts.length) out(`charts: ${result.charts.map((c) => `${c.type} "${c.title}" [${c.labels.join(', ')}] = [${c.values.join(', ')}]`).join(' | ')}`)
         out(`tokens: prompt=${result.usage.promptTokens} completion=${result.usage.completionTokens} · ${Date.now() - startedAt}ms\n`)
         history = [...history, { role: 'user', content: question }, { role: 'assistant', content: result.answer }].slice(-10)
       } catch (err) {

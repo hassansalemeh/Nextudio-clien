@@ -8,107 +8,151 @@ model: claude-sonnet-5-5
 ---- Q1: Which invoices are currently overdue, and by how many days? ----
 A: One invoice is currently overdue:
 
-| Invoice | Client | Project | Due date | Days overdue | Amount due |
+| Invoice | Client | Project | Due date | Amount due | Days overdue |
 |---|---|---|---|---|---|
-| NEX-CF-0001 | Harborview LLC | Harborview Tower | 2026-12-05 | 15 | 15,000.00 USD |
+| NEX-CF-0001 | Harborview LLC | Harborview Tower | 2026-12-05 | 15,000 USD | 15 |
 
-The invoice is dated 2026-11-05 and is still unpaid. It is the only unpaid invoice in the CRM results.
+It was issued on 2026-11-05 and has had no payment so far (status: unpaid). It is the only unpaid invoice in the CRM.
 
-Source: invoice NEX-CF-0001 (/invoices/1).
+Source: invoice NEX-CF-0001 (/invoices/1)
 tool calls: list_unpaid_invoices
 sources: NEX-CF-0001
-tokens: prompt=5048 completion=207 · 2247ms
+tokens: prompt=7014 completion=210 · 2188ms
 
 ---- Q2: What is the financial position of the Harborview Tower project? ----
 A: **Harborview Tower** (in progress, client: Harborview LLC)
 
 | Item | Amount |
 |---|---|
-| Total fee | 120,000.00 |
-| Fee status | Confirmed |
-| Confirmed revenue | 120,000.00 |
+| Total fee | 120,000 |
+| Confirmed revenue | 120,000 |
 | Labor cost | 372.73 |
-| Remaining | 119,627.27 |
+| **Remaining** | **119,627.27** |
 
-- The project tools don't state a currency for these figures.
-- The project has no start date on record.
-- Harborview LLC has an unpaid invoice, NEX-CF-0001, for 15,000.00 USD. I took that from the earlier invoice lookup. This lookup doesn't show whether that invoice belongs to this project.
+The fee status is confirmed. The tools don't state a currency for these figures. The earlier invoice for this project was in USD. This view also doesn't show how much has been paid so far. The only unpaid invoice I found for this project is NEX-CF-0001, for 15,000 USD.
 
-Source: project Harborview Tower (/projects/1).
+Source: project Harborview Tower (/projects/1)
 tool calls: list_projects, get_project_financials
 sources: Kesrouan Villa, Harborview Interior Fitout, Harborview Tower
-tokens: prompt=5955 completion=461 · 4615ms
+tokens: prompt=11623 completion=334 · 3325ms
 
 ---- Q3: How many hours did Dana work in the last two weeks, and on which project? ----
-A: Dana Draftsperson worked **12.00 hours** on **Harborview Tower** between 2026-12-06 and 2026-12-20. I took "the last two weeks" to mean that 14-day window. She has no hours on any other project in that period.
+A: Dana Draftsperson worked **12 hours** on **Harborview Tower** in the last two weeks (2026-12-06 to 2026-12-20).
 
-Source: project Harborview Tower (/projects/1).
+Source: project Harborview Tower (/projects/1)
 tool calls: get_employee_hours
 sources: Harborview Tower
-tokens: prompt=6008 completion=183 · 2392ms
+tokens: prompt=7922 completion=187 · 2658ms
 
 ---- Q4: And what about Omar? ----
-A: Omar Engineer worked **10.00 hours** on **Harborview Tower** between 2026-12-06 and 2026-12-20. I used the same 14-day window as for Dana. He has no hours on any other project in that period.
+A: Omar Engineer worked **10 hours** on **Harborview Tower** in the last two weeks (2026-12-06 to 2026-12-20).
 
-Source: project Harborview Tower (/projects/1).
+Source: project Harborview Tower (/projects/1)
 tool calls: get_employee_hours
 sources: Harborview Tower
-tokens: prompt=6228 completion=176 · 2766ms
+tokens: prompt=8084 completion=152 · 1662ms
 
 ---- Q5: How much do we currently owe SteelWorks? ----
-A: We currently owe SteelWorks (steel supplier) **3,200.00**. They have billed 3,200.00 and we have paid 0.00.
+A: We currently owe **SteelWorks** (steel supplier) **3,200.00**.
 
-The tool doesn't give a currency for these figures.
+| Billed | Paid | Owed |
+|---|---|---|
+| 3,200.00 | 0.00 | 3,200.00 |
 
-Source: supplier SteelWorks (/site-accounts).
+The tool doesn't state a currency for these figures. SteelWorks is the only supplier listed.
+
+Source: supplier SteelWorks (/site-accounts)
 tool calls: list_supplier_balances
 sources: SteelWorks
-tokens: prompt=6353 completion=118 · 2436ms
+tokens: prompt=8161 completion=160 · 1802ms
 
 ---- Q6: Which site expenses are missing a receipt? ----
-A: One site expense has no receipt filed:
+A: One site expense is missing a receipt:
 
-| Date | Supplier | Site / division | Amount | Age |
+| Date | Supplier | Amount | Site / division | Age |
 |---|---|---|---|---|
-| 2026-12-16 | SteelWorks | Harborview Tower · Excavation | 3,200.00 | 4 days |
+| 2026-12-16 | SteelWorks | 3,200.00 | Harborview Tower · Excavation | 4 days |
 
-The tool doesn't give a currency for this amount.
+The tool doesn't state a currency for this amount. It matches the 3,200.00 we currently owe SteelWorks.
 
-Source: Missing receipt record (/site-accounts).
+Source: Missing receipt record (/site-accounts)
 tool calls: list_missing_receipts
 sources: Missing receipt
-tokens: prompt=6558 completion=159 · 2984ms
+tokens: prompt=8450 completion=182 · 1922ms
 
 ---- Q7: What is the total project value of our clients in Tripoli? ----
-A: I don't have enough information to answer that. None of the tools I can use show a client's city or location, so I can't tell which clients are in Tripoli.
+A: I don't have enough information to answer that.
 
-For reference, these are all the projects and fees in the CRM:
+The CRM data has no client or project location that I can see. The project list gives only name, client, status, start date and fee. A text search for "Tripoli" in project descriptions, estimates and site visit notes returned nothing. So I can't tell which clients, if any, are in Tripoli.
 
-| Project | Client | Status | Total fee |
-|---|---|---|---|
-| Kesrouan Villa | Kesrouan Family | Completed | 45,000.00 |
-| Harborview Tower | Harborview LLC | In progress | 120,000.00 |
-| Harborview Interior Fitout | Harborview LLC | Planning | No fee recorded |
+To answer, I would need the location (city) recorded for each client or project.
 
-If you tell me which clients are in Tripoli, I can total their project fees. The tools give no currency for these fees.
+For reference, the projects on record are:
+- Kesrouan Villa (Kesrouan Family): 45,000.00
+- Harborview Tower (Harborview LLC): 120,000.00
+- Harborview Interior Fitout (Harborview LLC): no fee set
 
-Sources: Kesrouan Villa (/projects/3), Harborview Interior Fitout (/projects/2), Harborview Tower (/projects/1).
-tool calls: list_projects, get_client_balance
-sources: Kesrouan Villa, Harborview Interior Fitout, Harborview Tower, Harborview LLC
-tokens: prompt=6795 completion=401 · 5086ms
+If you tell me which of these are in Tripoli, I can add up their fees. The tools don't state a currency.
+
+Sources: projects Kesrouan Villa (/projects/3), Harborview Interior Fitout (/projects/2), Harborview Tower (/projects/1). The text search for "Tripoli" returned no records.
+tool calls: list_projects, search_text
+sources: Kesrouan Villa, Harborview Interior Fitout, Harborview Tower
+tokens: prompt=8701 completion=505 · 4126ms
 
 ---- Q8: Summarize the site visits logged on Harborview Tower this month. ----
-A: Two site visits were logged on Harborview Tower from 2026-12-01 to 2026-12-20:
+A: Two site visits were logged on Harborview Tower in December 2026 (1–20 Dec). Both were by demo-admin.
 
 | Date | Time | Visitor |
 |---|---|---|
-| 2026-12-14 | 09:00–10:30 | demo-admin |
-| 2026-12-19 | 14:00–15:00 | demo-admin |
+| 2026-12-14 | 09:00–10:30 (1.5 h) | demo-admin |
+| 2026-12-19 | 14:00–15:00 (1 h) | demo-admin |
 
-Both visits were by demo-admin. They add up to 2.5 hours on site.
+That comes to 2.5 hours on site. The tool returned no visit notes, so I can't say what was done at either visit.
 
-Source: project Harborview Tower (/projects/1).
+Source: project Harborview Tower (/projects/1)
 tool calls: list_site_visits
 sources: Harborview Tower
-tokens: prompt=6706 completion=299 · 2412ms
+tokens: prompt=8778 completion=292 · 2306ms
+
+---- Q9: Show me a bar chart of total hours worked by Dana and Omar in the last two weeks. ----
+A: Here is the bar chart of hours worked from 2026-12-06 to 2026-12-20:
+
+- **Dana Draftsperson:** 12 hours
+- **Omar Engineer:** 10 hours
+
+Both logged all their hours on Harborview Tower.
+
+Source: project Harborview Tower (/projects/1)
+tool calls: get_employee_hours, show_chart
+sources: Harborview Tower
+charts: bar "Hours worked, 2026-12-06 to 2026-12-20" [Dana Draftsperson, Omar Engineer] = [12, 10]
+tokens: prompt=13907 completion=459 · 3828ms
+
+---- Q10: We are pricing a new villa project for a client - based on our past villa work, what would be a fair price range? ----
+A: I only found one past villa project, so I can't give a real range.
+
+- **Kesrouan Villa** (completed) had a fee of **45,000.00**.
+
+With one data point, a range would be a guess. Treat 45,000.00 as a reference point only. This is an estimate, not a quote. The tools don't state a currency, and floor area isn't recorded, so I can't adjust for size.
+
+A better range would need more past villa projects, or the new villa's size and scope.
+
+Source: project Kesrouan Villa (/projects/3)
+tool calls: find_similar_projects
+sources: Kesrouan Villa
+tokens: prompt=9084 completion=247 · 2597ms
+
+---- Q11: Which site visit mentioned checking the structural frame? ----
+A: One site visit note mentions the structural frame. It was logged on **Harborview Tower**, and the note reads "Checked the structural frame".
+
+I can't tell which visit it belongs to. The search result doesn't give a date, and the visit list doesn't show notes. Harborview Tower has two visits in 2026:
+- 2026-12-14, 09:00–10:30, demo-admin
+- 2026-12-19, 14:00–15:00, demo-admin
+
+I also need to correct my earlier summary of this month's visits. I said no visit notes existed, but the visit list simply doesn't show them. At least one visit does have a note.
+
+Source: project Harborview Tower (/projects/1)
+tool calls: search_text, list_site_visits
+sources: Harborview Tower
+tokens: prompt=14042 completion=580 · 5339ms
 
