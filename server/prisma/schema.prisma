@@ -35,7 +35,8 @@ model app_users {
   payments                                                                payments[]
   receipt_emails                                                          receipt_emails[]
   receipts                                                                receipts[]
-  assistant_logs                                                          assistant_logs[]                                                                
+  assistant_logs                                                          assistant_logs[]
+  assistant_confirmed_actions                                             assistant_confirmed_actions[]
   site_expenses_site_expenses_cancelled_byToapp_users                     site_expenses[]            @relation("site_expenses_cancelled_byToapp_users")
   site_expenses_site_expenses_created_by_user_idToapp_users               site_expenses[]            @relation("site_expenses_created_by_user_idToapp_users")
   site_money_entries_site_money_entries_cancelled_byToapp_users           site_money_entries[]       @relation("site_money_entries_cancelled_byToapp_users")
@@ -593,6 +594,7 @@ model organizations {
   assistant_enabled            Boolean          @default(false)
   assistant_logs               assistant_logs[]
   assistant_alerts             assistant_alerts[]
+  assistant_confirmed_actions  assistant_confirmed_actions[]
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
@@ -1165,4 +1167,19 @@ model assistant_alerts {
 
   @@unique([organization_id, kind, record_type, record_id], map: "assistant_alerts_open_unique_idx", where: raw("(dismissed_at IS NULL)"))
   @@index([organization_id, dismissed_at, created_at], map: "assistant_alerts_org_open_idx")
+}
+
+model assistant_confirmed_actions {
+  id              BigInt        @id @default(autoincrement())
+  organization_id BigInt
+  user_id         BigInt
+  action          String
+  args            Json
+  result          Json?
+  error           String?
+  created_at      DateTime      @default(now()) @db.Timestamptz(6)
+  organizations   organizations @relation(fields: [organization_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  app_users       app_users     @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([organization_id, created_at], map: "assistant_confirmed_actions_org_created_idx")
 }

@@ -550,6 +550,90 @@ async function main() {
 
     const notAPdf = await a.postFile('/api/assistant/document', Buffer.from('not a pdf at all'), 'application/pdf')
     record('POST /api/assistant/document: refuses a file that is not really a PDF (status=400)', notAPdf.status === 400, JSON.stringify(notAPdf))
+
+    // ======================================================================
+    // 5. Phase 5: update_project_status and create_site_visit only ever PROPOSE - they never write by
+    //    themselves. Only POST /api/assistant/actions/confirm, under the admin's own session, ever does.
+    // ======================================================================
+    const statusBefore1 = await tool('list_projects', {})
+    const officeBefore = statusBefore1.data.find((p) => p.name === 'Acme Office')
+
+    const proposeStatus = await tool('update_project_status', { project_id: officeIdA, status: 'completed' })
+    record(
+      'update_project_status: proposes the change, never writes it',
+      proposeStatus.ok && proposeStatus.data.found === true && proposeStatus.data.proposal.action === 'update_project_status' &&
+        proposeStatus.data.proposal.args.project_id === officeIdA && proposeStatus.data.proposal.args.status === 'completed',
+      JSON.stringify(proposeStatus)
+    )
+    const statusAfterPropose = await tool('list_projects', {})
+    const officeAfterPropose = statusAfterPropose.data.find((p) => p.name === 'Acme Office')
+    record('update_project_status: the project status is unchanged after merely proposing', officeAfterPropose.status === officeBefore.status && officeBefore.status === 'planning', JSON.stringify(officeAfterPropose))
+
+    const proposeStatusSame = await tool('update_project_status', { project_id: officeIdA, status: 'planning' })
+    record('update_project_status: already-that-status is reported, no proposal made', proposeStatusSame.ok && proposeStatusSame.data.already === true && !proposeStatusSame.data.proposal, JSON.stringify(proposeStatusSame))
+
+    const proposeStatusMissing = await tool('update_project_status', { project_id: '999999', status: 'completed' })
+    record('update_project_status: a non-existent project id is reported, not thrown', proposeStatusMissing.ok && proposeStatusMissing.data.found === false, JSON.stringify(proposeStatusMissing))
+
+    const visitCountBefore = await db.query('select count(*) from site_visits where organization_id = $1', [A.orgId])
+
+    const proposeVisit = await tool('create_site_visit', { project_id: villaIdA, visit_date: today, start_time: '11:00', end_time: '12:00', note: 'Proposed by the AI' })
+    record(
+      'create_site_visit: proposes the visit, never writes it',
+      proposeVisit.ok && proposeVisit.data.found === true && proposeVisit.data.proposal.action === 'create_site_visit' &&
+        proposeVisit.data.proposal.args.project_id === villaIdA && proposeVisit.data.proposal.args.visit_date === today,
+      JSON.stringify(proposeVisit)
+    )
+    const visitCountAfterPropose = await db.query('select count(*) from site_visits where organization_id = $1', [A.orgId])
+    record('create_site_visit: no row was written after merely proposing', Number(visitCountAfterPropose.rows[0].count) === Number(visitCountBefore.rows[0].count), `before=${visitCountBefore.rows[0].count} after=${visitCountAfterPropose.rows[0].count}`)
+
+    const badTimeOrder = await tool('create_site_visit', { project_id: villaIdA, visit_date: today, start_time: '12:00', end_time: '11:00' })
+    record('create_site_visit: end_time before start_time is refused by Zod before it runs', badTimeOrder.ok === false, JSON.stringify(badTimeOrder))
+
+    // ---- the full ask round trip only ever returns a proposal, never writes - proven at the HTTP layer too ----
+    useFake([
+      { kind: 'tool_calls', calls: [{ id: 'c1', name: 'update_project_status', args: { project_id: officeIdA, status: 'completed' } }] },
+      { kind: 'answer', text: 'I have prepared that change for you to confirm.' },
+    ])
+    const askProposal = await a.post('/api/assistant/ask', { question: 'Mark Acme Office as completed' })
+    record(
+      'POST /api/assistant/ask: a proposal tool call comes back as a proposal, with an id',
+      askProposal.status === 200 && Array.isArray(askProposal.json.proposals) && askProposal.json.proposals.length === 1 &&
+        askProposal.json.proposals[0].action === 'update_project_status' && typeof askProposal.json.proposals[0].id === 'string',
+      JSON.stringify(askProposal.json)
+    )
+    const statusAfterAsk = await tool('list_projects', {})
+    const officeAfterAsk = statusAfterAsk.data.find((p) => p.name === 'Acme Office')
+    record('POST /api/assistant/ask: asking alone never changes the project', officeAfterAsk.status === 'planning', JSON.stringify(officeAfterAsk))
+
+    // ---- POST /api/assistant/actions/confirm: the ONLY place either action actually happens ----
+    const confirmByEmployee = await empClient.post('/api/assistant/actions/confirm', { action: 'update_project_status', args: { project_id: officeIdA, status: 'completed' } })
+    record('actions/confirm: a non-admin is refused with 403', confirmByEmployee.status === 403, `status=${confirmByEmployee.status}`)
+
+    const confirmBadArgs = await a.post('/api/assistant/actions/confirm', { action: 'update_project_status', args: { project_id: officeIdA, status: 'not_a_real_status' } })
+    record('actions/confirm: an invalid status is refused with 400', confirmBadArgs.status === 400, `status=${confirmBadArgs.status}`)
+
+    const confirmCrossTenant = await a.post('/api/assistant/actions/confirm', { action: 'update_project_status', args: { project_id: projectIdB, status: 'completed' } })
+    record("actions/confirm: company A cannot confirm a change to company B's project", confirmCrossTenant.status === 404, JSON.stringify(confirmCrossTenant))
+
+    const confirmStatus = await a.post('/api/assistant/actions/confirm', { action: 'update_project_status', args: { project_id: officeIdA, status: 'completed' } })
+    record('actions/confirm: update_project_status really changes the project once confirmed', confirmStatus.status === 200 && confirmStatus.json?.result?.status === 'completed', JSON.stringify(confirmStatus.json))
+
+    const confirmVisit = await a.post('/api/assistant/actions/confirm', { action: 'create_site_visit', args: { project_id: villaIdA, visit_date: today, start_time: '14:00', end_time: '15:00', note: 'Confirmed by the admin' } })
+    record('actions/confirm: create_site_visit really creates the visit once confirmed', confirmVisit.status === 200 && confirmVisit.json?.result?.project_id === villaIdA, JSON.stringify(confirmVisit.json))
+    const visitCountAfterConfirm = await db.query('select count(*) from site_visits where organization_id = $1', [A.orgId])
+    record('actions/confirm: exactly one new site visit row exists after confirming', Number(visitCountAfterConfirm.rows[0].count) === Number(visitCountBefore.rows[0].count) + 1, `before=${visitCountBefore.rows[0].count} after=${visitCountAfterConfirm.rows[0].count}`)
+
+    // 3 rows: the cross-tenant attempt above (failed, logged with its error) plus the two successes
+    const confirmedLog = await db.query('select * from assistant_confirmed_actions where organization_id = $1 order by id asc', [A.orgId])
+    record(
+      'actions/confirm: both the failed cross-tenant attempt and the two real writes are logged',
+      confirmedLog.rows.length === 3 &&
+        confirmedLog.rows[0].action === 'update_project_status' && Boolean(confirmedLog.rows[0].error) &&
+        confirmedLog.rows[1].action === 'update_project_status' && confirmedLog.rows[1].error === null &&
+        confirmedLog.rows[2].action === 'create_site_visit' && confirmedLog.rows[2].error === null,
+      JSON.stringify(confirmedLog.rows)
+    )
   } finally {
     await new Promise((resolve) => httpServer.close(resolve))
   }

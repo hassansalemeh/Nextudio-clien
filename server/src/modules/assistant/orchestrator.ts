@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { ChatMessage, LlmClient } from './llm/types'
 import { buildSystemPrompt } from './llm/systemPrompt'
 import { toolDefinitionsForModel } from './tools'
@@ -10,11 +11,17 @@ export type Source = { type: string; id: string; label: string; path: string }
 
 export type Chart = { type: 'pie' | 'bar' | 'line'; title: string; labels: string[]; values: number[]; unit?: string }
 
+// A write the AI has prepared but never carried out - see updateProjectStatus.ts/createSiteVisit.ts.
+// The chat page shows it with a Confirm button; only POST /api/assistant/actions/confirm, acting under
+// the admin's own session, ever turns it into a real change.
+export type Proposal = { id: string; action: string; label: string; args: Record<string, unknown> }
+
 export type AskResult = {
   answer: string
   toolCalls: { name: string; args: unknown }[]
   sources: Source[]
   charts: Chart[]
+  proposals: Proposal[]
   usage: { promptTokens: number; completionTokens: number }
 }
 
@@ -31,6 +38,7 @@ export async function askAssistant(
   const toolCalls: AskResult['toolCalls'] = []
   const sources: Source[] = []
   const charts: Chart[] = []
+  const proposals: Proposal[] = []
   const usage = { promptTokens: 0, completionTokens: 0 }
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
@@ -39,7 +47,7 @@ export async function askAssistant(
     usage.completionTokens += reply.usage?.completionTokens ?? 0
 
     // 1. The AI has its answer: we're done
-    if (reply.kind === 'answer') return { answer: reply.text, toolCalls, sources: dedupeSources(sources), charts, usage }
+    if (reply.kind === 'answer') return { answer: reply.text, toolCalls, sources: dedupeSources(sources), charts, proposals, usage }
 
     // 2. Too many rounds: stop (protects against loops and cost)
     if (round === MAX_TOOL_ROUNDS) break
@@ -52,6 +60,7 @@ export async function askAssistant(
       if (result.ok) {
         collectSources(result.data, sources)
         if (call.name === ToolName.ShowChart) collectChart(result.data, charts)
+        collectProposal(result.data, proposals)
       }
       messages.push({ role: 'tool', toolCallId: call.id, content: asData(result) })
     }
@@ -62,6 +71,7 @@ export async function askAssistant(
     toolCalls,
     sources: dedupeSources(sources),
     charts,
+    proposals,
     usage,
   }
 }
@@ -103,6 +113,20 @@ function collectChart(value: unknown, acc: Chart[]) {
   if (value === null || typeof value !== 'object') return
   const chart = (value as Record<string, unknown>).chart
   if (chart && typeof chart === 'object') acc.push(chart as Chart)
+}
+
+// A propose-only tool's result carries { proposal: { action, label, args } } when it found something to
+// propose (see updateProjectStatus.ts/createSiteVisit.ts) - nothing is pushed when it found nothing to
+// change or the project doesn't exist. The id is generated here, not by the tool, so each proposal in a
+// conversation is unique even if the model asks for the same change twice.
+function collectProposal(value: unknown, acc: Proposal[]) {
+  if (value === null || typeof value !== 'object') return
+  const proposal = (value as Record<string, unknown>).proposal
+  if (!proposal || typeof proposal !== 'object') return
+  const { action, label, args } = proposal as Record<string, unknown>
+  if (typeof action === 'string' && typeof label === 'string' && args && typeof args === 'object') {
+    acc.push({ id: randomUUID(), action, label, args: args as Record<string, unknown> })
+  }
 }
 
 function dedupeSources(sources: Source[]): Source[] {

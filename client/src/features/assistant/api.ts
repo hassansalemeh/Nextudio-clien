@@ -1,4 +1,4 @@
-import { apiFetch, apiGet, apiPut } from '../../shared/api/client'
+import { apiFetch, apiGet, apiPost, apiPut } from '../../shared/api/client'
 
 export type ChatRole = 'user' | 'assistant'
 
@@ -28,4 +28,10 @@ export function uploadAssistantDocument(file: File) {
     headers: { 'Content-Type': 'application/pdf' },
     body: file,
   })
+}
+
+// The only way either proposal (update_project_status, create_site_visit) ever actually happens - called
+// only when the admin clicks Confirm on a proposal the assistant prepared, never automatically.
+export function confirmAssistantAction(action: string, args: Record<string, unknown>) {
+  return apiPost('/api/assistant/actions/confirm', { action, args })
 }

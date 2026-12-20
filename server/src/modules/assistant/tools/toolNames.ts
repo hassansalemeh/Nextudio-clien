@@ -15,4 +15,6 @@ export enum ToolName {
   ShowChart = 'show_chart',
   FindSimilarProjects = 'find_similar_projects',
   SearchText = 'search_text',
+  UpdateProjectStatus = 'update_project_status',
+  CreateSiteVisit = 'create_site_visit',
 }

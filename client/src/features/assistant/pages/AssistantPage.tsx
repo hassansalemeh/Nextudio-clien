@@ -5,11 +5,14 @@ import PageHeader from '../../../shared/components/PageHeader'
 import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { getErrorMessage } from '../../../shared/lib/apiError'
-import { askAssistant, fetchAssistantStatus, updateAssistantSettings, uploadAssistantDocument, type ChatRole } from '../api'
+import { askAssistant, confirmAssistantAction, fetchAssistantStatus, updateAssistantSettings, uploadAssistantDocument, type ChatRole } from '../api'
 import AssistantChart, { type ChartSpec } from '../AssistantChart'
 
 type Source = { type: string; id: string; label: string; path: string }
-type ChatMessage = { role: ChatRole; content: string; sources?: Source[]; charts?: ChartSpec[] }
+// A write the assistant has prepared but never carried out - see server/src/modules/assistant/orchestrator.ts's
+// Proposal type. status tracks only this page's own Confirm button, never anything the server stores.
+type Proposal = { id: string; action: string; label: string; args: Record<string, unknown>; status?: 'confirming' | 'confirmed' | 'error'; error?: string }
+type ChatMessage = { role: ChatRole; content: string; sources?: Source[]; charts?: ChartSpec[]; proposals?: Proposal[] }
 type Status = { enabled: boolean; configured: boolean }
 
 const EXAMPLE_QUESTIONS = [
@@ -84,7 +87,7 @@ function AssistantPage() {
     askAssistant(trimmed, history, document, controller.signal)
       .then((res) => (res.ok ? res.json() : res.json().then((body) => Promise.reject(new Error(body?.error)))))
       .then((result) => {
-        setMessages((current) => [...current, { role: 'assistant', content: result.answer, sources: result.sources, charts: result.charts }])
+        setMessages((current) => [...current, { role: 'assistant', content: result.answer, sources: result.sources, charts: result.charts, proposals: result.proposals }])
       })
       .catch((err) => {
         setError(controller.signal.aborted ? 'This is taking longer than usual.' : getErrorMessage(err, 'Something went wrong.'))
@@ -136,6 +139,25 @@ function AssistantPage() {
     }
   }
 
+  // Nothing changes until this runs - update_project_status and create_site_visit only ever prepare a
+  // proposal (see the system prompt). Only clicking Confirm here calls the endpoint that actually writes.
+  function confirmProposal(messageIndex: number, proposal: Proposal) {
+    function patch(update: Partial<Proposal>) {
+      setMessages((current) =>
+        current.map((message, index) =>
+          index !== messageIndex
+            ? message
+            : { ...message, proposals: message.proposals?.map((p) => (p.id === proposal.id ? { ...p, ...update } : p)) }
+        )
+      )
+    }
+    patch({ status: 'confirming', error: undefined })
+    confirmAssistantAction(proposal.action, proposal.args)
+      .then((res) => (res.ok ? res.json() : res.json().then((body) => Promise.reject(new Error(body?.error)))))
+      .then(() => patch({ status: 'confirmed' }))
+      .catch((err) => patch({ status: 'error', error: getErrorMessage(err, 'Could not carry out that action.') }))
+  }
+
   function toggleOptIn() {
     if (!status) return
     setTogglingOptIn(true)
@@ -185,7 +207,7 @@ function AssistantPage() {
               )}
 
               {messages.map((message, index) => (
-                <ChatBubble key={index} message={message} />
+                <ChatBubble key={index} message={message} onConfirmProposal={(proposal) => confirmProposal(index, proposal)} />
               ))}
 
               {loading && (
@@ -278,7 +300,7 @@ function AssistantPage() {
   )
 }
 
-function ChatBubble({ message }: { message: ChatMessage }) {
+function ChatBubble({ message, onConfirmProposal }: { message: ChatMessage; onConfirmProposal: (proposal: Proposal) => void }) {
   const [copied, setCopied] = useState(false)
 
   function copy() {
@@ -294,6 +316,28 @@ function ChatBubble({ message }: { message: ChatMessage }) {
       {!!message.charts?.length && (
         <div className="assistant-charts">
           {message.charts.map((chart, index) => <AssistantChart key={index} chart={chart} />)}
+        </div>
+      )}
+      {!!message.proposals?.length && (
+        <div className="assistant-proposals">
+          {message.proposals.map((proposal) => (
+            <div key={proposal.id} className="assistant-proposal">
+              <span className="assistant-proposal-label">{proposal.label}</span>
+              {proposal.status === 'confirmed' ? (
+                <span className="status-badge status-approved">Confirmed</span>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-sm btn-solid"
+                  disabled={proposal.status === 'confirming'}
+                  onClick={() => onConfirmProposal(proposal)}
+                >
+                  {proposal.status === 'confirming' ? <Spinner /> : null} Confirm
+                </button>
+              )}
+              {proposal.status === 'error' && <p className="error-message assistant-proposal-error">{proposal.error}</p>}
+            </div>
+          ))}
         </div>
       )}
       {message.role === 'assistant' && (

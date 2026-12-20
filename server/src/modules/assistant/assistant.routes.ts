@@ -9,6 +9,8 @@ import * as assistantService from './assistant.service'
 import { RateLimitedError } from './assistant.service'
 import { extractPdfText } from './pdf.service'
 import { isPdf, MAX_PDF_FILE_BYTES, PDF_UPLOAD_TYPES } from './pdf.files'
+import { confirmActionBody } from './actions.schemas'
+import { confirmProposedAction } from './actions.service'
 
 const pdfBody = express.raw({ type: PDF_UPLOAD_TYPES, limit: MAX_PDF_FILE_BYTES })
 function pdfFile(req: Request, res: Response, next: NextFunction) {
@@ -27,11 +29,30 @@ export function registerAssistantRoutes(app: Express) {
   app.post('/api/assistant/ask', allow(Role.Admin), validate({ body: askBody }), async (req, res) => {
     try {
       const result = await assistantService.ask(organizationIdOf(req), req.user!.id, req.body.question, req.body.history, req.body.document)
-      res.json({ answer: result.answer, toolCalls: result.toolCalls.map((call) => call.name), sources: result.sources, charts: result.charts })
+      res.json({
+        answer: result.answer,
+        toolCalls: result.toolCalls.map((call) => call.name),
+        sources: result.sources,
+        charts: result.charts,
+        proposals: result.proposals,
+      })
     } catch (err) {
       if (err instanceof RateLimitedError) return tooMany(res, err.retryAfterSeconds, err.message)
       if (err instanceof HttpError) return res.status(err.status).json({ error: err.message })
       res.status(500).json({ error: 'Failed to process your question' })
+    }
+  })
+
+  // The only place either update_project_status or create_site_visit actually happens - never the tool
+  // call itself (see tools/updateProjectStatus.ts, tools/createSiteVisit.ts). Runs under the confirming
+  // admin's own organization and member id, exactly like using the Projects or Site Visits page directly.
+  app.post('/api/assistant/actions/confirm', allow(Role.Admin), validate({ body: confirmActionBody }), async (req, res) => {
+    try {
+      const result = await confirmProposedAction(organizationIdOf(req), req.user!.id, req.user!.memberId, req.body)
+      res.json({ ok: true, result })
+    } catch (err) {
+      if (err instanceof HttpError) return res.status(err.status).json({ error: err.message })
+      res.status(500).json({ error: 'Failed to carry out that action' })
     }
   })
 
