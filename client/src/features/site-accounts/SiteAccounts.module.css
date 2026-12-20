@@ -1197,14 +1197,37 @@ ul.divisions > li {
   outline-offset: 2px;
 }
 
-/* ---- the one search box, under the top bar on every page ---- */
+/* ---- search everything: a button in the top bar opens this panel ---- */
 
-.search {
-  position: relative;
+.searchVeil {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(0.75rem, 8vh, 5rem) 1rem 1rem;
+  background: rgba(6, 16, 14, 0.72);
+}
+
+.searchPanel {
+  display: flex;
+  flex-direction: column;
   width: 100%;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 1rem clamp(1rem, 4vw, 2.5rem) 0;
+  max-width: 720px;
+  max-height: 100%;
+  padding: 0.75rem;
+  background: #16302b;
+  border: 1px solid rgba(159, 211, 196, 0.4);
+  border-radius: 16px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  color: #eef3f0;
+}
+
+.searchTop {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .searchInput,
@@ -1231,18 +1254,8 @@ ul.divisions > li {
 }
 
 .searchResults {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 0.4rem);
-  left: clamp(1rem, 4vw, 2.5rem);
-  right: clamp(1rem, 4vw, 2.5rem);
-  max-height: min(70vh, 34rem);
+  margin-top: 0.5rem;
   overflow-y: auto;
-  padding: 0.5rem;
-  background: #16302b;
-  border: 1px solid rgba(159, 211, 196, 0.4);
-  border-radius: 14px;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
 }
 
 .searchGroup {
@@ -1456,5 +1469,25 @@ ul.divisions > li {
 
   .tabs button {
     flex: 1 1 45%;
+  }
+}
+
+/* three buttons in the top bar now: none of them may break its words */
+.addButton {
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .topbarActions {
+    flex-wrap: wrap;
+  }
+
+  .topbarActions .back {
+    padding: 0.5rem 0.8rem;
+  }
+
+  /* on a phone the button says "Back": the three buttons stay on one line */
+  .wideOnly {
+    display: none;
   }
 }

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { addBookEntry, cancelBookEntry, createBook, fetchCompanyMoney } from '../api'
 import type { CompanyEntry, CompanyMoney } from '../types'
+import { lineMatches } from '../find'
 import styles from '../SiteAccounts.module.css'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -39,6 +40,15 @@ function CompanyMoneyView({ onOpenAccount, onOpenSite }: Props) {
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // finding a line in what is listed: by typing, and money in or out only
+  const [find, setFind] = useState('')
+  const [way, setWay] = useState<'' | 'in' | 'out'>('')
+  const listed = useMemo(
+    () => (data?.entries ?? []).filter((entry) => (way === '' || entry.direction === way) && lineMatches(find, [entry.description, entry.category, entry.place_name, entry.date], entry.amount)),
+    [data, find, way],
+  )
+  const finding = find.trim() !== '' || way !== ''
+  const foundTotal = (direction: 'in' | 'out') => listed.filter((entry) => !entry.cancelled_at && entry.direction === direction).reduce((sum, entry) => sum + Number(entry.amount), 0)
 
   const load = useCallback(async (forMonth: string | null, forPlace: string) => {
     try {
@@ -275,6 +285,30 @@ function CompanyMoneyView({ onOpenAccount, onOpenSite }: Props) {
             {data.undated_entries > 0 && ` ${data.undated_entries} loaded ${data.undated_entries === 1 ? 'line has' : 'lines have'} no date; they count in every starting balance and show under "Whole history".`}
           </p>
 
+          {data.entries.length > 5 && (
+            <div className={styles.filters}>
+              <input
+                type="search"
+                className={styles.filterFind}
+                value={find}
+                onChange={(e) => setFind(e.target.value)}
+                placeholder="Filter this list: name, what it was for, or amount"
+                aria-label="Filter these lines"
+              />
+              <div className={styles.filterChips} role="group" aria-label="Show">
+                <button type="button" className={styles.filterChip} aria-pressed={way === ''} onClick={() => setWay('')}>All</button>
+                <button type="button" className={styles.filterChip} aria-pressed={way === 'in'} onClick={() => setWay('in')}>Money in</button>
+                <button type="button" className={styles.filterChip} aria-pressed={way === 'out'} onClick={() => setWay('out')}>Money out</button>
+              </div>
+              {finding && (
+                <p className={styles.filterCount} role="status">
+                  Showing {listed.length} of {data.entries.length} lines: {usd.format(foundTotal('in'))} in, {usd.format(foundTotal('out'))} out.{' '}
+                  <button type="button" className={styles.filterClear} onClick={() => { setFind(''); setWay('') }}>Show all</button>
+                </p>
+              )}
+            </div>
+          )}
+
           {data.entries.length === 0 && !data.month ? (
             <p className={styles.placeholder}>Nothing yet. Use Money in when {company} receives money, and Money out when it pays something.</p>
           ) : (
@@ -290,14 +324,14 @@ function CompanyMoneyView({ onOpenAccount, onOpenSite }: Props) {
                 </tr>
               </thead>
               <tbody>
-                {data.month && (
+                {data.month && !finding && (
                   <tr className={styles.carryRow}>
                     <td colSpan={4}>At the start of {monthName(data.month)}</td>
                     <td className={styles.num} data-label="Balance">{usd.format(Number(data.opening_balance))}</td>
                     <td></td>
                   </tr>
                 )}
-                {data.entries.map((entry) => (
+                {listed.map((entry) => (
                   <tr key={entry.id} className={entry.cancelled_at ? styles.cancelledRow : undefined}>
                     <td data-label="Date">{entry.date ?? 'No date'}</td>
                     <td data-label="What">
@@ -315,7 +349,10 @@ function CompanyMoneyView({ onOpenAccount, onOpenSite }: Props) {
                     </td>
                   </tr>
                 ))}
-                {data.month && (
+                {finding && listed.length === 0 && (
+                  <tr><td colSpan={6}>No line matches.</td></tr>
+                )}
+                {data.month && !finding && (
                   <tr className={styles.carryRow}>
                     <td colSpan={4}>At the end of {monthName(data.month)}</td>
                     <td className={styles.num} data-label="Balance">{usd.format(Number(data.closing_balance))}</td>

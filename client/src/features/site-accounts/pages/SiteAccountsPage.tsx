@@ -71,14 +71,13 @@ function SiteAccountsPage() {
           <button type="button" aria-current={onMonth ? 'page' : undefined} onClick={() => navigate(MONTH_PATH)}>Month end</button>
         </nav>
         <div className={styles.topbarActions}>
+          <SearchBox onOpen={(path) => navigate(path)} />
           <button type="button" className={styles.addButton} onClick={() => { setSavedMessage(''); setAdding(true) }}>+ Add</button>
           <button type="button" className={styles.back} onClick={goBack}>
-            <span aria-hidden="true">←</span> Back to Control
+            <span aria-hidden="true">←</span> Back<span className={styles.wideOnly}>&nbsp;to Control</span>
           </button>
         </div>
       </header>
-
-      <SearchBox onOpen={(path) => navigate(path)} />
 
       <main className={styles.body} key={refresh}>
         {savedMessage && <p className={styles.savedNote} role="status">{savedMessage}</p>}

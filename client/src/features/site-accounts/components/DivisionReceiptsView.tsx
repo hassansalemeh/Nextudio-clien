@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { cancelEntry, fetchDivisionReceipts, receiptFileUrl } from '../api'
 import type { DivisionReceipt, DivisionReceipts } from '../types'
+import { lineMatches } from '../find'
 import styles from '../SiteAccounts.module.css'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+
+function monthName(month: string) {
+  const [year, number] = month.split('-').map(Number)
+  return new Date(Date.UTC(year, number - 1, 1)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
 
 // What opens when a division card is pressed: every receipt filed under that division of that site -
 // when, to whom, how much, its note, and the photo or PDF if there is one.
@@ -14,6 +20,24 @@ function DivisionReceiptsView({ projectId, divisionId, onBack, onOpenSupplier }:
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  // narrowing the list on the spot: by typing, by supplier, by month
+  const [find, setFind] = useState('')
+  const [supplier, setSupplier] = useState('')
+  const [month, setMonth] = useState('')
+
+  const all = useMemo(() => data?.receipts ?? [], [data])
+  const supplierNames = useMemo(() => [...new Set(all.map((receipt) => receipt.supplier_name ?? ''))].filter(Boolean).sort((a, b) => a.localeCompare(b)), [all])
+  const months = useMemo(() => [...new Set(all.map((receipt) => receipt.date.slice(0, 7)))].sort().reverse(), [all])
+  const shown = useMemo(
+    () => all.filter((receipt) =>
+      (supplier === '' || (supplier === '-' ? !receipt.supplier_name : receipt.supplier_name === supplier)) &&
+      (month === '' || receipt.date.startsWith(month)) &&
+      lineMatches(find, [receipt.supplier_name, receipt.note, receipt.reference, receipt.date], receipt.amount)),
+    [all, find, supplier, month],
+  )
+  const filtered = find.trim() !== '' || supplier !== '' || month !== ''
+  const shownTotal = shown.filter((receipt) => !receipt.cancelled_at).reduce((sum, receipt) => sum + Number(receipt.amount), 0)
 
   const load = useCallback(async () => {
     try {
@@ -96,8 +120,46 @@ function DivisionReceiptsView({ projectId, divisionId, onBack, onOpenSupplier }:
         </form>
       )}
 
+      {data.receipts.length > 5 && (
+        <div className={styles.filters}>
+          <input
+            type="search"
+            className={styles.filterFind}
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+            placeholder="Filter this list: name, note, number or amount"
+            aria-label="Filter these receipts"
+          />
+          <div className={styles.filterSelects}>
+            <label className={styles.filterSelect}>
+              Paid to
+              <select value={supplier} onChange={(e) => setSupplier(e.target.value)}>
+                <option value="">Everyone</option>
+                {supplierNames.map((name) => <option key={name} value={name}>{name}</option>)}
+                {all.some((receipt) => !receipt.supplier_name) && <option value="-">No supplier named</option>}
+              </select>
+            </label>
+            <label className={styles.filterSelect}>
+              Month
+              <select value={month} onChange={(e) => setMonth(e.target.value)}>
+                <option value="">Every month</option>
+                {months.map((value) => <option key={value} value={value}>{monthName(value)}</option>)}
+              </select>
+            </label>
+          </div>
+          {filtered && (
+            <p className={styles.filterCount} role="status">
+              Showing {shown.length} of {all.length} receipts, {usd.format(shownTotal)} together.{' '}
+              <button type="button" className={styles.filterClear} onClick={() => { setFind(''); setSupplier(''); setMonth('') }}>Show all</button>
+            </p>
+          )}
+        </div>
+      )}
+
       {data.receipts.length === 0 ? (
         <p className={styles.placeholder}>No receipts under this division yet.</p>
+      ) : shown.length === 0 ? (
+        <p className={styles.placeholder}>No receipt matches.</p>
       ) : (
         <table className={styles.statement}>
           <thead>
@@ -110,7 +172,7 @@ function DivisionReceiptsView({ projectId, divisionId, onBack, onOpenSupplier }:
             </tr>
           </thead>
           <tbody>
-            {data.receipts.map((receipt) => (
+            {shown.map((receipt) => (
               <tr key={receipt.id} className={receipt.cancelled_at ? styles.cancelledRow : undefined}>
                 <td data-label="Date">{receipt.date}</td>
                 <td data-label="Paid to">

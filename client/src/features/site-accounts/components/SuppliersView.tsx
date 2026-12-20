@@ -131,8 +131,8 @@ function SuppliersView({ onOpen }: { onOpen: (supplierId: string) => void }) {
             className={styles.filterFind}
             value={find}
             onChange={(e) => setFind(e.target.value)}
-            placeholder="Find a supplier by name, trade or phone"
-            aria-label="Find a supplier"
+            placeholder="Filter this list: name, trade or phone"
+            aria-label="Filter the suppliers"
           />
           <div className={styles.filterChips} role="group" aria-label="Show">
             {SHOW_WORDS.map((option) => (

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { addBookEntry, cancelBookEntry, fetchBookStatement } from '../api'
 import type { BookEntry, BookStatement } from '../types'
+import { lineMatches } from '../find'
 import styles from '../SiteAccounts.module.css'
 
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -31,6 +32,15 @@ function BookStatementView({ bookId, onBack }: { bookId: string; onBack: () => v
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // finding a line in what is listed: by typing, and money in or out only
+  const [find, setFind] = useState('')
+  const [way, setWay] = useState<'' | 'in' | 'out'>('')
+  const listed = useMemo(
+    () => (statement?.entries ?? []).filter((entry) => (way === '' || entry.direction === way) && lineMatches(find, [entry.description, entry.category, entry.date], entry.amount)),
+    [statement, find, way],
+  )
+  const finding = find.trim() !== '' || way !== ''
+  const foundTotal = (direction: 'in' | 'out') => listed.filter((entry) => !entry.cancelled_at && entry.direction === direction).reduce((sum, entry) => sum + Number(entry.amount), 0)
 
   const load = useCallback(async (forMonth: string) => {
     try {
@@ -221,6 +231,30 @@ function BookStatementView({ bookId, onBack }: { bookId: string; onBack: () => v
         </p>
       )}
 
+      {statement.entries.length > 5 && (
+        <div className={styles.filters}>
+          <input
+            type="search"
+            className={styles.filterFind}
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+            placeholder="Filter this list: name, what it was for, or amount"
+            aria-label="Filter these lines"
+          />
+          <div className={styles.filterChips} role="group" aria-label="Show">
+            <button type="button" className={styles.filterChip} aria-pressed={way === ''} onClick={() => setWay('')}>All</button>
+            <button type="button" className={styles.filterChip} aria-pressed={way === 'in'} onClick={() => setWay('in')}>Money in</button>
+            <button type="button" className={styles.filterChip} aria-pressed={way === 'out'} onClick={() => setWay('out')}>Money out</button>
+          </div>
+          {finding && (
+            <p className={styles.filterCount} role="status">
+              Showing {listed.length} of {statement.entries.length} lines: {usd.format(foundTotal('in'))} in, {usd.format(foundTotal('out'))} out.{' '}
+              <button type="button" className={styles.filterClear} onClick={() => { setFind(''); setWay('') }}>Show all</button>
+            </p>
+          )}
+        </div>
+      )}
+
       {statement.entries.length === 0 && !statement.month ? (
         <p className={styles.placeholder}>Nothing yet. Use Money in and Money out to add the first entries.</p>
       ) : (
@@ -236,14 +270,14 @@ function BookStatementView({ bookId, onBack }: { bookId: string; onBack: () => v
             </tr>
           </thead>
           <tbody>
-            {statement.month && (
+            {statement.month && !finding && (
               <tr className={styles.carryRow}>
                 <td colSpan={4}>Balance at the start of {monthName(statement.month)}</td>
                 <td className={styles.num} data-label="Balance">{usd.format(Number(statement.opening_balance))}</td>
                 <td></td>
               </tr>
             )}
-            {statement.entries.map((entry) => (
+            {listed.map((entry) => (
               <tr key={entry.id} className={entry.cancelled_at ? styles.cancelledRow : undefined}>
                 <td data-label="Date">{entry.date ?? 'No date'}</td>
                 <td data-label="What">
@@ -261,7 +295,10 @@ function BookStatementView({ bookId, onBack }: { bookId: string; onBack: () => v
                 </td>
               </tr>
             ))}
-            {statement.month && (
+            {finding && listed.length === 0 && (
+              <tr><td colSpan={6}>No line matches.</td></tr>
+            )}
+            {statement.month && !finding && (
               <tr className={styles.carryRow}>
                 <td colSpan={4}>Balance at the end of {monthName(statement.month)}</td>
                 <td className={styles.num} data-label="Balance">{usd.format(Number(statement.closing_balance))}</td>

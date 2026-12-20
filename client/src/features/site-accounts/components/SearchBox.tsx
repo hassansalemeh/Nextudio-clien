@@ -13,9 +13,10 @@ const SITE_MONEY_WORDS: Record<string, string> = {
   other_out: 'Money out',
 }
 
-// The one search box, on every page: type a name, a word from a note, a receipt number or an amount,
-// and it looks in suppliers, sites, receipts, the company's money and client payments at once.
-// Choosing a result opens the page it lives on.
+// Search everything: a Search button in the top bar opens one panel. Type a name, a word from a note,
+// a receipt number or an amount, and it looks in suppliers, sites, receipts, the company's money and
+// client payments at once. Choosing a result opens the page it lives on. (It is a button and not a box
+// on the page so it is never mistaken for a page's own "Filter this list" box.)
 function SearchBox({ onOpen }: { onOpen: (path: string) => void }) {
   const [text, setText] = useState('')
   const [results, setResults] = useState<SearchResults | null>(null)
@@ -56,21 +57,31 @@ function SearchBox({ onOpen }: { onOpen: (path: string) => void }) {
   }
 
   const nothing = results && !results.suppliers.length && !results.sites.length && !results.receipts.length && !results.money.length && !results.site_money.length
-  const showing = open && text.trim().length >= 2
+  const showing = text.trim().length >= 2
 
   return (
-    <div className={styles.search} ref={box}>
-      <input
-        type="search"
-        className={styles.searchInput}
-        value={text}
-        onChange={(e) => { setText(e.target.value); setOpen(true) }}
-        onFocus={() => setOpen(true)}
-        onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
-        placeholder="Search a name, a note, a receipt number or an amount"
-        aria-label="Search Site Accounts"
-        maxLength={100}
-      />
+    <>
+      <button type="button" className={styles.back} onClick={() => setOpen(true)} aria-haspopup="dialog">
+        <span aria-hidden="true">⌕</span> Search
+      </button>
+      {open && (
+        <div className={styles.searchVeil}>
+          <div className={styles.searchPanel} ref={box} role="dialog" aria-modal="true" aria-label="Search everything">
+            <div className={styles.searchTop}>
+              <input
+                type="search"
+                className={styles.searchInput}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
+                placeholder="Search everything: a name, a note, a receipt number or an amount"
+                aria-label="Search everything in Site Accounts"
+                maxLength={100}
+                autoFocus
+              />
+              <button type="button" className={styles.back} onClick={() => setOpen(false)}>Close</button>
+            </div>
+            {!showing && <p className={styles.searchNote}>Looks in suppliers, sites, receipts, client payments and the company's money, all at once.</p>}
       {showing && (
         <div className={styles.searchResults} role="region" aria-label="Search results">
           {error && <p className={styles.formError} role="alert">{error}</p>}
@@ -148,7 +159,10 @@ function SearchBox({ onOpen }: { onOpen: (path: string) => void }) {
           {results && !nothing && <p className={styles.searchNote}>The newest few of each kind are shown. Add a word to narrow it down.</p>}
         </div>
       )}
-    </div>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 
