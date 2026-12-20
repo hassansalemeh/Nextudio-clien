@@ -1,16 +1,20 @@
 import type { ChatMessage, LlmClient } from './llm/types'
 import { buildSystemPrompt } from './llm/systemPrompt'
 import { toolDefinitionsForModel } from './tools'
+import { ToolName } from './tools/toolNames'
 import { runTool, type ToolResult } from './tools/runTool'
 
 const MAX_TOOL_ROUNDS = 5
 
 export type Source = { type: string; id: string; label: string; path: string }
 
+export type Chart = { type: 'pie' | 'bar' | 'line'; title: string; labels: string[]; values: number[]; unit?: string }
+
 export type AskResult = {
   answer: string
   toolCalls: { name: string; args: unknown }[]
   sources: Source[]
+  charts: Chart[]
   usage: { promptTokens: number; completionTokens: number }
 }
 
@@ -24,6 +28,7 @@ export async function askAssistant(
   const tools = toolDefinitionsForModel()
   const toolCalls: AskResult['toolCalls'] = []
   const sources: Source[] = []
+  const charts: Chart[] = []
   const usage = { promptTokens: 0, completionTokens: 0 }
 
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
@@ -32,7 +37,7 @@ export async function askAssistant(
     usage.completionTokens += reply.usage?.completionTokens ?? 0
 
     // 1. The AI has its answer: we're done
-    if (reply.kind === 'answer') return { answer: reply.text, toolCalls, sources: dedupeSources(sources), usage }
+    if (reply.kind === 'answer') return { answer: reply.text, toolCalls, sources: dedupeSources(sources), charts, usage }
 
     // 2. Too many rounds: stop (protects against loops and cost)
     if (round === MAX_TOOL_ROUNDS) break
@@ -42,7 +47,10 @@ export async function askAssistant(
     for (const call of reply.calls) {
       toolCalls.push({ name: call.name, args: call.args })
       const result = await runTool(organizationId, call.name, call.args)
-      if (result.ok) collectSources(result.data, sources)
+      if (result.ok) {
+        collectSources(result.data, sources)
+        if (call.name === ToolName.ShowChart) collectChart(result.data, charts)
+      }
       messages.push({ role: 'tool', toolCallId: call.id, content: asData(result) })
     }
   }
@@ -51,6 +59,7 @@ export async function askAssistant(
     answer: "I couldn't find the answer in the allowed number of steps. Try a more specific question.",
     toolCalls,
     sources: dedupeSources(sources),
+    charts,
     usage,
   }
 }
@@ -79,6 +88,13 @@ function collectSources(value: unknown, acc: Source[], depth = 0) {
     if (key === 'source') continue
     collectSources(obj[key], acc, depth + 1)
   }
+}
+
+// show_chart's result is always { chart: { type, title, labels, values, unit? } } - see tools/showChart.ts.
+function collectChart(value: unknown, acc: Chart[]) {
+  if (value === null || typeof value !== 'object') return
+  const chart = (value as Record<string, unknown>).chart
+  if (chart && typeof chart === 'object') acc.push(chart as Chart)
 }
 
 function dedupeSources(sources: Source[]): Source[] {

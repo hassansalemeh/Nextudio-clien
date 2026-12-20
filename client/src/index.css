@@ -2942,6 +2942,23 @@ main {
   margin-top: var(--space-2);
 }
 
+.assistant-charts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.assistant-chart {
+  margin: 0;
+  max-width: 420px;
+}
+
+.assistant-chart h3 {
+  font-size: 0.95rem;
+  margin: 0 0 var(--space-1);
+}
+
 .assistant-sources {
   margin-top: var(--space-2);
   display: flex;

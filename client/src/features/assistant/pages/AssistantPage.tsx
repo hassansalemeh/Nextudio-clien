@@ -6,9 +6,10 @@ import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { askAssistant, fetchAssistantStatus, updateAssistantSettings, type ChatRole } from '../api'
+import AssistantChart, { type ChartSpec } from '../AssistantChart'
 
 type Source = { type: string; id: string; label: string; path: string }
-type ChatMessage = { role: ChatRole; content: string; sources?: Source[] }
+type ChatMessage = { role: ChatRole; content: string; sources?: Source[]; charts?: ChartSpec[] }
 type Status = { enabled: boolean; configured: boolean }
 
 const EXAMPLE_QUESTIONS = [
@@ -73,7 +74,7 @@ function AssistantPage() {
     askAssistant(trimmed, history, controller.signal)
       .then((res) => (res.ok ? res.json() : res.json().then((body) => Promise.reject(new Error(body?.error)))))
       .then((result) => {
-        setMessages((current) => [...current, { role: 'assistant', content: result.answer, sources: result.sources }])
+        setMessages((current) => [...current, { role: 'assistant', content: result.answer, sources: result.sources, charts: result.charts }])
       })
       .catch((err) => {
         setError(controller.signal.aborted ? 'This is taking longer than usual.' : getErrorMessage(err, 'Something went wrong.'))
@@ -220,6 +221,11 @@ function ChatBubble({ message }: { message: ChatMessage }) {
   return (
     <div className={`assistant-bubble assistant-bubble-${message.role}`}>
       <div className="assistant-bubble-text">{message.content}</div>
+      {!!message.charts?.length && (
+        <div className="assistant-charts">
+          {message.charts.map((chart, index) => <AssistantChart key={index} chart={chart} />)}
+        </div>
+      )}
       {message.role === 'assistant' && (
         <div className="assistant-bubble-actions">
           <button type="button" className="btn-sm btn-ghost" onClick={copy}>

@@ -472,6 +472,24 @@ async function main() {
       invoicesB.ok && invoicesB.data.rows.every((r) => r.client_name !== 'Acme Corp') && invoicesB.data.rows.some((r) => r.client_name === 'Beta Co'),
       JSON.stringify(invoicesB)
     )
+
+    // ======================================================================
+    // 3. Phase 2 tools: show_chart (echoes back a validated chart spec) and find_similar_projects
+    //    (keyword match against past PRICED projects only, area_sqm always null)
+    // ======================================================================
+    const chart = await tool('show_chart', { type: 'bar', title: 'Payments this month', labels: ['Acme Office'], values: [1500], unit: 'USD' })
+    record('show_chart: echoes back the validated chart spec', chart.ok && chart.data.chart.type === 'bar' && chart.data.chart.values[0] === 1500, JSON.stringify(chart))
+
+    const badChart = await tool('show_chart', { type: 'bar', title: 'Mismatched', labels: ['A', 'B'], values: [1] })
+    record('show_chart: rejects mismatched labels/values length', badChart.ok === false, JSON.stringify(badChart))
+
+    const similar = await tool('find_similar_projects', { description: 'New villa renovation' })
+    const similarRow = similar.ok ? similar.data.rows.find((r) => r.name === 'Acme Villa') : null
+    record(
+      'find_similar_projects: matches a priced past project by keyword, never a pending one, area_sqm always null',
+      similar.ok && Boolean(similarRow) && similarRow.fee === '50000.00' && similarRow.area_sqm === null && !similar.data.rows.some((r) => r.name === 'Acme Office'),
+      JSON.stringify(similar)
+    )
   } finally {
     await new Promise((resolve) => httpServer.close(resolve))
   }

@@ -12,4 +12,7 @@ export enum ToolName {
   GetSiteSpending = 'get_site_spending',
   ListSupplierBalances = 'list_supplier_balances',
   ListMissingReceipts = 'list_missing_receipts',
+  ShowChart = 'show_chart',
+  FindSimilarProjects = 'find_similar_projects',
+  SearchText = 'search_text',
 }

@@ -13,7 +13,7 @@ export function registerAssistantRoutes(app: Express) {
   app.post('/api/assistant/ask', allow(Role.Admin), validate({ body: askBody }), async (req, res) => {
     try {
       const result = await assistantService.ask(organizationIdOf(req), req.user!.id, req.body.question, req.body.history)
-      res.json({ answer: result.answer, toolCalls: result.toolCalls.map((call) => call.name), sources: result.sources, charts: [] })
+      res.json({ answer: result.answer, toolCalls: result.toolCalls.map((call) => call.name), sources: result.sources, charts: result.charts })
     } catch (err) {
       if (err instanceof RateLimitedError) return tooMany(res, err.retryAfterSeconds, err.message)
       if (err instanceof HttpError) return res.status(err.status).json({ error: err.message })

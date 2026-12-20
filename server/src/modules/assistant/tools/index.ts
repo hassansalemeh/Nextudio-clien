@@ -10,6 +10,8 @@ import { getMonthEndTool } from './getMonthEnd'
 import { getSiteSpendingTool } from './getSiteSpending'
 import { listSupplierBalancesTool } from './listSupplierBalances'
 import { listMissingReceiptsTool } from './listMissingReceipts'
+import { showChartTool } from './showChart'
+import { findSimilarProjectsTool } from './findSimilarProjects'
 import type { AssistantTool } from './types'
 
 // The ONLY tools the AI can use. Adding a tool = import it + add it here.
@@ -25,6 +27,8 @@ export const tools: AssistantTool[] = [
   getSiteSpendingTool,
   listSupplierBalancesTool,
   listMissingReceiptsTool,
+  showChartTool,
+  findSimilarProjectsTool,
 ]
 
 // The AI sends us a tool name as text. We look it up in OUR list.
