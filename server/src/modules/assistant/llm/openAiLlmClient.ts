@@ -27,7 +27,11 @@ export class OpenAiLlmClient implements LlmClient {
         type: 'function' as const,
         function: { name: tool.name, description: tool.description, parameters: tool.parameters as Record<string, unknown> },
       })),
-      temperature: 0, // same question, same answer: no creativity with company numbers
+      // No temperature override: some providers (confirmed against Anthropic's OpenAI-compatible
+      // endpoint with a recent Claude model) now reject an explicit temperature as deprecated for that
+      // model and refuse the whole request with a 400 - worse than the mild extra variance a fixed 0
+      // was meant to avoid. The system prompt's own rules (answer only from tool data, cite sources) do
+      // the real work of keeping answers grounded and consistent.
     })
 
     const message = response.choices[0]?.message
