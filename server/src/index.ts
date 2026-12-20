@@ -2,6 +2,7 @@ import 'dotenv/config'
 import { app } from './app'
 import { isProduction } from './middleware/security'
 import { startReminderScheduler } from './modules/reminders/reminders.scheduler'
+import { startAssistantAlertsScheduler } from './modules/assistant-alerts/assistant-alerts.scheduler'
 
 // The host (GoDaddy / Passenger) supplies the port in PORT; 4000 is only the local development default
 const port = process.env.PORT ?? 4000
@@ -20,3 +21,4 @@ app.listen(Number(port), () => {
 })
 
 startReminderScheduler()
+startAssistantAlertsScheduler()

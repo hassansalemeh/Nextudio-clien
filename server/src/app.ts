@@ -37,6 +37,7 @@ import { registerReminderRoutes } from './modules/reminders/reminders.routes'
 import { registerDocumentSignerRoutes } from './modules/signatures-and-stamps/document-signers.routes'
 import { registerOrganizationStampRoutes } from './modules/signatures-and-stamps/organization-stamps.routes'
 import { registerAssistantRoutes } from './modules/assistant/assistant.routes'
+import { registerAssistantAlertsRoutes } from './modules/assistant-alerts/assistant-alerts.routes'
 
 export const app = express()
 
@@ -96,6 +97,7 @@ registerReminderRoutes(app)
 registerDocumentSignerRoutes(app)
 registerOrganizationStampRoutes(app)
 registerAssistantRoutes(app)
+registerAssistantAlertsRoutes(app)
 
 // Deny by default: refuse to start if any /api route above has no allow(...) role check.
 assertEveryApiRouteDeclaresRoles(app)

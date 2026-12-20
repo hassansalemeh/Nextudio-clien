@@ -705,6 +705,22 @@ input[type='number'] {
   color: var(--color-danger);
 }
 
+.status-alert-high {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.status-alert-medium {
+  background: var(--color-surface-subtle);
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.status-alert-low {
+  background: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+}
+
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;

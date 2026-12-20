@@ -32,11 +32,13 @@ import { circleNavigate } from '../features/site-accounts/circleTransition'
 import AssignWorkPage from '../features/work-assignments/pages/AssignWorkPage'
 import TimeTrackingPage from '../features/time-tracking/pages/TimeTrackingPage'
 import AssistantPage from '../features/assistant/pages/AssistantPage'
+import AssistantAlertsPage from '../features/assistant-alerts/pages/AssistantAlertsPage'
 
 const NAV_SECTIONS = [
   { title: 'Overview', links: [
     { to: '/dashboard', label: 'Dashboard' },
     { to: '/assistant', label: 'Assistant' },
+    { to: '/assistant-alerts', label: 'Alerts' },
   ] },
   { title: 'Clients & Projects', links: [
     { to: '/clients', label: 'Clients' },
@@ -67,6 +69,7 @@ function App() {
   const [collapsedSections, setCollapsedSections] = useState<string[]>([])
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [dayOffPendingCount, setDayOffPendingCount] = useState<number | null>(null)
+  const [alertsCount, setAlertsCount] = useState<number | null>(null)
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -88,7 +91,11 @@ function App() {
   }
 
   const isEmployee = user.role === Role.Employee
-  const navCounts: Record<string, number | null> = { '/pending-work': pendingCount, '/day-off-requests': dayOffPendingCount }
+  const navCounts: Record<string, number | null> = {
+    '/pending-work': pendingCount,
+    '/day-off-requests': dayOffPendingCount,
+    '/assistant-alerts': alertsCount,
+  }
   const sections = isEmployee
     ? [{ title: 'My work', links: [
         { to: '/', label: 'My Work' },
@@ -193,6 +200,7 @@ function App() {
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
+          <Route path="/assistant-alerts" element={<AssistantAlertsPage onPendingCountChange={setAlertsCount} />} />
           <Route path="/clients" element={<ClientsPage />} />
           <Route path="/employees" element={<EmployeesPage />} />
           <Route path="/projects" element={<ProjectsPage />} />
