@@ -1,5 +1,6 @@
 import { apiDelete, apiFetch, apiGet, apiPost } from '../../shared/api/client'
 import type { BookKind, BookList, BookStatement, CaptureKind, CaptureMatch, CaptureSuggestion, CompanyMoney, MissingReceipt, DivisionOption, DivisionReceipts, SiteMoneyPage, Overview, ReceiptInput, SavedReceipt, Statement, SupplierList, SupplierOption, SearchResults, MonthEnd, ReceiptForm } from './types'
+import { photoForReader } from './photoForReader'
 
 // Turns a response into its JSON body, or throws the server's own message (falling back to `fallback`)
 async function readBody<T>(response: Response, fallback: string): Promise<T> {
@@ -156,12 +157,14 @@ export async function fetchMonthEnd(month: string): Promise<MonthEnd> {
 }
 
 // Add: reads a receipt photo or PDF and proposes who, how much, when and its number. Saves nothing.
+// A photo is first redrawn as a JPEG (see photoForReader): that is what lets iPhone photos be read.
 export async function readReceiptFile(file: File): Promise<ReceiptForm> {
+  const body = await photoForReader(file)
   const response = await apiFetch('/api/site-accounts/capture/read', {
     method: 'POST',
     // some phones give a photo no type at all; the server decides what the file is from its contents anyway
-    headers: { 'Content-Type': file.type || 'application/octet-stream' },
-    body: file,
+    headers: { 'Content-Type': body.type || 'application/octet-stream' },
+    body,
   })
   return readBody(response, 'Could not read the receipt.')
 }

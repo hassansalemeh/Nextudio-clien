@@ -15,6 +15,11 @@ export async function readReceiptFor(organizationId: string, file: Buffer) {
   // 2. what kind of file is it? (decided from the file itself, not from its name)
   const mediaType = detectReceiptMimeType(file)
   if (!mediaType) throw new HttpError(400, 'This file is not a photo or a PDF')
+  // the reader opens JPEG, PNG, GIF and WebP. The app redraws iPhone photos (HEIC) as JPEG before they
+  // get here; one that still arrives as HEIC came from a browser that could not open it.
+  if (mediaType === 'image/heic' || mediaType === 'image/heif') {
+    throw new HttpError(400, 'This photo is in the iPhone format (HEIC), which cannot be read from this device. Type the details.')
+  }
 
   // 3. the names this company already knows
   const clients = await prisma.clients.findMany({ where: { organization_id: org }, select: { name: true } })

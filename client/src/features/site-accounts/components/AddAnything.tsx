@@ -108,8 +108,10 @@ function AddAnything({ onClose, onSaved }: Props) {
       if (form.reference) setReference((typed) => typed || form.reference!)
       if (form.date && form.date <= today()) setDate(form.date)
       setReadNote(form.unsure.length > 0 ? `Filled from the photo. Please check: ${form.unsure.join(', ')}.` : 'Filled from the photo. Check it before you continue.')
-    } catch {
-      setReadNote('Could not read the receipt. Type the details.')
+    } catch (err) {
+      // the server's own words when it has some (for example: the reader is switched off, or the
+      // photo is in a format it cannot open)
+      setReadNote(err instanceof Error && err.message ? err.message : 'Could not read the receipt. Type the details.')
     } finally {
       setReading(false)
     }
