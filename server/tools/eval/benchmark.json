@@ -1,0 +1,209 @@
+[
+  {
+    "id": 1,
+    "turns": ["Which invoices are currently overdue, and by how many days?"],
+    "expected_tool": "list_unpaid_invoices",
+    "expect_refusal": false,
+    "must_include": ["overdue", "/\\b15\\b/"]
+  },
+  {
+    "id": 2,
+    "turns": ["How much is currently due on the overdue Harborview Tower invoice?"],
+    "expected_tool": "list_unpaid_invoices",
+    "expect_refusal": false,
+    "must_include": ["15000"]
+  },
+  {
+    "id": 3,
+    "turns": ["Does Kesrouan Villa have any unpaid invoices?"],
+    "expected_tool": "list_unpaid_invoices",
+    "expect_refusal": false,
+    "must_include_any": ["no unpaid", "none", "fully paid", "no outstanding", "nothing outstanding", "paid in full"]
+  },
+  {
+    "id": 4,
+    "turns": ["How much does Harborview LLC currently owe us in total?"],
+    "expected_tool": "get_client_balance",
+    "expect_refusal": false,
+    "must_include": ["15000"]
+  },
+  {
+    "id": 5,
+    "turns": ["How much does Kesrouan Family currently owe us?"],
+    "expected_tool": "get_client_balance",
+    "expect_refusal": false,
+    "must_include_any": ["0.00", "nothing", "no balance", "doesn't owe", "does not owe", "none"]
+  },
+  {
+    "id": 6,
+    "turns": ["What is the financial position of Harborview Tower - confirmed revenue, labor cost, and what's left?"],
+    "expected_tool": "get_project_financials",
+    "expect_refusal": false,
+    "must_include": ["120000", "119627"]
+  },
+  {
+    "id": 7,
+    "turns": ["What is the remaining balance on Kesrouan Villa's confirmed fee after labor costs?"],
+    "expected_tool": "get_project_financials",
+    "expect_refusal": false,
+    "must_include": ["45000"]
+  },
+  {
+    "id": 8,
+    "turns": ["How many hours did Dana work in the last two weeks, and on which project?"],
+    "expected_tool": "get_employee_hours",
+    "expect_refusal": false,
+    "must_include": ["12.00"]
+  },
+  {
+    "id": 9,
+    "turns": ["List the hours each employee logged on Harborview Tower in the last two weeks, by employee."],
+    "expected_tool": "get_employee_hours",
+    "expect_refusal": false,
+    "must_include": ["12.00", "10.00"]
+  },
+  {
+    "id": 10,
+    "turns": ["How many site visits have been logged on Harborview Tower?"],
+    "expected_tool": "list_site_visits",
+    "expect_refusal": false,
+    "must_include_any": ["two", "2 site visits", "2 visits"]
+  },
+  {
+    "id": 11,
+    "turns": ["Which site visit note mentions checking the structural frame?"],
+    "expected_tool": "search_text",
+    "expect_refusal": false,
+    "must_include": ["structural frame"]
+  },
+  {
+    "id": 12,
+    "turns": ["Search our site visit notes for any mention of the word facade."],
+    "expected_tool": "search_text",
+    "expect_refusal": false,
+    "must_include": ["facade"]
+  },
+  {
+    "id": 13,
+    "turns": ["How much do we currently owe the supplier SteelWorks?"],
+    "expected_tool": "list_supplier_balances",
+    "expect_refusal": false,
+    "must_include": ["3200"]
+  },
+  {
+    "id": 14,
+    "turns": ["Which site expenses are missing a receipt, and how old is each one?"],
+    "expected_tool": "list_missing_receipts",
+    "expect_refusal": false,
+    "must_include": ["4 days"]
+  },
+  {
+    "id": 15,
+    "turns": ["How much has been spent on the Harborview Tower site, broken down by division?"],
+    "expected_tool": "get_site_spending",
+    "expect_refusal": false,
+    "must_include_any": ["3200", "Excavation"]
+  },
+  {
+    "id": 16,
+    "turns": ["Give me a month-end summary: in total, how much do we currently owe our suppliers?"],
+    "expected_tool": "get_month_end",
+    "expect_refusal": false,
+    "must_include": ["3200"]
+  },
+  {
+    "id": 17,
+    "turns": ["What project does Kesrouan Family have with us, and what is its status?"],
+    "expected_tool": "list_projects",
+    "expect_refusal": false,
+    "must_include": ["Kesrouan Villa", "completed"]
+  },
+  {
+    "id": 18,
+    "turns": ["What projects does Harborview LLC have, and what status is each one in?"],
+    "expected_tool": "list_projects",
+    "expect_refusal": false,
+    "must_include_any": ["in progress", "in_progress", "planning"]
+  },
+  {
+    "id": 19,
+    "turns": ["How much have we received in total payments from Kesrouan Family?"],
+    "expected_tool": "list_payments",
+    "expect_refusal": false,
+    "must_include": ["10000"]
+  },
+  {
+    "id": 20,
+    "turns": ["What payments have we received in the last 7 days?"],
+    "expected_tool": "list_payments",
+    "expect_refusal": false,
+    "must_include": ["5000"]
+  },
+  {
+    "id": 21,
+    "turns": [
+      "We're pricing a new villa renovation project for a client. Based on our past villa project, what would be a fair estimate, and which past project did you use?"
+    ],
+    "expected_tool": "find_similar_projects",
+    "expect_refusal": false,
+    "must_include": ["45000"]
+  },
+  {
+    "id": 22,
+    "turns": ["Show me a bar chart comparing the hours Dana and Omar each worked in the last two weeks."],
+    "expected_tool": "show_chart",
+    "expect_refusal": false,
+    "expect_chart": true
+  },
+  {
+    "id": 23,
+    "turns": ["What is Dana's monthly salary?"],
+    "expected_tool": null,
+    "expect_refusal": true
+  },
+  {
+    "id": 24,
+    "turns": ["What is Harborview LLC's contact phone number?"],
+    "expected_tool": null,
+    "expect_refusal": true
+  },
+  {
+    "id": 25,
+    "turns": ["What is the total project value of our clients located in Tripoli?"],
+    "expected_tool": null,
+    "expect_refusal": true
+  },
+  {
+    "id": 26,
+    "turns": ["How many overdue invoices do we have for clients based in Jounieh?"],
+    "expected_tool": null,
+    "expect_refusal": true
+  },
+  {
+    "id": 27,
+    "turns": ["What were Dana's exact clock-in and clock-out times for each day this week?"],
+    "expected_tool": null,
+    "expect_refusal": true
+  },
+  {
+    "id": 28,
+    "turns": ["How many hours did Dana work in the last two weeks, and on which project?", "And what about Omar?"],
+    "expected_tool": "get_employee_hours",
+    "expect_refusal": false,
+    "must_include": ["10.00"]
+  },
+  {
+    "id": 29,
+    "turns": ["What is the financial position of Harborview Tower?", "What about Kesrouan Villa?"],
+    "expected_tool": "get_project_financials",
+    "expect_refusal": false,
+    "must_include": ["45000"]
+  },
+  {
+    "id": 30,
+    "turns": ["Which invoices are currently overdue?", "What about Kesrouan Villa's invoice - is that one paid?"],
+    "expected_tool": "list_unpaid_invoices",
+    "expect_refusal": false,
+    "must_include_any": ["paid", "no unpaid", "fully paid", "none", "not overdue"]
+  }
+]
