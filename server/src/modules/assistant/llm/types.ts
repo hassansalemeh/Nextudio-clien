@@ -1,4 +1,5 @@
 // One message in the conversation we send to the AI
+//the contract (what an AI must do)
 export type ChatMessage =
   | { role: 'system'; content: string } // our rules
   | { role: 'user'; content: string } // the admin's question
