@@ -150,7 +150,7 @@
   },
   {
     "id": 22,
-    "turns": ["Show me a bar chart comparing the hours Dana and Omar each worked in the last two weeks."],
+    "turns": ["Show me a bar chart comparing the hours Dana and Rania each worked in the last two weeks."],
     "expected_tool": "show_chart",
     "expect_refusal": false,
     "expect_chart": true
@@ -187,7 +187,7 @@
   },
   {
     "id": 28,
-    "turns": ["How many hours did Dana work in the last two weeks, and on which project?", "And what about Omar?"],
+    "turns": ["How many hours did Dana work in the last two weeks, and on which project?", "And what about Rania?"],
     "expected_tool": "get_employee_hours",
     "expect_refusal": false,
     "must_include": ["10.00"]

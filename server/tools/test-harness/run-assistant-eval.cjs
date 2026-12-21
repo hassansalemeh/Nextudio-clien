@@ -14,6 +14,7 @@
 const fs = require('fs')
 const path = require('path')
 const { execSync } = require('child_process')
+const { seedDemoData } = require('./lib/demo-data.cjs')
 
 const SERVER_DIR = path.resolve(__dirname, '..', '..')
 const REPO_ROOT = path.resolve(SERVER_DIR, '..')
@@ -155,73 +156,18 @@ async function main() {
   })
   const baseUrl = `http://localhost:${httpServer.address().port}`
 
-  const today = new Date().toISOString().slice(0, 10)
-  function daysAgo(n) {
-    return new Date(Date.now() - n * 86400000).toISOString().slice(0, 10)
-  }
-
   const results = []
 
   try {
     const admin = makeClient(baseUrl)
     await admin.login(ADMIN_EMAIL, ADMIN_PASSWORD)
 
-    // ---- SAME "Demo Studio" seed as run-assistant-live-check.cjs, so the benchmark's reference
-    // answers (which were taken from that script's own live run) stay accurate here too. ----
-    const harborview = await admin.post('/api/clients', { name: 'Harborview LLC', contact_name: 'Rana Harborview', email: 'rana@harborview.test', phone: '+961-1-444555', address: 'Beirut' })
-    const harborviewId = harborview.json.id
-    const kesrouan = await admin.post('/api/clients', { name: 'Kesrouan Family', contact_name: 'Jad Kesrouan', email: 'jad@kesrouan.test', phone: '+961-9-555666', address: 'Kesrouan' })
-    const kesrouanId = kesrouan.json.id
-
-    const tower = await admin.post('/api/projects', { client_id: harborviewId, name: 'Harborview Tower', status: 'in_progress', fee_status: 'confirmed', total_fee: 120000 })
-    const towerId = tower.json.id
-    await admin.post('/api/projects', { client_id: harborviewId, name: 'Harborview Interior Fitout', status: 'planning', fee_status: 'pending' })
-    const villa = await admin.post('/api/projects', { client_id: kesrouanId, name: 'Kesrouan Villa', status: 'completed', fee_status: 'confirmed', total_fee: 45000 })
-    const villaId = villa.json.id
-
-    await admin.post('/api/invoices', {
-      invoice_type: 'client_funds', client_id: harborviewId, project_id: towerId,
-      invoice_date: daysAgo(45), due_date: daysAgo(15),
-      items: [{ name: 'Structural materials', quantity: 1, unit: 'ls', unit_price: 15000 }],
-    })
-    await admin.post('/api/payments', { project_id: towerId, payment_date: daysAgo(3), amount: 5000, reason: 'Second installment' })
-
-    const villaInvoice = await admin.post('/api/invoices', {
-      invoice_type: 'client_funds', client_id: kesrouanId, project_id: villaId,
-      invoice_date: daysAgo(60), due_date: daysAgo(30),
-      items: [{ name: 'Finishing works', quantity: 1, unit: 'ls', unit_price: 10000 }],
-    })
-    await admin.post('/api/payments', { project_id: villaId, invoice_id: villaInvoice.json.id, payment_date: daysAgo(28), amount: 10000, reason: 'Final payment' })
-
-    const dana = await admin.post('/api/employees', { full_name: 'Dana Draftsperson', position: 'Architect', monthly_salary: 2800, contact_email: 'dana@demo.test' })
-    const danaId = dana.json.id
-    const omar = await admin.post('/api/employees', { full_name: 'Omar Engineer', position: 'Structural Engineer', monthly_salary: 3200, contact_email: 'omar@demo.test' })
-    const omarId = omar.json.id
-    await admin.post(`/api/projects/${towerId}/assignments`, { employee_id: danaId })
-    await admin.post(`/api/projects/${towerId}/assignments`, { employee_id: omarId })
-    await admin.post('/api/work-assignments', { project_id: towerId, employee_id: danaId, start_date: daysAgo(14), end_date: today, description: 'Tower drawings' })
-    await admin.post('/api/work-assignments', { project_id: towerId, employee_id: omarId, start_date: daysAgo(14), end_date: today, description: 'Tower structural review' })
-    for (const d of [10, 7, 3]) {
-      const date = daysAgo(d)
-      await admin.post('/api/time/manual', { employee_id: danaId, project_id: towerId, date, start: `${date}T09:00:00.000Z`, end: `${date}T13:00:00.000Z`, day_start: `${date}T00:00:00.000Z`, day_end: `${date}T23:59:59.999Z`, description: 'Drawings' })
-    }
-    for (const d of [9, 2]) {
-      const date = daysAgo(d)
-      await admin.post('/api/time/manual', { employee_id: omarId, project_id: towerId, date, start: `${date}T10:00:00.000Z`, end: `${date}T15:00:00.000Z`, day_start: `${date}T00:00:00.000Z`, day_end: `${date}T23:59:59.999Z`, description: 'Structural review' })
-    }
-
+    // SAME "Demo Studio" seed as run-assistant-live-check.cjs / run-assistant-demo.cjs, so the
+    // benchmark's reference answers stay accurate here too (see tools/test-harness/lib/demo-data.cjs).
     const memberLookup = await db.query('select id from organization_members where organization_id = $1 and user_id = $2', [orgId, adminUser.rows[0].id])
     const adminMemberId = String(memberLookup.rows[0].id)
-    await admin.post('/api/site-visits', { member_id: adminMemberId, project_id: towerId, visit_date: daysAgo(6), start_time: '09:00', end_time: '10:30', note: 'Checked the structural frame' })
-    await admin.post('/api/site-visits', { member_id: adminMemberId, project_id: towerId, visit_date: daysAgo(1), start_time: '14:00', end_time: '15:00', note: 'Checked progress on the facade' })
-
-    await admin.post('/api/site-accounts/sites', { project_id: towerId })
-    const divisionRow = await db.query('select id from site_divisions where organization_id = $1 order by id limit 1', [orgId])
-    const divisionId = String(divisionRow.rows[0].id)
-    const steelworks = await admin.post('/api/site-accounts/suppliers', { name: 'SteelWorks', trade: 'Steel', phone: '70-111222' })
-    await admin.post('/api/site-accounts/expenses', { project_id: towerId, division_id: divisionId, supplier_id: steelworks.json.id, payment: 'later', amount: 3200, expense_date: daysAgo(4), reference: 'INV-884', note: 'Steel beams' })
-
-    console.log('seeded "Demo Studio" (same data as run-assistant-live-check.cjs)\n')
+    const seeded = await seedDemoData(admin, db, { orgId, adminMemberId })
+    console.log(`seeded "Demo Studio": ${seeded.summary}\n`)
 
     // ======================================================================
     // Run the benchmark against the REAL model

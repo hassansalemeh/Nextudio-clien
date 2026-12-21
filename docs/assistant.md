@@ -4,6 +4,35 @@ Written as the design section of the FYP report: architecture, tool calling, rou
 minimisation, opt-in, logs, alerts, confirmed actions, and the provider options. All code referenced
 is on branch `AI-01-claude-draft`.
 
+## How to try it
+
+A self-contained demo: a real server, a real browser UI, an in-memory database seeded with a fictional
+"Demo Studio" company, and (if `server/ai-test.env` is filled in) the real model behind the chat - never
+`server/.env`, never the real company's data.
+
+**Terminal 1** (from the repo root):
+
+```bash
+node server/tools/test-harness/run-assistant-demo.cjs
+```
+
+This builds the server, starts an in-memory PGlite database, applies every migration, seeds it with
+~8 clients, 12 projects, invoices, employees with hours, site visits and three Site Accounts sites (see
+`server/tools/test-harness/lib/demo-data.cjs` - the same data the live check and the evaluation harness
+use), turns the assistant and Site Accounts on for that company, and boots the real server on port 4000.
+It prints a demo admin email and password and keeps running until you press Ctrl+C.
+
+**Terminal 2:**
+
+```bash
+cd client && npm run dev
+```
+
+Then open **http://localhost:5173**, log in with the printed credentials, and open the **Assistant**
+page from the sidebar to chat with it - or use the rest of the app as that admin to see the seeded
+clients, projects, invoices and the Alerts page (one alert is seeded to fire immediately: a project past
+its own end date).
+
 ## 1. Goal
 
 A conversational assistant that is the primary interface to the CRM's own data: it answers from the
@@ -191,10 +220,10 @@ Switching provider is a `.env` change only; nothing in the assistant code is pro
 - **`area_sqm`** is not tracked on `projects` at all. `find_similar_projects` always returns
   `area_sqm: null` and the system prompt forbids computing a fee-per-sqm figure from it — documented,
   not silently wrong.
-- **`projects.end_date`** (added for the alerts detector, §8) is not exposed anywhere in the Projects
-  feature's own UI/routes yet — nothing sets it outside this branch's own test, which sets it directly.
-  A later change to the Projects feature would need to add it to the project form for
-  `project_past_end_date` to ever fire on a real project.
+- **`projects.end_date`** (added for the alerts detector, §8) is now exposed as an optional field on the
+  project create/edit form and API, so `project_past_end_date` can fire on a real project, not just a
+  seeded one — it is not, however, surfaced to any assistant tool (`list_projects` still returns only
+  `start_date`); the AI learns about a project being overdue only through the Alerts page, not by asking.
 - **`search_text`** uses PostgreSQL full-text search (`to_tsvector`/`plainto_tsquery`/`ts_rank`), not
   embeddings. Good enough for exact/near-exact keyword matches; semantic search (synonyms, paraphrase)
   is future work.
