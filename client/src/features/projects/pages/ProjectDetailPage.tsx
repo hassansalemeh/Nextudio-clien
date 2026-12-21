@@ -85,6 +85,9 @@ function ProjectDetailPage() {
           Start Date: <strong>{project.start_date || '—'}</strong>
         </p>
         <p>
+          End Date: <strong>{project.end_date || '—'}</strong>
+        </p>
+        <p>
           Status:{' '}
           <span className={`status-badge status-${project.status}`}>
             {STATUS_LABELS[project.status] ?? project.status}

@@ -18,13 +18,13 @@ export async function listActiveProjectNames(organizationId: string) {
 }
 
 export async function createProject(organizationId: string, input: ProjectInput) {
-  const { client_id, name, description, start_date, status, fee_status, total_fee } = input
+  const { client_id, name, description, start_date, end_date, status, fee_status, total_fee } = input
 
   const client_name = await projectsRepository.selectClientName(organizationId, client_id)
   if (client_name === null) throw new HttpError(400, 'Client does not exist')
 
   const project = await projectsRepository.insertProject(organizationId, {
-    client_id, name, description, total_fee, fee_status, start_date, status,
+    client_id, name, description, total_fee, fee_status, start_date, end_date, status,
   })
   return { ...project, client_name }
 }
@@ -109,13 +109,13 @@ export async function getProjectDetail(organizationId: string, projectId: string
 }
 
 export async function updateProjectById(organizationId: string, projectId: string, input: ProjectInput) {
-  const { client_id, name, description, start_date, status, fee_status, total_fee } = input
+  const { client_id, name, description, start_date, end_date, status, fee_status, total_fee } = input
 
   const clientName = await projectsRepository.selectClientName(organizationId, client_id)
   if (clientName === null) throw new HttpError(400, 'Client does not exist')
 
   const project = await projectsRepository.updateProject(organizationId, projectId, {
-    client_id, name, description, total_fee, fee_status, start_date, status,
+    client_id, name, description, total_fee, fee_status, start_date, end_date, status,
   })
   if (!project) throw new HttpError(404, 'Project not found')
 

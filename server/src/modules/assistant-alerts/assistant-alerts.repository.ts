@@ -30,8 +30,8 @@ export async function selectOrganizationIds(): Promise<{ id: string; name: strin
   return result.rows
 }
 
-// Projects whose target end date has passed and that aren't already completed or cancelled - projects
-// has no UI to set end_date yet (see the migration), so this only ever fires once something sets it.
+// Projects whose target end date has passed and that aren't already completed or cancelled. end_date is
+// set from the project create/edit form (optional) - this only ever fires once an admin sets it.
 export async function selectProjectsPastEndDate(organizationId: string, today: string): Promise<{ id: string; name: string; end_date: string }[]> {
   const result = await pool.query(
     `SELECT id::text, name, to_char(end_date, 'YYYY-MM-DD') AS end_date

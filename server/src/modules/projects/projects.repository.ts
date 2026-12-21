@@ -33,6 +33,7 @@ const PROJECT_LIST_SELECT = {
   fee_status: true,
   source_estimate_id: true,
   start_date: true,
+  end_date: true,
   status: true,
   clients_projects_client_idToclients: { select: { name: true } },
 } satisfies Prisma.projectsSelect
@@ -49,6 +50,7 @@ function mapProjectRow(row: Prisma.projectsGetPayload<{ select: typeof PROJECT_L
     fee_status: row.fee_status,
     source_estimate_id: bigintOrNull(row.source_estimate_id),
     start_date: dateOnly(row.start_date),
+    end_date: dateOnly(row.end_date),
     status: row.status,
   }
 }
@@ -81,15 +83,16 @@ export async function insertProject(
     total_fee: number | null
     fee_status: string
     start_date: string | null
+    end_date: string | null
     status: string
   }
 ) {
   const result = await pool.query(
-    `INSERT INTO projects (organization_id, client_id, name, description, total_fee, fee_status, start_date, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `INSERT INTO projects (organization_id, client_id, name, description, total_fee, fee_status, start_date, end_date, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      RETURNING id, client_id, name, description, total_fee, fee_status,
-               to_char(start_date, 'YYYY-MM-DD') AS start_date, status, created_at`,
-    [organizationId, data.client_id, data.name, data.description, data.total_fee, data.fee_status, data.start_date, data.status]
+               to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date, status, created_at`,
+    [organizationId, data.client_id, data.name, data.description, data.total_fee, data.fee_status, data.start_date, data.end_date, data.status]
   )
   return result.rows[0]
 }
@@ -174,16 +177,17 @@ export async function updateProject(
     total_fee: number | null
     fee_status: string
     start_date: string | null
+    end_date: string | null
     status: string
   }
 ) {
   const result = await pool.query(
     `UPDATE projects SET client_id = $3, name = $4, description = $5, total_fee = $6, fee_status = $7,
-                          start_date = $8, status = $9
+                          start_date = $8, end_date = $9, status = $10
      WHERE id = $1 AND organization_id = $2
      RETURNING id, client_id, name, description, total_fee, fee_status,
-               to_char(start_date, 'YYYY-MM-DD') AS start_date, status, created_at`,
-    [projectId, organizationId, data.client_id, data.name, data.description, data.total_fee, data.fee_status, data.start_date, data.status]
+               to_char(start_date, 'YYYY-MM-DD') AS start_date, to_char(end_date, 'YYYY-MM-DD') AS end_date, status, created_at`,
+    [projectId, organizationId, data.client_id, data.name, data.description, data.total_fee, data.fee_status, data.start_date, data.end_date, data.status]
   )
   return result.rows[0] ?? null
 }

@@ -27,6 +27,7 @@ function ProjectsPage() {
   const [totalFee, setTotalFee] = useState('')
   const [feeStatus, setFeeStatus] = useState('pending')
   const [startDate, setStartDate] = useState('')
+  const [endDate, setEndDate] = useState('')
   const [status, setStatus] = useState('planning')
   const [formOpen, setFormOpen] = useState(false)
   const [creatingClient, setCreatingClient] = useState(false)
@@ -39,6 +40,7 @@ function ProjectsPage() {
     total_fee: '',
     fee_status: 'pending',
     start_date: '',
+    end_date: '',
     status: 'planning',
   })
   const [editError, setEditError] = useState('')
@@ -89,6 +91,7 @@ function ProjectsPage() {
         total_fee: totalFee === '' ? null : Number(totalFee),
         fee_status: feeStatus,
         start_date: startDate || null,
+        end_date: endDate || null,
         status,
       })
       setProjects((previousProjects) => [newProject, ...previousProjects])
@@ -99,6 +102,7 @@ function ProjectsPage() {
       setTotalFee('')
       setFeeStatus('pending')
       setStartDate('')
+      setEndDate('')
       setStatus('planning')
       setFormOpen(false)
       toast.success('Project added.')
@@ -119,6 +123,7 @@ function ProjectsPage() {
       total_fee: project.total_fee ?? '',
       fee_status: project.fee_status,
       start_date: project.start_date ?? '',
+      end_date: project.end_date ?? '',
       status: project.status,
     })
   }
@@ -151,7 +156,7 @@ function ProjectsPage() {
 
     setSaving(true)
     try {
-      const updated = await updateProject(editingId!, { ...edit, total_fee: hasFee ? fee : null, start_date: edit.start_date || null })
+      const updated = await updateProject(editingId!, { ...edit, total_fee: hasFee ? fee : null, start_date: edit.start_date || null, end_date: edit.end_date || null })
       setProjects((previous) => previous.map((project) => (project.id === updated.id ? { ...project, ...updated } : project)))
       setEditingId(null)
       toast.success('Project updated.')
@@ -189,6 +194,8 @@ function ProjectsPage() {
         setFeeStatus={setFeeStatus}
         startDate={startDate}
         setStartDate={setStartDate}
+        endDate={endDate}
+        setEndDate={setEndDate}
         status={status}
         setStatus={setStatus}
         error={error}

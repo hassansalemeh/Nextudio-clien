@@ -14,6 +14,7 @@ export const projectBody = z
     name: text('name'),
     description: optionalText('description', { max: 5000 }),
     start_date: optionalIsoDate('start_date'),
+    end_date: optionalIsoDate('end_date'),
     status: z.enum(PROJECT_STATUSES, { error: `status must be one of: ${PROJECT_STATUSES.join(', ')}` }),
     fee_status: z.enum(FEE_STATUSES, { error: 'fee_status must be pending or confirmed' }).optional().default('pending'),
     total_fee: optionalMoney('total_fee'),
@@ -21,5 +22,8 @@ export const projectBody = z
   .superRefine((data, ctx) => {
     if (data.fee_status === 'confirmed' && data.total_fee === null) {
       ctx.addIssue({ code: 'custom', message: 'total_fee is required when the fee is confirmed', path: ['total_fee'] })
+    }
+    if (data.start_date && data.end_date && data.end_date < data.start_date) {
+      ctx.addIssue({ code: 'custom', message: 'end_date cannot be before start_date', path: ['end_date'] })
     }
   })

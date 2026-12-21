@@ -18,6 +18,7 @@ export type ProjectEdit = {
   total_fee: string
   fee_status: string
   start_date: string
+  end_date: string
   status: string
 }
 
@@ -67,6 +68,7 @@ function ProjectsTable({
               <th className="num">Total Fee</th>
               <th>Fee Status</th>
               <th>Start Date</th>
+              <th>End Date</th>
               <th>Status</th>
               <th></th>
             </tr>
@@ -85,6 +87,7 @@ function ProjectsTable({
                   </span>
                 </td>
                 <td data-label="Start Date">{project.start_date || '—'}</td>
+                <td data-label="End Date">{project.end_date || '—'}</td>
                 <td data-label="Status">
                   <span className={`status-badge status-${project.status}`}>
                     {STATUS_LABELS[project.status] ?? project.status}
@@ -101,7 +104,7 @@ function ProjectsTable({
               </tr>,
               editingId === project.id && (
                 <tr key={`${project.id}-edit`}>
-                  <td colSpan={7}>
+                  <td colSpan={8}>
                     <div className="form-grid">
                       <label className="form-field">
                         Client
@@ -151,6 +154,10 @@ function ProjectsTable({
                       <label className="form-field">
                         Start Date
                         <input type="date" value={edit.start_date} onChange={(e) => setEdit({ ...edit, start_date: e.target.value })} />
+                      </label>
+                      <label className="form-field">
+                        End Date
+                        <input type="date" value={edit.end_date} onChange={(e) => setEdit({ ...edit, end_date: e.target.value })} min={edit.start_date || undefined} />
                       </label>
                       <label className="form-field">
                         Status

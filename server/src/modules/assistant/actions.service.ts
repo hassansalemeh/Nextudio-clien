@@ -21,6 +21,7 @@ async function applyUpdateProjectStatus(organizationId: string, args: { project_
     name: project.name,
     description: project.description,
     start_date: project.start_date,
+    end_date: project.end_date,
     status: args.status as projectsService.ProjectInput['status'],
     fee_status: project.fee_status as projectsService.ProjectInput['fee_status'],
     total_fee: project.total_fee === null ? null : Number(project.total_fee),

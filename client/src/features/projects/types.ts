@@ -7,6 +7,7 @@ export type Project = {
   total_fee: string | null
   fee_status: string
   start_date: string | null
+  end_date: string | null
   status: string
   created_at: string
 }
@@ -28,6 +29,7 @@ export type ProjectDetails = {
     total_fee: string | null
     fee_status: string
     start_date: string | null
+    end_date: string | null
     status: string
   }
   employees: {

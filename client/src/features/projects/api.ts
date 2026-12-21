@@ -24,6 +24,7 @@ export type ProjectInput = {
   total_fee: number | null
   fee_status: string
   start_date: string | null
+  end_date: string | null
   status: string
 }
 

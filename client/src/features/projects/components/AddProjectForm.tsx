@@ -17,6 +17,8 @@ type Props = {
   setFeeStatus: (value: string) => void
   startDate: string
   setStartDate: (value: string) => void
+  endDate: string
+  setEndDate: (value: string) => void
   status: string
   setStatus: (value: string) => void
   error: string
@@ -39,6 +41,8 @@ function AddProjectForm({
   setFeeStatus,
   startDate,
   setStartDate,
+  endDate,
+  setEndDate,
   status,
   setStatus,
   error,
@@ -102,6 +106,10 @@ function AddProjectForm({
           <label className="form-field">
             Start Date
             <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+          </label>
+          <label className="form-field">
+            End Date
+            <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} min={startDate || undefined} />
           </label>
           <label className="form-field">
             Status
