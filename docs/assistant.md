@@ -239,13 +239,21 @@ Switching provider is a `.env` change only; nothing in the assistant code is pro
 
 - **Unit/integration harnesses** (FakeLlmClient + PGlite, no real model, no real database):
   `run-assistant-loop-test.cjs`, `run-assistant-route-test.cjs`, `run-assistant-alerts-test.cjs`,
-  `run-isolation-tests.cjs`, `run-site-accounts-test.cjs` — all pass. (`run-site-accounts-test.cjs` has
-  one pre-existing, unrelated flake tied to the wall-clock hour around the Asia/Beirut midnight
-  boundary — see the Phase 5 commit message; nothing in this branch touches that module.)
+  `run-isolation-tests.cjs`, `run-validation-tests.cjs` — all pass, rerun against the richer demo data
+  (items 1–4 above). `run-validation-tests.cjs` has two pre-existing, unrelated failures — `POST
+  /api/site-accounts/capture/read` and `POST /api/assistant-alerts/:alertId/dismiss` return 403/404
+  instead of 400 on a malformed body, because both check ownership/existence before Zod validates the
+  body shape — present before this branch's work and untouched by it. (`run-site-accounts-test.cjs`
+  separately has one pre-existing, unrelated flake tied to the wall-clock hour around the Asia/Beirut
+  midnight boundary — see the Phase 5 commit message; nothing in this branch touches that module.)
 - **Live check** (`docs/assistant-live-check.txt`, real Anthropic model via `server/ai-test.env`, PGlite
-  with seeded demo data): 11 questions, all answered correctly and grounded, including one correct
-  "I don't have enough information" refusal, one follow-up, a real chart, and a self-correction after
-  `search_text` found something an earlier turn had missed.
-- **Evaluation harness** (`docs/assistant-eval-results.md`, 30 benchmark questions, real model):
-  **100% answer accuracy (25/25)**, **100% correct-refusal rate (5/5)**, **0% over-refusal**,
-  **100% tool-routing accuracy (25/25)**, average latency 3.1s, max 10.2s.
+  with the richer seeded demo data): 15 questions, all answered correctly and grounded, including the
+  Tripoli refusal, the Dana/Rania follow-up, a real chart, and four questions exercising the richer data
+  (a partly-paid invoice with its currency, an on-hold project, a second Site Accounts site, and supplier
+  balances across all 5 suppliers).
+- **Evaluation harness** (`docs/assistant-eval-results.md`, 30 benchmark questions, real model): last
+  measured at 100% answer accuracy (25/25), 100% correct-refusal rate (5/5), 0% over-refusal, 100%
+  tool-routing accuracy (25/25) — **not rerun** after items 1–4 (the benchmark's core entities and figures
+  are unchanged; only the employee it called "Omar" was renamed to Rania in `benchmark.json`, to match
+  the richer demo data's neutral-names rule). Re-run it with `node
+  server/tools/test-harness/run-assistant-eval.cjs` once new questions have been added.

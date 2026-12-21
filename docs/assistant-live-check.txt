@@ -1,158 +1,197 @@
 building server...
-applied 59 migrations to the in-memory database
+applied 61 migrations to the in-memory database
 seeded "Demo Studio" with an admin login
-seeded demo data: 2 clients, 3 projects, 2 invoices, 2 employees with hours, 2 site visits, 1 site with 1 supplier and 1 expense
+seeded "Demo Studio": 8 clients, 12 projects (commercial, interior fit-out, apartments, villas/residences), 5 invoices (1 overdue+unpaid, 1 overdue+partly-paid, 1 paid, 1 paid-in-full, 1 pending), 4 employees with hours, 4 site visits, 3 Site Accounts sites with 5 suppliers and 5 expenses
 
 model: claude-sonnet-5-5
 
 ---- Q1: Which invoices are currently overdue, and by how many days? ----
-A: One invoice is currently overdue:
+A: Three invoices are overdue:
 
-| Invoice | Client | Project | Due date | Amount due | Days overdue |
-|---|---|---|---|---|---|
-| NEX-CF-0001 | Harborview LLC | Harborview Tower | 2026-12-05 | 15,000 USD | 15 |
+| Invoice | Client / Project | Due date | Days overdue | Amount due |
+|---|---|---|---|---|
+| DEM-CF-0001 | Harborview LLC / Harborview Tower | 2026-12-06 | 15 | 15,000 USD (unpaid) |
+| DEM-CF-0003 | Zahle Holdings / Zahle Residences | 2026-12-11 | 10 | 12,000 USD of 20,000 USD total (partially paid) |
+| DEM-CF-0005 | Baabda Investors / Baabda Commercial Plaza | 2026-12-16 | 5 | 9,000 USD (unpaid) |
 
-It was issued on 2026-11-05 and has had no payment so far (status: unpaid). It is the only unpaid invoice in the CRM.
+The total overdue is 36,000 USD.
 
-Source: invoice NEX-CF-0001 (/invoices/1)
+Sources: invoices DEM-CF-0001 (/invoices/1), DEM-CF-0003 (/invoices/3), DEM-CF-0005 (/invoices/5).
 tool calls: list_unpaid_invoices
-sources: NEX-CF-0001
-tokens: prompt=7014 completion=210 · 2188ms
+sources: DEM-CF-0001, DEM-CF-0003, DEM-CF-0005
+tokens: prompt=8573 completion=345 · 2760ms
 
 ---- Q2: What is the financial position of the Harborview Tower project? ----
-A: **Harborview Tower** (in progress, client: Harborview LLC)
+A: **Harborview Tower** (client: Harborview LLC, status: in progress)
 
 | Item | Amount |
 |---|---|
-| Total fee | 120,000 |
-| Confirmed revenue | 120,000 |
-| Labor cost | 372.73 |
-| **Remaining** | **119,627.27** |
+| Confirmed revenue (fee confirmed) | 120,000 USD |
+| Labor cost | 372.73 USD |
+| Remaining | 119,627.27 USD |
 
-The fee status is confirmed. The tools don't state a currency for these figures. The earlier invoice for this project was in USD. This view also doesn't show how much has been paid so far. The only unpaid invoice I found for this project is NEX-CF-0001, for 15,000 USD.
+"Remaining" is confirmed revenue minus labor cost. The tool doesn't say whether it also accounts for payments received or other costs.
 
-Source: project Harborview Tower (/projects/1)
+Source: project Harborview Tower (/projects/1).
 tool calls: list_projects, get_project_financials
-sources: Kesrouan Villa, Harborview Interior Fitout, Harborview Tower
-tokens: prompt=11623 completion=334 · 3325ms
+sources: Broumana Retreat House, Aley Hillside Residence, Baabda Commercial Plaza, Achrafieh Residential Tower, Achrafieh Office Fitout, Byblos Family Home, Zahle Boutique Offices, Zahle Residences, Kesrouan Office Annex, Kesrouan Villa, Harborview Interior Fitout, Harborview Tower
+tokens: prompt=15722 completion=288 · 37119ms
 
 ---- Q3: How many hours did Dana work in the last two weeks, and on which project? ----
-A: Dana Draftsperson worked **12 hours** on **Harborview Tower** in the last two weeks (2026-12-06 to 2026-12-20).
+A: Dana Draftsperson worked **12 hours** on **Harborview Tower** in the last two weeks (2026-12-07 to 2026-12-21). No other projects appear for Dana in that period.
 
-Source: project Harborview Tower (/projects/1)
+Source: project Harborview Tower (/projects/1).
 tool calls: get_employee_hours
-sources: Harborview Tower
-tokens: prompt=7922 completion=187 · 2658ms
+sources: Harborview Tower, Zahle Residences, Achrafieh Office Fitout
+tokens: prompt=9509 completion=235 · 2368ms
 
----- Q4: And what about Omar? ----
-A: Omar Engineer worked **10 hours** on **Harborview Tower** in the last two weeks (2026-12-06 to 2026-12-20).
+---- Q4: And what about Rania? ----
+A: Rania Sarkis worked **10 hours** on **Harborview Tower** in the last two weeks (2026-12-07 to 2026-12-21). No other projects appear for her in that period.
 
-Source: project Harborview Tower (/projects/1)
+Source: project Harborview Tower (/projects/1).
 tool calls: get_employee_hours
-sources: Harborview Tower
-tokens: prompt=8084 completion=152 · 1662ms
+sources: Harborview Tower, Zahle Residences, Achrafieh Office Fitout
+tokens: prompt=9699 completion=221 · 1922ms
 
 ---- Q5: How much do we currently owe SteelWorks? ----
-A: We currently owe **SteelWorks** (steel supplier) **3,200.00**.
+A: We currently owe **SteelWorks** (steel) **3,200.00 USD**. They have billed 3,200.00 USD and we have paid 0.00 USD so far.
 
-| Billed | Paid | Owed |
-|---|---|---|
-| 3,200.00 | 0.00 | 3,200.00 |
+This is also the total owed to all suppliers. Every other supplier is fully paid.
 
-The tool doesn't state a currency for these figures. SteelWorks is the only supplier listed.
-
-Source: supplier SteelWorks (/site-accounts)
+Source: supplier SteelWorks (/site-accounts).
 tool calls: list_supplier_balances
-sources: SteelWorks
-tokens: prompt=8161 completion=160 · 1802ms
+sources: SteelWorks, AquaPlumb, Bright Electric, Concrete Plus, Tile Masters
+tokens: prompt=10030 completion=137 · 1688ms
 
 ---- Q6: Which site expenses are missing a receipt? ----
-A: One site expense is missing a receipt:
+A: Five site expenses have no receipt filed. Together they come to 14,400 USD.
 
-| Date | Supplier | Amount | Site / division | Age |
+| Date | Supplier | Site · Division | Amount | Days old |
 |---|---|---|---|---|
-| 2026-12-16 | SteelWorks | 3,200.00 | Harborview Tower · Excavation | 4 days |
+| 2026-12-10 | AquaPlumb | Broumana Retreat House · Plumbing Works | 1,400.00 USD | 11 |
+| 2026-12-11 | Bright Electric | Broumana Retreat House · Electrical Works | 1,800.00 USD | 10 |
+| 2026-12-12 | Concrete Plus | Zahle Residences · Concrete Works | 5,600.00 USD | 9 |
+| 2026-12-14 | Tile Masters | Zahle Residences · Tiling Works | 2,400.00 USD | 7 |
+| 2026-12-17 | SteelWorks | Harborview Tower · Excavation | 3,200.00 USD | 4 |
 
-The tool doesn't state a currency for this amount. It matches the 3,200.00 we currently owe SteelWorks.
-
-Source: Missing receipt record (/site-accounts)
+Sources: Site Accounts missing-receipt records 1 to 5 (/site-accounts).
 tool calls: list_missing_receipts
-sources: Missing receipt
-tokens: prompt=8450 completion=182 · 1922ms
+sources: Missing receipt, Missing receipt, Missing receipt, Missing receipt, Missing receipt
+tokens: prompt=10312 completion=369 · 2731ms
 
 ---- Q7: What is the total project value of our clients in Tripoli? ----
-A: I don't have enough information to answer that.
+A: I don't have enough information to answer that. The CRM doesn't record a location for clients or projects, so I can't tell which ones are in Tripoli. A text search for "Tripoli" across project descriptions, estimates and site visit notes found nothing. None of the 12 projects has "Tripoli" in its name or client name either.
 
-The CRM data has no client or project location that I can see. The project list gives only name, client, status, start date and fee. A text search for "Tripoli" in project descriptions, estimates and site visit notes returned nothing. So I can't tell which clients, if any, are in Tripoli.
+If you tell me which projects or clients are in Tripoli, I can add up their fees.
 
-To answer, I would need the location (city) recorded for each client or project.
-
-For reference, the projects on record are:
-- Kesrouan Villa (Kesrouan Family): 45,000.00
-- Harborview Tower (Harborview LLC): 120,000.00
-- Harborview Interior Fitout (Harborview LLC): no fee set
-
-If you tell me which of these are in Tripoli, I can add up their fees. The tools don't state a currency.
-
-Sources: projects Kesrouan Villa (/projects/3), Harborview Interior Fitout (/projects/2), Harborview Tower (/projects/1). The text search for "Tripoli" returned no records.
+Sources: project list (/projects) and a "Tripoli" text search, which returned no matches.
 tool calls: list_projects, search_text
-sources: Kesrouan Villa, Harborview Interior Fitout, Harborview Tower
-tokens: prompt=8701 completion=505 · 4126ms
+sources: Broumana Retreat House, Aley Hillside Residence, Baabda Commercial Plaza, Achrafieh Residential Tower, Achrafieh Office Fitout, Byblos Family Home, Zahle Boutique Offices, Zahle Residences, Kesrouan Office Annex, Kesrouan Villa, Harborview Interior Fitout, Harborview Tower
+tokens: prompt=11150 completion=300 · 2915ms
 
 ---- Q8: Summarize the site visits logged on Harborview Tower this month. ----
-A: Two site visits were logged on Harborview Tower in December 2026 (1–20 Dec). Both were by demo-admin.
+A: Two site visits were logged on **Harborview Tower** this month (2026-12-01 to 2026-12-21):
 
 | Date | Time | Visitor |
 |---|---|---|
-| 2026-12-14 | 09:00–10:30 (1.5 h) | demo-admin |
-| 2026-12-19 | 14:00–15:00 (1 h) | demo-admin |
+| 2026-12-15 | 09:00–10:30 | demo-admin |
+| 2026-12-20 | 14:00–15:00 | demo-admin |
 
-That comes to 2.5 hours on site. The tool returned no visit notes, so I can't say what was done at either visit.
+Both visits were by demo-admin, and together they add up to 2.5 hours. No notes were returned with these visits.
 
-Source: project Harborview Tower (/projects/1)
+Source: project Harborview Tower (/projects/1).
 tool calls: list_site_visits
 sources: Harborview Tower
-tokens: prompt=8778 completion=292 · 2306ms
+tokens: prompt=10094 completion=334 · 2595ms
 
----- Q9: Show me a bar chart of total hours worked by Dana and Omar in the last two weeks. ----
-A: Here is the bar chart of hours worked from 2026-12-06 to 2026-12-20:
+---- Q9: Show me a bar chart of total hours worked by Dana and Rania in the last two weeks. ----
+A: Here is the bar chart of hours worked from 2026-12-07 to 2026-12-21:
 
 - **Dana Draftsperson:** 12 hours
-- **Omar Engineer:** 10 hours
+- **Rania Sarkis:** 10 hours
 
-Both logged all their hours on Harborview Tower.
+Both worked only on Harborview Tower in this period.
 
-Source: project Harborview Tower (/projects/1)
+Source: project Harborview Tower (/projects/1).
 tool calls: get_employee_hours, show_chart
-sources: Harborview Tower
-charts: bar "Hours worked, 2026-12-06 to 2026-12-20" [Dana Draftsperson, Omar Engineer] = [12, 10]
-tokens: prompt=13907 completion=459 · 3828ms
+sources: Harborview Tower, Zahle Residences, Achrafieh Office Fitout
+charts: bar "Hours worked, 2026-12-07 to 2026-12-21" [Dana Draftsperson, Rania Sarkis] = [12, 10]
+tokens: prompt=16108 completion=460 · 3930ms
 
 ---- Q10: We are pricing a new villa project for a client - based on our past villa work, what would be a fair price range? ----
-A: I only found one past villa project, so I can't give a real range.
+A: I found only one past villa project, so I can't give a reliable price range.
 
-- **Kesrouan Villa** (completed) had a fee of **45,000.00**.
+- **Kesrouan Villa** (completed): fee of **45,000.00 USD**.
 
-With one data point, a range would be a guess. Treat 45,000.00 as a reference point only. This is an estimate, not a quote. The tools don't state a currency, and floor area isn't recorded, so I can't adjust for size.
+A range built on one project would be a guess. As a rough reference only, a similar villa came in at about 45,000 USD. This is an estimate, not a quote. Floor area isn't recorded for past projects, so I can't adjust for size or give a fee per square metre. The record has no location or start date either.
 
-A better range would need more past villa projects, or the new villa's size and scope.
+If you tell me the new villa's location and services (for example design only, or design and supervision), I can search again. The result may not change if the CRM has no other similar projects.
 
-Source: project Kesrouan Villa (/projects/3)
+Source: project Kesrouan Villa (/projects/3).
 tool calls: find_similar_projects
 sources: Kesrouan Villa
-tokens: prompt=9084 completion=247 · 2597ms
+tokens: prompt=10324 completion=486 · 4854ms
 
 ---- Q11: Which site visit mentioned checking the structural frame? ----
-A: One site visit note mentions the structural frame. It was logged on **Harborview Tower**, and the note reads "Checked the structural frame".
+A: A site visit note on **Harborview Tower** says "Checked the structural frame". I can't tell you which visit it belongs to. The text search returned the note without a date or visitor, and the site visit list doesn't show notes.
 
-I can't tell which visit it belongs to. The search result doesn't give a date, and the visit list doesn't show notes. Harborview Tower has two visits in 2026:
-- 2026-12-14, 09:00–10:30, demo-admin
-- 2026-12-19, 14:00–15:00, demo-admin
+Harborview Tower has two logged visits, both by demo-admin:
+- 2026-12-15, 09:00–10:30
+- 2026-12-20, 14:00–15:00
 
-I also need to correct my earlier summary of this month's visits. I said no visit notes existed, but the visit list simply doesn't show them. At least one visit does have a note.
+The note is on one of these, but the data doesn't say which. You can check the visit entries on the project page to see which one carries it.
 
-Source: project Harborview Tower (/projects/1)
+Sources: text search for "structural frame" and project Harborview Tower (/projects/1).
 tool calls: search_text, list_site_visits
 sources: Harborview Tower
-tokens: prompt=14042 completion=580 · 5339ms
+tokens: prompt=16106 completion=595 · 5676ms
+
+---- Q12: How much does Zahle Holdings currently owe us, and in what currency? ----
+A: Zahle Holdings currently owes **12,000 USD**.
+
+It comes from one invoice, DEM-CF-0003 for the Zahle Residences project. The invoice total is 20,000 USD and it is partially paid. The 12,000 USD still due is 10 days overdue, with a due date of 2026-12-11.
+
+Sources: client Zahle Holdings (/clients, id 3) and invoice DEM-CF-0003 (/invoices/3).
+tool calls: get_client_balance, list_unpaid_invoices
+sources: Harborview LLC, Zahle Holdings, Baabda Investors, DEM-CF-0001, DEM-CF-0003, DEM-CF-0005
+tokens: prompt=10887 completion=211 · 2247ms
+
+---- Q13: Which of our projects are currently on hold? ----
+A: One project is currently on hold:
+
+- **Zahle Boutique Offices**, client Zahle Holdings. The CRM has no start date or total fee recorded for it.
+
+Source: project Zahle Boutique Offices (/projects/6).
+tool calls: list_projects
+sources: Zahle Boutique Offices
+tokens: prompt=10163 completion=129 · 1543ms
+
+---- Q14: How much has been spent on the Zahle Residences site, broken down by division? ----
+A: Total spent on the Zahle Residences site (all time) is **8,000.00 USD**:
+
+| Division | Spent | Receipts |
+|---|---|---|
+| Concrete Works | 5,600.00 USD | 1 |
+| Tiling Works | 2,400.00 USD | 1 |
+
+Sources: project Zahle Residences (/projects/5) and its site spending record (/site-accounts).
+tool calls: list_projects, get_site_spending
+sources: Broumana Retreat House, Aley Hillside Residence, Baabda Commercial Plaza, Achrafieh Residential Tower, Achrafieh Office Fitout, Byblos Family Home, Zahle Boutique Offices, Zahle Residences, Kesrouan Office Annex, Kesrouan Villa, Harborview Interior Fitout, Harborview Tower
+tokens: prompt=17419 completion=245 · 2727ms
+
+---- Q15: In total, how much do we currently owe all our suppliers? ----
+A: We currently owe suppliers **3,200.00 USD** in total. All of it is owed to one supplier:
+
+- **SteelWorks** (Steel): billed 3,200.00 USD, paid 0.00 USD, owed 3,200.00 USD.
+
+The other four suppliers are fully paid, with 0.00 USD owed:
+- AquaPlumb
+- Bright Electric
+- Concrete Plus
+- Tile Masters
+
+Sources: supplier balances for SteelWorks (/site-accounts, supplier id 1), AquaPlumb (id 5), Bright Electric (id 4), Concrete Plus (id 3) and Tile Masters (id 2).
+tool calls: list_supplier_balances
+sources: SteelWorks, AquaPlumb, Bright Electric, Concrete Plus, Tile Masters
+tokens: prompt=10394 completion=254 · 2510ms
 
