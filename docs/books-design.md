@@ -1,147 +1,238 @@
 # Books — design (Phase 0)
 
-Status: **draft, not approved**. Written against `origin/main` in the `FEAT-08-books` worktree. No backend/frontend code written yet — this is the design and open-questions document called for by Phase 0.
+Status: **draft, not approved**. Written against `origin/main` in the `FEAT-08-books` branch. No schema, migration or code exists yet. This document is the Phase 0 design and the list of questions for the admin.
+
+No real company data appears here. Where the admin's files are described, only their **shape** is described (sheet kinds, column headings, how rows are laid out). Names, amounts, account numbers and dates of real entries stay in the admin's files, outside the repo.
 
 ## 0. Goal and scope
 
-Books is a new, proper double-entry accounting module. It will eventually **replace** Site Accounts as the system of record for company and project money. Per the latest instruction:
+Books is a proper double-entry accounting module that will **replace** Site Accounts as the company's record of money.
 
-- The source of truth for opening/2026 history is the admin's reconciled Excel workbook (`2026-books.xlsx`, kept outside the repo), **not** Site Accounts' own data, which is considered wrong and must not be migrated.
-- Site Accounts is **not deleted or broken**. It keeps working exactly as today for any organization with `books_enabled = false` (the default). The moment an organization's `books_enabled` is turned on, that organization's Site Accounts becomes **archived**: hidden from navigation and read-only (writes blocked), but its data and code stay in place, untouched, for reference. No Site Accounts table or route is removed in this branch.
-- Everything is per-organization and Admin-only, following the codebase's existing conventions throughout.
+- **Source of truth for 2026** is the admin's reconciled workbook plus the demo export (both kept outside the repo, see §8). Site Accounts' own data is considered wrong and is **not migrated**.
+- **Site Accounts is archived, not removed.** For an organization with `books_enabled = false` (the default) nothing changes. When an organization's `books_enabled` is switched on, its Site Accounts pages are hidden from the menu and its Site Accounts API becomes read-only. No Site Accounts table, route or file is deleted in this branch.
+- Per organization, Admin only, following the codebase's existing module conventions.
+- **Cash basis, double entry.** Every entry is a real money movement and always balances (debits = credits). Invoices and imported open invoices are memo records: they never post. A fee becomes income when the money arrives. This matches how the admin's workbook counts, so imported totals can equal the workbook's totals exactly. Moving to accruals later is possible but out of scope (OQ-11).
 
-## 1. What already exists — and a finding that changes the plan
+## 1. What already exists, and history to be aware of
 
-Research across the codebase turned up two pieces of prior art that are directly relevant and must shape (not be ignored by) this design:
+1. **A full double-entry accounting module was built and then removed** (commits `0442360` → `18b7b0c`; migration `20261022000000_decommission_accounting.sql` dropped its 11 tables). The removal commit gives no reason (OQ-1). Two of its ideas are reused here: corrections are made by reversing an entry, never by editing it; and opening balances post against an Opening Balance Equity account, never into a balance column.
+2. **A lighter single-entry attempt was built next and abandoned.** Its tables `money_locations`, `money_movements` and `categories` are still in production, unused: no code reads or writes them, except a safety check before a project is deleted. It also added `projects.nextudio_share_percent` (0–100, default 0), which nothing uses either. Books reuses that column as the project fee rate (§3.2) and leaves the three tables alone (OQ-3).
+3. **Site Accounts** (`account_books`, `account_book_entries`, `site_money_entries`, `site_expenses`, `supplier_payments`, `suppliers`, …) is single entry and has no period lock. Its `suppliers` table is reused as-is. So is its receipt reader, `readReceipt()` in `site-accounts/reader.ts`: a pure function that never writes to the database.
 
-1. **A full double-entry accounting module was already built, then deliberately removed.** Commits `0442360` → `aac0548` → `3500e88` → `18b7b0c` (all ancestors of current `main`) built `accounting_books/accounts/cash_accounts/counterparties/accounting_transactions/accounting_journal_entries(+lines)/accounting_audit_log` (11 tables), a centralized posting service, a reversal-not-edit correction pattern, non-shared per-project ledger accounts, a payable-mapping pattern (Dr cost / Cr payable), opening balances posted against an Opening Balance Equity account (never a raw balance column), a legacy importer, and a full `/accounting` frontend. Commit `18b7b0c` ("Remove the Accounting module") deleted all of it and migration `20261022000000_decommission_accounting.sql` dropped every table in production. **The commit message gives no reason.** This is now open question OQ-1 below — we should not silently repeat whatever made the admin remove it, nor silently assume the removal was unrelated to this new effort.
-2. **A lighter single-entry replacement was built two days later, then abandoned.** Migration `20261024000000_money_movements.sql` added `money_locations` (company accounts + one site-fund account per project — i.e. exactly demo feature #1), `categories` (direction in/out, exactly demo feature #3's category concept) and `money_movements` (a flat, non-double-entry ledger linking almost everything). These tables are still in `schema.prisma` and production today, but **dead**: no route/service/repository touches them except a project-delete FK-safety check. The feature that actually shipped as "Site Accounts" (from `20261216000000` on) uses a third, different, simpler schema instead.
+## 2. Module layout and switch
 
-**Decision for this design:** build genuinely new tables, prefixed `books_`, rather than reviving `money_movements`/`money_locations`/`categories` (which have no double-entry invariant and no account-code concept) or restoring the deleted `accounting_*` schema verbatim. We do borrow two good patterns from the deleted module: reversal-not-edit corrections, and posting opening balances against an Opening Balance Equity account instead of a raw balance column. This choice is flagged as OQ-2 — it should be confirmed with the admin given OQ-1 is still unanswered.
+- Backend: `server/src/modules/books/` with the standard `*.routes.ts` / `*.service.ts` / `*.repository.ts` / `*.schemas.ts` split. Routes use `allow(Role.Admin)` and Zod `validate()`, and take the organization only from `organizationIdOf(req)`. Every query goes through Prisma (`server/src/db/prisma.ts`, on the same `pg` pool). Repositories turn `BigInt`/`Decimal` back into strings so API responses keep the shape used elsewhere.
+- Frontend: `client/src/features/books/` (`api.ts`, `types.ts`, `components/`, `pages/`), matching `features/site-accounts/`.
+- Switch: `organizations.books_enabled boolean not null default false`, added to the session in `auth.service.ts` next to `siteAccountsEnabled`. A `requireBooks` middleware guards every Books route.
+- Archiving Site Accounts: one small shared check, `if (req.user?.booksEnabled && method is not GET) → 403 "Site Accounts is archived; use Books"`. It sits in the existing Site Accounts gate middleware and changes nothing else about Site Accounts behaviour. The client hides the Site Accounts menu entry when `booksEnabled` and offers a read-only "Site Accounts (archived)" link instead.
 
-## 2. Module layout
+## 3. Data model
 
-- Backend: `server/src/modules/books/` — following the standard shape used everywhere else: `*.routes.ts` (`allow(Role.Admin)` + `validate()` Zod schemas, `organizationIdOf(req)`), `*.service.ts`, `*.repository.ts`, `*.schemas.ts`. Since the task requires "every query through Prisma," Books repositories use the Prisma client (`server/src/db/prisma.ts`), making Books the second module to do so after `project-financials`/`projects` reads. The known gotcha from that migration (raw `pg` returns bigint/numeric as strings, Prisma returns native `BigInt`/`Decimal`) applies here too — repository code converts back to strings before returning JSON, to keep response shapes consistent with the rest of the API.
-- Frontend: `client/src/features/books/` mirroring `features/site-accounts/` (`api.ts`, `types.ts`, `components/`, `pages/`).
-- Feature flag: `organizations.books_enabled Boolean @default(false)`, the exact same pattern as `site_accounts_enabled`. Surfaced on the session the same way (`server/src/modules/auth/auth.service.ts`): `booksEnabled: row.books_enabled === true`. A `requireBooks` gate middleware (mirrors the existing `site_accounts_enabled` gate) protects every Books route.
-- Archiving Site Accounts per-org: when `booksEnabled` is true for the session's organization, Site Accounts' own routes continue to serve GET requests (so historical data stays visible / exportable) but reject any write (POST/PUT/PATCH/cancel) with 403, and the frontend hides the Site Accounts nav entry and instead shows a read-only "Archived" link into the old pages. No Site Accounts route, service, repository, or migration is changed to do this — it's a small shared middleware check (`if (req.user?.booksEnabled && isWriteMethod) return 403`) added once, likely in the same place the existing `site_accounts_enabled` gate lives.
+### 3.1 Conventions for every new table
 
-## 3. Data model (new tables, proposed)
+`organization_id bigint not null default default_organization_id()`; a composite unique `(organization_id, id)`; composite foreign keys named `…_same_org` whenever a table points to another organization-owned table (the pattern already used across `schema.prisma`). Money columns are `numeric(14,2)`, and kinds are text with a `check` constraint (no Postgres enums, as in the rest of the schema). Rows are cancelled or reversed, never deleted. RLS is enabled, as on every table. Migrations are hand-written `.sql` files from `20261225000000` on, mirrored into `deploy/godaddy/`, with `schema.prisma` updated by hand.
 
-All new tables: `organization_id BigInt @default(dbgenerated("default_organization_id()"))`, composite `[organization_id, id]` unique + composite FKs to related tables (the `..._same_org` pattern already used throughout `schema.prisma`), `Decimal @db.Decimal(14,2)` for money, soft-cancel/reversal instead of delete or edit, RLS-enabled-but-app-enforced like every other table.
+### 3.2 Changes to existing tables (additive only)
 
-| Table | Purpose |
+| Table | Change |
 |---|---|
-| `books_accounts` | Chart-of-accounts entries. `code` (Lebanese CoA code, text), `name`, `kind` (`company_cash`, `company_bank`, `company_wallet`, `company_card`, `project`, `income`, `expense`, `equity` — plain string + check constraint, no Postgres enum, matching codebase convention), `project_id` (nullable, set only for `kind='project'`), `is_active`. Company money accounts (safe, Whish, bank, card) and project accounts (client money held for site work, can go negative) both live here, distinguished by `kind`; income/expense/equity accounts exist so every category and the opening-balance entry have somewhere to post against. |
-| `books_categories` | One row per money-out (and money-in) category in the demo list (staff salaries & NSSF, partners' salaries/commissions/drawings, rent, utilities, software, IT, cleaning & labour, legal & permits, printing, accounting, petty cash, bank charges, sub-consultants, client costs paid back, site costs, misc, design fee, contracting fee, project management fee, expenses paid back, partner contribution, client site money). Each row maps to a default `books_accounts.id` (the account code it posts to) and a `direction` (`in`/`out`). Editable by the admin, not hardcoded, since real Lebanese CoA codes are the admin's to supply (see OQ-5). |
-| `books_journal_entries` | The transaction header: `entry_date`, `description`, `transaction_type` (`money_in`, `money_out`, `transfer`, `fee_from_site`), `source_type`/`source_id` (nullable — set when this entry was auto-posted from an existing `payments`/`invoice_disbursements` row, see §4), `reversal_of_id` (nullable self-FK — set on a reversing entry), `created_by`, `period_id` (FK to `books_periods`, set at posting time from `entry_date`). A **unique index on `(organization_id, source_type, source_id)` where both are not null** is the mechanism that prevents double-posting from the same payment/disbursement. |
-| `books_journal_lines` | `entry_id`, `account_id`, `debit`/`credit` (`Decimal(14,2)`, exactly one of the pair non-zero per line — enforced by a check constraint and, defensively, in the service layer). A entry's lines must sum debits = sum credits; enforced in the posting service (one function is the only writer of lines, mirroring the deleted module's "centralized posting service" pattern) and re-verified by a scheduled or on-demand trial-balance check. |
-| `books_vouchers` | Payment/receipt vouchers. `voucher_number` (unique per org per type), `voucher_type` (`payment`/`receipt`), `journal_entry_id` (**unique FK**, 1:1 — mirrors the existing `receipts.payment_id` unique-FK-to-`payments` pattern exactly), `counterparty_name`, `photo_capture_used` (bool), `pdf_generated_at`, `shared_via_whatsapp_at`. |
-| `books_voucher_items` | Line items on a voucher (description, amount) — same shape as `invoice_items`. |
-| `books_voucher_signatures` | `voucher_id`, `party` (`company`/`counterparty`), `signer_name`, `signature_image` (`Bytes`, the live pad capture — new capability, see §7), `signed_at`. |
-| `books_bank_statement_imports` | One row per uploaded statement: `account_id`, `file_name`, `column_mapping` (`Jsonb`, remembered per account for reuse next upload), `uploaded_at`, `uploaded_by`. |
-| `books_bank_statement_lines` | Parsed rows: `statement_date`, `amount`, `description`, `matched_journal_line_id` (nullable — set once matched), `status` (`unmatched`/`matched`/`added`). Matching rule: same amount, statement date within 3 days of an unmatched journal line's entry date, same account. |
-| `books_periods` | `period_month` (first-of-month date), `locked_at`/`locked_by` (nullable — null means open). Posting a journal entry, or editing/cancelling one, checks the entry's (or its target's) period isn't locked; this is the month-close mechanism the demo asks for, and does not exist anywhere in Site Accounts today (confirmed — `month-end.service.ts` there is a read-only review dashboard, not a lock), so this is new, not reused. A single `start_locked_before` date per organization (stored on `organizations` or as a row in `books_periods` with no real transactions) represents "everything before the imported history is locked." |
-| `books_import_batches` | Records one run of the opening-balance import script: `source_description` (never the real file name/path — see §8), `imported_at`, `imported_by`, `totals_checksum` (`Jsonb` — per-account imported total, checked against the workbook), `applied` (bool — false for a dry run). |
+| `organizations` | `books_enabled boolean default false`; `books_locked_through date null`: every date on or before it is locked. The admin's export says the 2026 data is fixed up to a day in mid-December, so the lock is not month-aligned. |
+| `projects` | **Fee rate:** reuse the existing, unused `nextudio_share_percent numeric(5,2) default 0, check 0–100` as the project's contracting fee rate. 0 means "no fee rate set" (OQ-4). Project type (design / contracting / project management) already exists as `service_types` + `project_service_types`, so it is reused and no new column is needed. |
 
-## 4. How invoices/payments/receipts/disbursements post into the books, without duplicate postings
+### 3.3 New tables
 
-Two cases, decided by whether the existing `payments` table can represent the money movement:
+| Table | Purpose and key columns |
+|---|---|
+| `books_accounts` | The chart of accounts. `code` (Lebanese chart code, text, unique per organization), `name`, `kind`: `money` (safe, Whish, bank, card, site cash box), `project` (client money held for one project), `income`, `expense`, `pass_through` (money received for a third party and paid on), `partners`, `equity`, `clearing` (used only by the import). Also `money_type` (`cash`/`wallet`/`bank`/`card`, for `kind='money'`); `project_id` (set for `project` accounts and for a project's own site cash box); `external_number` (the bank or card number printed on statements, used to recognise an uploaded statement); `currency` default `USD`; `is_active`. |
+| `books_categories` | The money-in and money-out choices in the demo list. `name`, `direction` (`in`/`out`/`transfer`), `account_id` (the account it posts to), `report_group` (P&L heading: fees, office costs, sub-consultants, client costs, partners, …; the workbook groups expenses two levels deep), `counts_as_new_money` (false for transfers and fee-from-site), `needs_project` (bool). Seeded with invented demo codes in tests; the real codes come from the admin (OQ-5). |
+| `books_entries` | One money event. `entry_date`, `kind` (`money_in`, `money_out`, `transfer`, `fee_from_site`, `opening`), `category_id`, `project_id`, counterparty references (`client_id` / `supplier_id` / `employee_id`, or free-text `counterparty_name`), `description`, `invoice_id` (an app invoice it pays), `open_item_id` (an imported open invoice it pays), `parent_entry_id` + `fee_percent` (a fee-from-site entry calculated from a client site payment at the project's rate, snapshotted), `external_ref` (the source's voucher or journal number), `source_type` + `source_id` (set when the entry was posted from an existing `payments` row), `reversal_of_id`, `import_batch_id` + `import_source` (sheet and row, for traceability), `created_by`, `created_at`. Unique `(organization_id, source_type, source_id)` where `source_type` is set (prevents double posting). Unique `(organization_id, import_batch_id, import_source)` (prevents double import). |
+| `books_entry_lines` | `entry_id`, `account_id`, `debit`, `credit` (exactly one of the two above zero, by check constraint), `project_id` (tags income and cost lines, for per-project reports). The posting service is the only code that writes lines, and it refuses an entry whose debits ≠ credits. |
+| `books_vouchers` | Payment and receipt vouchers, following the demo export's voucher sheet: `voucher_type` (`payment`/`receipt`), `voucher_number` (unique per organization and type, numbered with the existing `lockForNumberingTx` + `retryOnUniqueViolation` helpers), `entry_id` (**unique**, one voucher per entry, the same pattern as `receipts.payment_id`), `party_name`, `party_phone`, `service`, `photo` (optional; read by `readReceipt()`), `cancelled_at/by/reason`. The amount, date, account and project are read from the entry, never stored twice. |
+| `books_voucher_items` | `voucher_id`, `position`, `description`, `amount`. The items must add up to the entry amount. |
+| `books_voucher_signatures` | `voucher_id`, `party` (`other_party` / `company`), `signer_name`, `image` (PNG from the signature pad), `signed_at`. |
+| `books_open_items` | Open invoices carried in from before Books (the export lists them by external invoice number with only the amount still to collect). `client_id`, `project_id`, `external_ref`, `amount_open`, `as_of`. Memo only, never posted. Collecting one is a normal money-in with `open_item_id` set. |
+| `books_statements` | One uploaded bank or Whish statement: `account_id`, `file_name`, `period_from/to`, `uploaded_by/at`. |
+| `books_statement_mappings` | The column mapping remembered per account (`account_id` unique, `mapping jsonb`), so next month's upload needs no re-mapping. |
+| `books_statement_lines` | `statement_id`, `line_date`, `amount` (signed), `description`, `matched_line_id` (one `books_entry_lines` row on the same money account), `status` (`unmatched`/`matched`/`added`/`ignored`). |
+| `books_month_locks` | `month` (first day of the month), `locked_at`, `locked_by`. Used together with `organizations.books_locked_through`. |
+| `books_import_batches` | One import run: `label`, `kind` (`workbook`/`demo_export`), `checked_totals jsonb`, `applied_at`, `applied_by`. No file paths or file names are stored. |
 
-- **Project-linked, invoice-related money** (design fee, contracting fee, project management fee, expenses paid back, client site money into a project account, and client costs paid back) continues to be entered exactly as today: a `payments` row (`project_id` required, `invoice_id` optional) — nothing changes in the `payments`/`invoices`/`invoice_disbursements` modules. Books adds a listener in its own service, called from the payments service after a successful create/correct/cancel, which posts (or reverses-and-reposts) a `books_journal_entries` row with `source_type='payment'`, `source_id=<payments.id>`. The unique index on `(organization_id, source_type, source_id)` guarantees one payment posts exactly once; a correction reverses the old entry (new entry with `reversal_of_id`) and posts a fresh one, never edits a posted entry in place — matching the existing `payment_revisions`/soft-cancel philosophy already used for `payments` and `receipts`.
-- **Everything else** (partner contributions/drawings, staff salaries & NSSF, rent, utilities, software, IT, cleaning, legal, printing, accounting, petty cash, bank charges, sub-consultants, misc., and transfers including "fee taken from site money") has no project requirement and no natural home in `payments` (`payments.project_id` is NOT nullable, confirmed). These are Books-native: a `books_journal_entries` row is created directly by the Books routes, with `source_type/source_id` left null (no payments row exists, nothing to dedupe against).
+### 3.4 How project money is modelled
 
-Receipts already follow a 1:1-with-payment pattern (`receipts.payment_id` unique). `books_vouchers` mirrors that exactly for the new module: a voucher is the paper trail (numbered, signed, exportable) for a journal entry, never a second financial event. Saving a voucher and posting its journal entry happen in one transaction, same as `receipts.service.ts` creating a receipt and its payment together today.
+The workbook holds client site money in three different ways: in a project's own cash box; in a company bank account but owed to one project; and in a project account fed from a company account. The admin's own posting for a fee taken from site money is "Dr client advances (4192) / Cr fee revenue (7061)". From that, the proposal is:
 
-Invoices themselves never post anything — "invoices to collect / paid vs still to collect" is a read query comparing `invoices.total` to the sum of linked, non-cancelled `payments.amount`, the same derivation the invoices module already relies on (there is no `status` column on `invoices` to begin with).
+- The **project account** the demo shows is a `kind='project'` account per project (a client-advances sub-account): *client money held for this project*. Its balance, shown as a positive number, is the money left for the site. It goes negative when the company has advanced money for the site.
+- **Where the cash physically sits** is a separate `money` account: a company account (safe, Whish, bank, card), or the project's own site cash box (`money` + `project_id`).
+- Postings:
 
-## 5. Demo feature → model/reuse map
+| Event | Debit | Credit |
+|---|---|---|
+| Client site money received | money account (site box or company bank) | project account |
+| Site cost paid from site money | project account | money account it was paid from |
+| Fee taken from site money | project account | contracting fee income (tagged with the project) |
+| … and, if the cash also moved to the company | company money account | site cash box |
+| Transfer between money accounts | destination | source |
+| Fee / expense paid back / partner money in | money account | income / client-costs / partners account |
+| Office expense, salary, sub-consultant, … | expense account (by category) | money account |
+| Money for a third party (received, then paid on) | money account / pass-through account | pass-through account / money account |
 
-| # | Demo feature | Reuse | New |
+Site costs therefore never touch the company P&L. They reduce client money held, which fits the demo's P&L headings (fees, office costs, sub-consultants, client costs, partners). The admin should confirm this with the accountant (OQ-6).
+
+## 4. Posting from invoices, payments and receipts without duplicates
+
+- **Project fee money already entered through Payments** (`payments.project_id` is required, `invoice_id` optional) stays in Payments exactly as today. For organizations with Books switched on, the payments service calls one Books function after each create, correct or cancel. On create it posts a `books_entries` row with `source_type='payment'` and `source_id` set to the payment id. The unique index makes a second post impossible. A correction reverses the old entry and posts a new one. A cancellation posts only the reversal. A receipt never posts by itself: it is the paper for its payment (1:1), exactly as today.
+- **Everything without a project, and every transfer** (office costs, salaries, partners, bank charges, transfers, fee-from-site, site costs, …) is entered in Books directly. There is no `payments` row and nothing to deduplicate.
+- **Money in entered from the Books screen for a project fee** creates the `payments` row through the existing payments service, then posts once through the same hook. There is never a second entry form writing fees past Payments, so the two can't drift apart.
+- **Invoices** never post. "Invoices to collect" lists app invoices (`total` minus non-cancelled linked payments) together with `books_open_items` (amount open minus Books entries that reference them).
+
+## 5. Demo feature → existing code / new code
+
+| # | Feature | Reused | New |
 |---|---|---|---|
-| 1 | Company + project accounts | — | `books_accounts` |
-| 2 | Money in (fee/expense-back/partner/client site money) | `payments`, `invoices`, `invoice_disbursements`, `projects` | `books_journal_entries/lines` posting hook |
-| 3 | Money out by category → account code | — | `books_categories`, `books_accounts` |
-| 4 | Transfers, incl. fee-from-site-money | — | `books_journal_entries.transaction_type` |
-| 5 | Double-entry display + balanced storage | — | `books_journal_entries/lines` |
-| 6 | Vouchers, signatures, PDF, WhatsApp, photo read | PDF: `documents.pdf.ts` (Playwright, reused as-is); WhatsApp: `wa.me` link pattern from `day-off-requests` (reused as-is); photo read: `site-accounts/reader.ts`'s exported `readReceipt()` called directly (not via its Site-Accounts-flag-gated wrapper), with Books' own `knownNames` list | `books_vouchers/items`, and **signature-pad capture — no existing component, net new** (see §7) |
-| 7 | Bank/Whish statement upload + matching | — | `books_bank_statement_imports/lines`, **new xlsx/csv parsing dependency** (none exists in the repo today) |
-| 8 | Invoices to collect | `invoices`, `payments` (read-only query) | — |
-| 9 | Suppliers + employees, "Pay salary" | `suppliers` (Site Accounts' table, reused directly — not duplicated), `employees.monthly_salary` | a "Pay salary" action that posts a `books_journal_entries` row in the salaries category |
-| 10 | Statements, P&L, trial balance, per-project earnings | the "round each line before summing" discipline from `project-financials` is reused for trial-balance rounding; the report itself is new | reports built from `books_journal_lines` |
-| 11 | Month close / lock | — (Site Accounts has no lock mechanism to mirror) | `books_periods` |
+| 1 | Money accounts with codes, project accounts | `projects` | `books_accounts` |
+| 2 | Money in, linked to a project, optionally paying an invoice | `payments`, `invoices`, `projects`, `clients` | posting hook, `books_entries` |
+| 3 | Money out by category → account code | `suppliers`, `employees` | `books_categories` |
+| 4 | Transfers; fee from site money | project fee rate (`nextudio_share_percent`) to suggest the fee | `kind='transfer'/'fee_from_site'` |
+| 5 | Balanced double entry shown on every entry | — | `books_entry_lines`, posting service |
+| 6 | Vouchers: numbered, items, two signatures, PDF, WhatsApp, photo | PDF via `documents.pdf.ts` (Playwright); `wa.me` link as in `day-off-requests`; `readReceipt()` with Books' own known names; numbering helpers | `books_vouchers*`, signature pad (new client library) |
+| 7 | Statement upload, mapping, matching | — | `books_statement*`, an xlsx/csv library (none in the repo today) |
+| 8 | Invoices to collect | `invoices`, `payments` | `books_open_items` for carried-in invoices |
+| 9 | Suppliers with totals paid; employees with salary, "Pay salary" | `suppliers`, `employees.monthly_salary`; category suggestion from history as in `capture.service.ts` | totals query; "Pay salary" pre-fills a salary money-out |
+| 10 | Account statement, P&L, trial balance, per project | rounding of each line before summing, as in `project-financials` | report queries on `books_entry_lines` |
+| 11 | Month close; locked start date | — | `books_month_locks`, `books_locked_through` |
 
-## 6. API endpoints (proposed, Admin only via `allow(Role.Admin)`)
+**Locks.** An entry may not be created, reversed or cancelled, and a voucher may not change, if the entry's date (or, for a reversal, the original's date) is on or before `books_locked_through` or falls in a locked month. Every write runs this check in the service, inside the same transaction. A month can be locked only when every statement uploaded for that month has no unmatched lines left, or the admin confirms the leftovers. Unlocking a month is Admin only and recorded. `books_locked_through` can only move forward.
+
+**Statement matching.** A statement line matches a line on the same money account with the same amount (to the cent, same sign) and a date within 3 days. Each book line is matched at most once. When several lines could match, the nearest date wins, then the lowest id. The tool lists "on the statement, not in the books" (with one click to add it: a pre-filled entry) and "in the books, not on the statement" for that account and period.
+
+## 6. API and pages
+
+All routes are `allow(Role.Admin)` + `requireBooks`.
 
 ```
-GET/POST   /api/books/accounts
-GET/PUT    /api/books/accounts/:id
-GET/POST   /api/books/categories
-GET/POST   /api/books/entries                 (money in / out / transfer / fee-from-site)
-GET        /api/books/entries/:id
-POST       /api/books/entries/:id/reverse
-GET/POST   /api/books/vouchers                 (creates entry + voucher + items in one transaction)
-GET        /api/books/vouchers/:id
-POST       /api/books/vouchers/:id/signatures
-GET        /api/books/vouchers/:id/pdf
-POST       /api/books/vouchers/:id/reader       (photo → suggested fields, no save)
-GET/POST   /api/books/statements                (upload + column mapping)
-GET        /api/books/statements/:id/matches
-POST       /api/books/statements/:id/lines/:lineId/add    (one-click "add to books")
-GET        /api/books/suppliers                 (thin pass-through to existing suppliers)
-POST       /api/employees/:id/pay-salary        (or under /api/books — TBD, see OQ-7)
-GET        /api/books/reports/statement/:accountId
-GET        /api/books/reports/profit-and-loss
-GET        /api/books/reports/trial-balance
-GET        /api/books/reports/project/:projectId
-GET/POST   /api/books/periods
-POST       /api/books/periods/:id/lock
+GET/POST  /api/books/accounts            PUT /api/books/accounts/:id
+GET/POST  /api/books/categories          PUT /api/books/categories/:id
+GET/POST  /api/books/entries             (money in / out / transfer / fee from site; returns its lines)
+GET       /api/books/entries/:id         POST /api/books/entries/:id/reverse
+GET       /api/books/entries/fee-suggestion?project_id=&amount=
+GET/POST  /api/books/vouchers            (entry + voucher + items in one transaction)
+GET       /api/books/vouchers/:id        GET /api/books/vouchers/:id/pdf
+POST      /api/books/vouchers/:id/signatures
+POST      /api/books/vouchers/:id/cancel
+POST      /api/books/reader              (photo → suggested fields, saves nothing)
+POST      /api/books/statements          (upload + mapping)   GET /api/books/statements/:id
+POST      /api/books/statements/:id/lines/:lineId/add | /ignore
+GET       /api/books/to-collect          GET /api/books/suppliers   GET /api/books/employees
+POST      /api/books/employees/:id/pay-salary
+GET       /api/books/reports/account/:id?from=&to=     (running balance)
+GET       /api/books/reports/profit-and-loss?from=&to=
+GET       /api/books/reports/trial-balance?at=
+GET       /api/books/reports/projects?from=&to=        GET /api/books/reports/projects/:id
+GET       /api/books/locks               POST /api/books/locks/:month   DELETE /api/books/locks/:month
 ```
 
-## 7. New dependencies / capabilities with no existing precedent
+Pages (one "Books" menu entry, tabs as in the demo): Overview · Money in · Money out · Transfers · Vouchers · Statements · To collect · Suppliers · Employees · Reports (account statement, P&L, trial balance, projects) · Accounts & categories · Month close.
 
-- **Signature pad**: nothing in the codebase captures a live signature today (`document_signers`/`organization_stamps` are pre-stored static images, not per-transaction captures). Needs a small client-side canvas component (e.g. `react-signature-canvas`) plus storing the drawn PNG as `Bytes` on `books_voucher_signatures`. New frontend dependency — flagged for approval.
-- **xlsx/csv parsing**: no such library in either `package.json` today. Needs a new dependency (e.g. `xlsx` or `exceljs` + `papaparse`) for statement upload. New dependency — flagged for approval.
-- Everything else needed (PDF export, WhatsApp share links, receipt OCR, suppliers, employees, Zod validation, Prisma-on-pg-Pool, the PGlite test harness) already exists and is reused as-is per §5.
+## 7. New dependencies
 
-## 8. Opening-balance import plan (from the admin's workbook, not Site Accounts)
+- **Signature pad** on the client (for example `signature_pad`): nothing in the repo captures a signature today.
+- **Spreadsheet reader/writer** on the server (for example `exceljs`, which reads xlsx, writes xlsx and reads csv). It serves statement upload, the import script, and the test fixture generator. Nothing in the repo parses spreadsheets today.
 
-- **Source**: `C:\Users\Hassan\OneDrive\Desktop\books-import\2026-books.xlsx`, kept outside the repo, never committed, never copied into code/tests/seeds/docs (real names and amounts stay out of the repository entirely). **As of this writing the file does not exist yet at that path** — this blocks finishing the column-mapping part of this plan precisely; see OQ-1 below is unrelated, this is OQ-9.
-- **Scope to import**: (a) accounts with their CoA codes and closing balance *at the lock date*, posted as opening journal entries against a `books_accounts` row of `kind='equity'` named "Opening Balance Equity" — never as a raw balance column, so the ledger is balanced from day one; (b) open invoices (not fully collected) with their remaining-to-collect balance, so "invoices to collect" is correct immediately; (c) suppliers and their running balances; (d) employees' monthly salary figures (if the workbook carries these, otherwise left as already configured on `employees`); (e) enough summarized transaction history between the lock date and the import date to make the **2026 locked-period reports** (P&L, trial balance) correct — at category/account granularity if the workbook has no transaction-level detail, not necessarily line-by-line.
-- **Boundary with live demo data**: anything entered in the Books demo itself from 2026-12-19 onward is **not** part of this import — it is either already in `books_journal_entries` (if the org had `books_enabled` on) or must be re-entered by the admin. The import script only ever inserts rows dated before the lock date it's given.
-- **Verification**: the import script sums, per account, everything it is about to insert and compares that to the workbook's own stated closing balance for that account; any mismatch aborts the whole import (one transaction, nothing partially applied) and prints the discrepancy. After import, a trial balance over everything inserted must sum to zero before the batch is marked `applied`.
-- **Script shape**: a CLI script under `server/src/scripts/`, mirroring the existing `import-book-history.ts`/`import-site-history.ts` pattern — dry-run by default, `--apply` to commit, idempotent via the `books_import_batches` label, takes the workbook's file path as a run-time argument (never hardcoded, never committed), and a companion `--check` mode that re-verifies totals without writing.
+Both need the admin's approval (OQ-10).
 
-## 9. Phase 7 — the import script itself, tested safely
+## 8. Import from the admin's files (Phase 7)
 
-Per instruction, the import script and its check script are tested only against the PGlite harness, using a **committed, fully invented** workbook fixture of the same shape (fake company, fake account codes, fake amounts) — never the real file, never the live database. The script never runs `migrate`, `prisma db pull`, or loads `server/.env`; it takes a Prisma client already pointed at whatever database the caller configures (the test harness substitutes PGlite the same way it does for every other test).
+### 8.1 What the files look like (shape only)
 
-## 10. Test plan (Phase 8)
+**Reconciled 2026 workbook (22 sheets).** Sheet kinds, by heading row:
 
-Following the existing `server/tools/test-harness/run-*-test.cjs` HTTP-driven style (not a new test framework):
+| Kind | Sheets | Layout |
+|---|---|---|
+| A. Account statement, 9 columns | each company money account (safe, Whish, banks, card) and one project account | title row; header `Date, Description, Who, Project, Category, In, Out, Balance, Note`; first data row is an undated "Opening balance, Jan 1" row with only `Balance`; overhead lines carry an "office" project label |
+| B. Project account from the accounting backup, 11 columns | most project accounts | title holds the account code and name; header `Date, JV no., Description, Paid to / received from, Counter account, Cost account no., Cost account, Type, In, Out, Balance`; `JV no.` is a number or a text reference; counter and cost columns carry 8-digit chart codes |
+| C. Simple project account, 6 columns | one project account | header `Date, Description, Type, Money in, Money out, Balance`; the opening row is dated |
+| D. Totals for checking | Summary, Projects overview, Expenses, Client costs by project, Money in by project, Partners money in, Site accounts summary | report-style sheets: labelled rows and sections, some formulas, two-level expense groups |
+| E. Line lists that repeat lines already on A/B/C | Safe money in, Whish money in, Fees from site money, Expenses detail | one row per line, with type, a "counts as new money" flag, a posting text such as "Dr x / Cr y", and statement-match notes |
 
-- Every posted journal entry balances (sum debit = sum credit) — property-checked on every entry-creation code path, including vouchers and the salary shortcut.
-- A locked period refuses new entries and refuses edits/cancels/reversals targeting it; unlocking is Admin-only and itself produces an audit trail.
-- Organization isolation: an org cannot see or post against another org's accounts/entries/vouchers/periods (composite `_same_org` FKs plus a repository-level test, matching the existing `payments_project_same_org`-style tests elsewhere).
-- Role check: every `/api/books/*` route requires `Role.Admin`, and the server's existing startup check (`assertEveryApiRouteDeclaresRoles`) catches any route that forgets `allow(...)`.
-- No double-posting: creating/correcting/cancelling the same `payments` row twice posts/reverses exactly once (unique index test), and cancelling a payment's linked voucher cascades the same way cancelling a receipt does today.
-- Statement matching: same amount + within 3 days matches; outside 3 days or different amount does not; "on statement not in books" / "in books not on statement" lists are exact complements of the matched set.
-- Opening-balance import: against the invented fixture, totals-check catches an induced mismatch and aborts with nothing written; a clean run is idempotent (running `--apply` twice does not double-insert, guarded by the batch label); trial balance is zero after import.
-- Full client + server build, and all existing tests, still pass (no change to Site Accounts/payments/receipts/invoices behavior for organizations with `books_enabled = false`).
+Other observations: all amounts are in USD. Some amounts carry float noise and must be rounded to cents. A few dates are text ("no date") instead of real dates. Several categories are named after one supplier or project, so categories need mapping rather than matching by name. **One event can appear on two sheets** (a transfer, a fee moved from a site box to the safe, client money that arrived in the bank for a project): those are the two sides of one entry.
+
+**Demo export (11 sheets).** `Entries`, `Receipts`, `Invoices`, `Suppliers`, `Employees` and `Projects` follow the demo's own field lists. Today only `Projects` has rows: a project with client, fee, fee rate %, phone, site flag and type. `Month locks` states the lock date in words. `Fee rates` lists projects with a contracting fee % (some blank). `Fixed 2026 suppliers` gives supplier, what for, paid in 2026. `Fixed 2026 employees` gives employee, paid in 2026, number of payments, last paid; there is no salary column. `Fixed open invoices` gives client/project label, external invoice number, still to collect.
+
+### 8.2 Script
+
+`server/src/scripts/import-books.ts`, in the same shape as the existing `import-book-history.ts`:
+
+```
+node dist/scripts/import-books.js --org <id> --workbook <path> --export <path> --map <path> --locked-through <date> [--apply]
+node dist/scripts/check-books.js  --org <id> --workbook <path> --export <path> --map <path>
+```
+
+- The paths are given at run time. The files are never copied into the repo, and no path or file name is stored in the database.
+- **Dry run by default.** `--apply` writes everything in **one transaction**, and only if every check in §8.3 passes. Otherwise nothing is written. Running it twice is refused, because of the batch label and the unique `(import_batch_id, import_source)`.
+- **Mapping file** (JSON, kept with the admin's files, never in the repo): which sheet is which account (code, name, kind); category label → Books category; project label → project id; "who" label → client, supplier or employee id; open-invoice label → client and project; dates for undated rows. The dry run prints every label that isn't mapped yet, with likely matches suggested by the existing `names.ts` helpers. `--apply` refuses while anything is unmapped.
+- Steps:
+  1. Read cached cell values. Any formula without a value stops the import.
+  2. Recognise every sheet by its heading row (kinds A–E). An unknown sheet stops the import.
+  3. For each A/B/C sheet, post the opening balance as an `opening` entry dated the day before the first line, against Opening Balance Equity, then one entry per line.
+  4. A line whose category is a transfer kind (or that appears on two sheets) posts its side against the `clearing` account. Sides are then paired: same amount, dates within 3 days, the expected pair of accounts. Each pair becomes one two-sided entry and the clearing lines are removed. Every unpaired side is listed, and `--apply` refuses while clearing isn't zero.
+  5. Demo export: set project fee rates (`nextudio_share_percent`); create the projects added since the lock date through the existing projects service, if they don't exist yet; create `books_open_items`; import `Entries`/`Receipts` dated after the lock date as normal, unlocked entries (none today). Suppliers missing from `suppliers` are created. Employees are **not** created by the script (an employee can carry a login); they are listed for the admin to add.
+  6. Set `organizations.books_locked_through`.
+- The script only uses the Prisma client it is given. It never runs migrations or `prisma db pull`, and never reads `server/.env` itself. Running it against the live database is the admin's decision and is never done from this branch.
+
+### 8.3 Checks (the import must equal the workbook)
+
+`check-books` runs every check below during the dry run and before `--apply`. It can also run on its own afterwards (read-only).
+
+- For every account sheet, the running balance is recomputed row by row and must equal the `Balance` column (to the cent). The closing balance at the lock date in Books must equal the sheet's last balance.
+- The trial balance at the lock date sums to zero. The clearing account is zero. Opening Balance Equity equals the sum of the openings.
+- Summary: money-in items, expense groups and the result equal the Books P&L for 2026.
+- Expenses: every category and group total equals Books.
+- Projects overview / Money in by project: per project, design / contracting / PM fees, expenses paid back, client site money received, and money left in the project account.
+- Client costs by project: costs paid for the client, paid back, still to be paid back.
+- Site accounts summary: per project, opening, client paid in, fees, site costs, left.
+- Line lists (kind E): every row matches exactly one imported line (same date ±3 days, amount, account). Counts and totals are equal. "Counts as new money = No" rows are exactly the transfer / fee-from-site lines.
+- Fixed suppliers / employees: total paid in 2026 per supplier and per employee (and the number of payments and last date for employees) equals Books.
+- Fixed open invoices: one open item per row, and the total still to collect is equal.
+- Output: a table of check, workbook value, Books value and difference. Any difference over half a cent fails the check.
+
+### 8.4 Testing it without the real files
+
+A committed generator (`server/tools/test-harness/make-books-fixture.cjs`) writes an **invented** workbook and export of exactly the same shape (every sheet kind A–E, the undated row, float noise, a two-sheet transfer, a text reference, a blank fee rate) into a temp folder, with a matching mapping file. Everything in them is made up. `run-books-import-test.cjs` then runs the import and check scripts against PGlite: a clean apply, a re-run refused, a changed amount making the check fail with nothing written, an unmapped label refusing `--apply`, and an unpaired transfer refusing `--apply`.
+
+## 9. Test plan (Phase 8)
+
+Written in the existing `server/tools/test-harness/run-*-test.cjs` style: real HTTP against `dist/app.js` on PGlite.
+
+- **Balance:** every way of creating an entry (money in, out, transfer, fee from site, voucher, pay salary, statement add, payment hook, reversal) produces lines whose debits equal credits. The posting service rejects an unbalanced set.
+- **Locks:** create, reverse, cancel and voucher edits on or before `books_locked_through`, or in a locked month, return 409. The lock date can't move backward. Unlocking is Admin only.
+- **Organization isolation:** organization B can't read, post to, match or lock organization A's accounts, entries, vouchers or statements, and can't point an entry at A's project, invoice or supplier (blocked by the composite foreign keys and by the service).
+- **Roles and switch:** Employee gets 403 on every `/api/books` route. An organization with `books_enabled = false` gets 403. With Books on, Site Accounts GET works and writes return 403. With Books off, Site Accounts is unchanged (the existing Site Accounts tests still pass).
+- **No duplicate posting:** a payment posts once; correcting it gives one reversal plus one new entry; cancelling it (or its receipt) gives one reversal; replaying the hook does nothing.
+- **Matching:** same amount within 3 days matches; 4 days or one cent off doesn't. A book line is matched at most once. The two "missing" lists are exact complements of the matched set.
+- **Reports:** the trial balance is zero; each account's running balance equals the sum of its lines; the P&L puts site costs outside company results; per-project earnings equal fees tagged with the project.
+- **Import:** see §8.4.
+- Client and server build. All existing harness tests pass.
+
+## 10. Phases after approval
+
+1. Migrations + `schema.prisma` by hand. 2. Accounts, categories, entries, posting service, transfers, locks, payments hook. 3. Vouchers, signatures, PDF, WhatsApp, reader. 4. Statements and matching. 5. Reports. 6. Frontend pages. 7. Import + check scripts with the invented fixture. 8. Tests, builds, all existing tests. Each phase is committed and pushed to `FEAT-08-books` with a short report.
 
 ## 11. Open questions for the admin
 
-1. **Why was the original `accounting_*` double-entry module removed (commit `18b7b0c`)?** No reason is recorded. Before building a second double-entry system we'd like to know what went wrong last time so we don't repeat it.
-2. Given OQ-1, do you want this design's approach (fresh `books_*` tables, reversal-not-edit, Opening-Balance-Equity postings — borrowed from the deleted module's good parts, but not its schema) — or something different?
-3. The dead `money_movements`/`money_locations`/`categories` tables (still in `schema.prisma`, unused) — leave them alone and unreferenced (this design's assumption), or should they be cleaned up at some point (not in this branch, per your instruction not to delete Site Accounts-era code here)?
-4. **Are project accounts a real place money sits (its own bank-like ledger), or a notional sub-ledger tracking how much of the company's own cash is earmarked for a given project's site work?** This changes how "fee taken from site money" should post (whether real cash also moves between real company accounts, or only the attribution changes).
-5. Real Lebanese chart-of-accounts codes for every account/category in §3 — this design uses placeholder names only; we need the actual code list from you (and only ever invented demo codes will appear in the repo/tests).
-6. What is the exact lock/cut-off date for the 2026 opening import, and is the workbook ready yet? **The file was not found at `C:\Users\Hassan\OneDrive\Desktop\books-import\2026-books.xlsx` as of this writing.**
-7. Who are the two signing parties on a voucher by default — always "company rep + counterparty," or sometimes two named company staff? Should the company-side default reuse `document_signers`, with only the counterparty's signature being a fresh live capture?
-8. Should bank/Whish statement column mappings be remembered per account (so re-uploading the same bank's monthly statement doesn't need re-mapping), or re-entered every upload? (This design assumes "remembered," via `books_bank_statement_imports.column_mapping`.)
-9. The moment an organization's `books_enabled` turns on, should Site Accounts become read-only **immediately**, or only once that organization's opening import is confirmed complete? (This design assumes immediately, since the point of turning the flag on is that Books is now the record of truth — but a short grace period may be safer operationally.)
-10. OK to add two new dependencies: a signature-pad library on the client, and an xlsx/csv parser on the server (§7)?
+1. **Why was the earlier accounting module removed?** No reason is recorded, and it's worth knowing before building a second one.
+2. Is this approach right (new `books_*` tables; reversal instead of edit; openings against Opening Balance Equity)?
+3. The abandoned `money_locations` / `money_movements` / `categories` tables: leave them untouched (this design's assumption), or clean them up later in a separate change?
+4. **Fee rate:** is reusing `projects.nextudio_share_percent` fine, with 0 meaning "no rate"? Is the rate only for contracting fees taken from site money, or also for PM fees? Should Books only *suggest* the fee (rate × client site payment), or post it automatically?
+5. **Chart codes:** the workbook carries codes only for project accounts and the backup's counter and cost accounts. Please supply the codes for every company money account and every money-out / money-in category. A short mapping list kept with your files is enough.
+6. **Project money (§3.4):** do you and the accountant agree that a project account is "client money held" (client advances), with site costs outside company results, and site cash boxes as separate money accounts?
+7. **Signatures:** the demo stores two signatures per voucher (other party + company). Should the company's be drawn fresh every time, or should a stored signature from `document_signers` be allowed?
+8. **Open invoices:** carry them in as memo `books_open_items` (proposed), or create real app invoices? We only know the amount still to collect, so a real invoice would need made-up totals and dates.
+9. **Switching on:** with `books_enabled` on, should Site Accounts become read-only immediately, or only after the import has been applied for that organization?
+10. OK to add the two new libraries in §7?
+11. Stay on a cash basis (matches your workbook), or plan for accruals later?
+12. Your workbook's notes mention a backup of your accounting system with voucher numbers and codes. Should that backup be a source for codes or counterparties, or is the workbook enough?
+13. Employees aren't created by the import (§8.2 step 5): fine to add any missing ones by hand first?
 
 ---
 
-Awaiting approval before any schema, migration, or code is written.
+Waiting for approval before any schema, migration or code is written.
