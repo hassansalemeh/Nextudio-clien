@@ -18,6 +18,7 @@ export const listPaymentsTool = {
     const rows = inRange.slice(0, 50).map((payment) => ({
       payment_date: payment.payment_date,
       amount: payment.amount,
+      currency: 'USD',
       method: payment.method,
       client_name: payment.client_name,
       project_name: payment.project_name,

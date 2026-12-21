@@ -24,6 +24,7 @@ export const getSiteSpendingTool = {
       enabled: true,
       month: args.month ?? 'all time',
       total_spent: total,
+      currency: 'USD',
       divisions,
       source: { type: 'project', id: args.project_id, label: 'Site spending', path: '/site-accounts' },
     }

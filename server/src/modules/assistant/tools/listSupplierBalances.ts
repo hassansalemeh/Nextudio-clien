@@ -21,8 +21,9 @@ export const listSupplierBalancesTool = {
       billed: supplier.billed,
       paid: supplier.paid,
       owed: supplier.owed,
+      currency: 'USD',
       source: { type: 'supplier', id: supplier.id, label: supplier.name, path: '/site-accounts' },
     }))
-    return { enabled: true, total_owed, truncated: suppliers.length > 50, rows }
+    return { enabled: true, total_owed, currency: 'USD', truncated: suppliers.length > 50, rows }
   },
 }

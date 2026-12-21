@@ -23,6 +23,7 @@ export const getProjectFinancialsTool = {
       confirmed_revenue: row.amount,
       labor_cost: row.deducted,
       remaining: row.remaining,
+      currency: 'USD',
       source: { type: 'project', id: row.project_id, label: row.name, path: `/projects/${row.project_id}` },
     }))
   },

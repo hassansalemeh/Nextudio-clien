@@ -30,6 +30,7 @@ export const getClientBalanceTool = {
       .map((entry) => ({
         client_name: entry.client_name,
         balance_due: entry.balance_due,
+        currency: 'USD',
         source: { type: 'client', id: entry.client_id, label: entry.client_name, path: '/clients' },
       }))
     return rows

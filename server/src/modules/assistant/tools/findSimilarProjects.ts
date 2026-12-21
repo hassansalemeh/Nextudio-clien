@@ -51,6 +51,7 @@ export const findSimilarProjectsTool = {
         location: project.location,
         status: project.status,
         fee: project.total_fee,
+        currency: 'USD',
         area_sqm: null as number | null,
         start_date: project.start_date,
         relevance: score,

@@ -38,6 +38,7 @@ export const listProjectsTool = {
       status: p.status,
       start_date: p.start_date,
       total_fee: p.total_fee,
+      currency: 'USD',
       source: { type: 'project', id: p.id, label: p.name, path: `/projects/${p.id}` },
     }))
   },

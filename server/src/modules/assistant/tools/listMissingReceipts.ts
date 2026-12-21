@@ -18,6 +18,7 @@ export const listMissingReceiptsTool = {
     const rows = receipts.slice(0, 50).map((receipt) => ({
       date: receipt.date,
       amount: receipt.amount,
+      currency: 'USD',
       who: receipt.who,
       where: receipt.where,
       days_old: receipt.days,

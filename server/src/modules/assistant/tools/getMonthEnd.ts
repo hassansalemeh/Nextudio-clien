@@ -19,6 +19,7 @@ export const getMonthEndTool = {
     return {
       enabled: true,
       month: monthEnd.month,
+      currency: 'USD',
       site_totals: monthEnd.site_totals,
       supplier_totals: monthEnd.supplier_totals,
       sites_overspent: monthEnd.checks.sites_overspent,
