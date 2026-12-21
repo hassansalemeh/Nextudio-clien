@@ -14,3 +14,4 @@ backups/
 
 # history files loaded with import-site-history: they hold a company's real figures
 server/imports/
+ai-test.env
