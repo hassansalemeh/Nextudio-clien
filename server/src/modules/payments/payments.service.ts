@@ -4,6 +4,7 @@ import { prisma } from '../../db'
 import { HttpError, roundMoney } from '../../shared'
 import type { paymentBody } from './payments.schemas'
 import * as paymentsRepository from './payments.repository'
+import { reverseBooksEntryForPayment } from '../books/payment-hook'
 
 // The only place payments are created or changed. A payment is money received from a client:
 // it always belongs to a project and may also be applied to that project's invoice.
@@ -55,7 +56,7 @@ export async function createPayment(organizationId: string, body: PaymentInput) 
 }
 
 // A correction: what the payment looked like before is kept in payment_revisions. Payments are never deleted.
-export async function correctPayment(organizationId: string, id: string, body: PaymentInput) {
+export async function correctPayment(organizationId: string, id: string, body: PaymentInput, correctedBy: string) {
   const input = { ...body, amount: roundMoney(body.amount) }
   await prisma.$transaction(async (tx) => {
     const current = await paymentsRepository.selectPaymentRowForUpdate(tx, organizationId, id)
@@ -65,6 +66,8 @@ export async function correctPayment(organizationId: string, id: string, body: P
     const receipt = await paymentsRepository.selectActiveReceiptForPayment(tx, id)
     if (receipt) throw new HttpError(400, `This payment has receipt ${receipt.receipt_number}. Cancel the receipt to correct it.`)
     await checkPayment(tx, organizationId, input, id)
+    // if this payment is in Books, its entry is reversed here; it then waits to be posted again as corrected
+    await reverseBooksEntryForPayment(tx, organizationId, id, correctedBy, 'The payment was corrected')
     await paymentsRepository.insertPaymentRevision(tx, id, current.row)
     await paymentsRepository.updatePayment(tx, organizationId, id, input)
   })
@@ -79,6 +82,7 @@ export async function cancelPayment(organizationId: string, id: string, reason: 
     if (payment.cancelled_at) throw new HttpError(400, 'This payment is already cancelled')
     const receipt = await paymentsRepository.selectActiveReceiptForPayment(tx, id)
     if (receipt) throw new HttpError(400, `This payment has receipt ${receipt.receipt_number}. Cancel the receipt instead.`)
+    await reverseBooksEntryForPayment(tx, organizationId, id, cancelledBy, reason)
     await paymentsRepository.updatePaymentCancelled(tx, id, cancelledBy, reason)
   })
 }
