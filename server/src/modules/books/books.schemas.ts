@@ -158,3 +158,41 @@ export const vouchersQuery = z.object({
   voucher_type: z.enum(VOUCHER_TYPES).nullable().optional().default(null),
   limit: z.coerce.number().int().min(1).max(2000).optional().default(500),
 })
+
+// ---- statements ----
+
+const column = z.number().int().min(0).max(200)
+export const statementMapping = z.object({
+  header_row: z.number().int().min(1).max(200),
+  date: column,
+  description: column.nullable().optional().default(null),
+  amount_mode: z.enum(['single', 'in_out'], { error: 'Choose one amount column, or a money-in and a money-out column' }),
+  amount: column.nullable().optional().default(null),
+  money_in: column.nullable().optional().default(null),
+  money_out: column.nullable().optional().default(null),
+  flip_sign: z.boolean().optional().default(false),
+  date_format: z.enum(['dmy', 'mdy']).optional().default('dmy'),
+})
+
+// the file travels inside the JSON body (a statement is small), so the mapping can travel with it
+const fileBase64 = z.string({ error: 'Choose a file' }).min(1, 'Choose a file').max(4_200_000, 'The largest a statement file can be is 3 MB')
+
+export const statementFileBody = z.object({ account_id: idString('Account'), file_base64: fileBase64 })
+export const statementUploadBody = z.object({
+  account_id: idString('Account'),
+  file_name: text('File name', { max: 200 }),
+  file_base64: fileBase64,
+  mapping: statementMapping,
+})
+export const statementsQuery = z.object({ account_id: optionalIdString('Account') })
+export const statementLineParams = z.object({ id: idString('id'), lineId: idString('lineId') })
+export const statementMatchBody = z.object({ entry_line_id: idString('Line') })
+export const statementAddBody = z.object({
+  category_id: optionalIdString('Category'),
+  transfer_account_id: optionalIdString('Other account'),
+  project_id: optionalIdString('Project'),
+  invoice_id: optionalIdString('Invoice'),
+  open_item_id: optionalIdString('Open invoice'),
+  description: optionalText('Description', { max: 500 }),
+  ...who,
+})

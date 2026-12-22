@@ -164,6 +164,11 @@ export async function reverseEntry(tx: Prisma.TransactionClient, organizationId:
     },
     select: { id: true },
   })
+  // a statement line matched to the reversed entry is back to "not in the books"
+  await tx.books_statement_lines.updateMany({
+    where: { organization_id: org, matched_line_id: { in: original.lines.map((line) => line.id) } },
+    data: { status: 'unmatched', matched_line_id: null },
+  })
   if (original.voucher && original.voucher.cancelled_at === null) {
     await tx.$executeRaw`UPDATE books_vouchers SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason} WHERE id = ${original.voucher.id}`
   }

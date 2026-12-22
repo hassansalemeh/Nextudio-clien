@@ -35,11 +35,13 @@ import {
   reverse,
 } from './entries.service'
 import { loadLocks, lockMonth, moveLockedThrough, unlockMonth } from './locks.service'
+import { registerBooksStatementRoutes } from './statements.routes'
 import { registerBooksVoucherRoutes } from './vouchers.routes'
 
 // Books: admin only, and only for a company that has it switched on (organizations.books_enabled).
 export function registerBooksRoutes(app: Express) {
   registerBooksVoucherRoutes(app)
+  registerBooksStatementRoutes(app)
 
   // ---- the chart of accounts and the categories: the company's own editable data ----
 

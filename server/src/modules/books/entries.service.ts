@@ -176,27 +176,29 @@ export async function createMoneyOut(organizationId: string, input: MoneyOut, us
 
 // Money moving between two of the company's places, or client money moving between two project accounts. Never
 // income, never a cost.
-export async function createTransfer(organizationId: string, input: Transfer, userId: string) {
+export async function createTransferWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: Transfer, userId: string) {
   if (input.from_account_id === input.to_account_id) throw new HttpError(400, 'Choose two different accounts')
-  const id = await prisma.$transaction(async (tx) => {
-    await assertDateNotInFuture(tx, input.entry_date)
-    const from = await accountsRepository.selectAccountRow(organizationId, input.from_account_id, tx)
-    const to = await accountsRepository.selectAccountRow(organizationId, input.to_account_id, tx)
-    if (!from || !to) throw new HttpError(400, 'Account does not exist')
-    const bothPlaces = from.kind === 'money' && to.kind === 'money'
-    const bothProjects = from.kind === 'project' && to.kind === 'project'
-    if (!bothPlaces && !bothProjects) throw new HttpError(400, 'A transfer is between two money accounts, or between two project accounts')
-    const amountValue = roundMoney(input.amount)
-    return postEntry(
-      tx,
-      organizationId,
-      { entry_date: input.entry_date, kind: 'transfer', amount: amountValue, description: input.description, external_ref: input.external_ref, created_by: userId },
-      [
-        { account_id: to.id.toString(), debit: amountValue, project_id: idOf(to.project_id) },
-        { account_id: from.id.toString(), credit: amountValue, project_id: idOf(from.project_id) },
-      ]
-    )
-  })
+  await assertDateNotInFuture(tx, input.entry_date)
+  const from = await accountsRepository.selectAccountRow(organizationId, input.from_account_id, tx)
+  const to = await accountsRepository.selectAccountRow(organizationId, input.to_account_id, tx)
+  if (!from || !to) throw new HttpError(400, 'Account does not exist')
+  const bothPlaces = from.kind === 'money' && to.kind === 'money'
+  const bothProjects = from.kind === 'project' && to.kind === 'project'
+  if (!bothPlaces && !bothProjects) throw new HttpError(400, 'A transfer is between two money accounts, or between two project accounts')
+  const amountValue = roundMoney(input.amount)
+  return postEntry(
+    tx,
+    organizationId,
+    { entry_date: input.entry_date, kind: 'transfer', amount: amountValue, description: input.description, external_ref: input.external_ref, created_by: userId },
+    [
+      { account_id: to.id.toString(), debit: amountValue, project_id: idOf(to.project_id) },
+      { account_id: from.id.toString(), credit: amountValue, project_id: idOf(from.project_id) },
+    ]
+  )
+}
+
+export async function createTransfer(organizationId: string, input: Transfer, userId: string) {
+  const id = await prisma.$transaction((tx) => createTransferWithinTransaction(tx, organizationId, input, userId))
   return loadEntry(organizationId, id)
 }
 
