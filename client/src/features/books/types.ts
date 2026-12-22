@@ -1,0 +1,187 @@
+export type Account = {
+  id: string
+  code: string
+  name: string
+  kind: 'money' | 'project' | 'income' | 'expense' | 'partners' | 'pass_through' | 'equity' | 'clearing'
+  money_type: string | null
+  report_group: string | null
+  project_id: string | null
+  project_name: string | null
+  external_number: string | null
+  is_active: boolean
+  total_debit: string
+  total_credit: string
+  balance: string
+}
+
+export type Category = {
+  id: string
+  name: string
+  direction: 'in' | 'out'
+  account_id: string | null
+  account_code: string | null
+  account_name: string | null
+  account_kind: string | null
+  to_project_account: boolean
+  needs_project: boolean
+  records_payment: boolean
+  is_active: boolean
+  position: number
+}
+
+export type EntryLine = { id: string; account_id: string; account_code: string; account_name: string; account_kind: string; debit: string; credit: string }
+
+export type Entry = {
+  id: string
+  entry_date: string
+  kind: 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'opening'
+  amount: string
+  description: string
+  category_name: string | null
+  project_id: string | null
+  project_name: string | null
+  who: string | null
+  invoice_number: string | null
+  open_item_ref: string | null
+  payment_id: string | null
+  external_ref: string | null
+  reversal_of_id: string | null
+  reversed_at: string | null
+  reverse_reason: string | null
+  imported: boolean
+  voucher: { id: string; voucher_type: string; voucher_number: string; cancelled: boolean } | null
+  lines: EntryLine[]
+}
+
+export type Project = { id: string; name: string; client_id: string; client_name: string }
+
+export type PaymentToPost = { id: string; payment_date: string; amount: string; reason: string; project_name: string; client_name: string; invoice_number: string | null; locked: boolean }
+
+export type Voucher = {
+  id: string
+  voucher_type: 'payment' | 'receipt'
+  voucher_number: string
+  entry_id: string
+  entry_date: string
+  amount: string
+  party_name: string
+  party_phone: string | null
+  service: string | null
+  category_name: string | null
+  money_account_name: string | null
+  project_name: string | null
+  items: { description: string; amount: string }[]
+  other_party_signed_by: string | null
+  company_signed_by: string | null
+  has_photo: boolean
+  cancelled: boolean
+  cancel_reason: string | null
+}
+
+export type Mapping = {
+  header_row: number
+  date: number
+  description: number | null
+  amount_mode: 'single' | 'in_out'
+  amount: number | null
+  money_in: number | null
+  money_out: number | null
+  flip_sign: boolean
+  date_format: 'dmy' | 'mdy'
+}
+
+export type StatementPreview = { rows: string[][]; total_rows: number; mapping: Mapping | null; remembered: boolean; found: { lines: number; skipped: number } | null }
+
+export type StatementSummary = { id: string; account_id: string; account_name: string; file_name: string; period_from: string; period_to: string; lines: number; matched: number; unmatched: number; ignored: number }
+
+export type StatementLine = {
+  id: string
+  line_date: string
+  amount: string
+  description: string
+  status: 'unmatched' | 'matched' | 'added' | 'ignored'
+  entry: { id: string; entry_date: string; description: string } | null
+}
+
+export type Statement = {
+  id: string
+  account_id: string
+  account_name: string
+  file_name: string
+  period_from: string
+  period_to: string
+  lines: StatementLine[]
+  not_in_books: StatementLine[]
+  not_on_statement: { entry_line_id: string; entry_id: string; entry_date: string; amount: string; description: string }[]
+  totals: { statement: string; matched: string; not_in_books: string; ignored: string }
+}
+
+export type Overview = {
+  money_accounts: { id: string; code: string; name: string; money_type: string | null; balance: string; is_active: boolean }[]
+  money_total: string
+  client_money_held: string
+  company_money: string
+  month: string
+  this_month: PlSummary
+  this_year: PlSummary
+  to_collect: string
+  payments_to_post: number
+  statement_lines_not_in_books: number
+}
+type PlSummary = { income: string; costs: string; result_before_partners: string; paid_to_partners: string; result_after_partners: string }
+
+export type PlGroup = { key: string; label: string; total: string; accounts: { account_id: string; code: string; name: string; amount: string }[] }
+export type ProfitAndLoss = {
+  income: PlGroup[]
+  income_total: string
+  costs: PlGroup[]
+  costs_total: string
+  result_before_partners: string
+  partners: { paid: string; received: string; accounts: { account_id: string; code: string; name: string; paid: string; received: string }[] }
+  result_after_partners: string
+}
+
+export type TrialBalance = { accounts: { account_id: string; code: string; name: string; kind: string; debit: string; credit: string }[]; total_debit: string; total_credit: string; balanced: boolean }
+
+export type AccountStatement = {
+  account: { id: string; code: string; name: string; kind: string }
+  opening_balance: string
+  total_in: string
+  total_out: string
+  closing_balance: string
+  lines: { line_id: string; entry_id: string; entry_date: string; description: string; category_name: string | null; reference: string | null; reversed: boolean; is_reversal: boolean; money_in: string; money_out: string; balance: string }[]
+}
+
+export type ProjectsReport = {
+  projects: {
+    project_id: string
+    project_name: string
+    client_name: string | null
+    fee_percent: string
+    fees: string
+    paid_back: string
+    sub_consultants: string
+    client_costs: string
+    other_costs: string
+    earnings: string
+    site_money_received: string
+    site_costs_paid: string
+    fees_taken_from_site: string
+    site_money_held: string
+  }[]
+  totals: { fees: string; earnings: string; site_money_held: string }
+}
+
+export type ToCollect = {
+  invoices: { id: string; invoice_number: string; title: string; invoice_date: string; client_name: string | null; project_name: string | null; total: string; paid: string; to_collect: string; open: boolean }[]
+  open_items: { id: string; external_ref: string; description: string; as_of: string; client_name: string | null; project_id: string | null; project_name: string | null; amount_open: string; collected: string; to_collect: string; open: boolean; cancelled: boolean }[]
+  total_to_collect: string
+}
+
+export type SupplierRow = { id: string; name: string; trade: string | null; phone: string | null; is_active: boolean; paid: string; payments: number; last_paid: string | null }
+export type EmployeeRow = { id: string; full_name: string; position: string; monthly_salary: string; is_active: boolean; paid_in_month: string; paid_in_year: string; last_paid: string | null; salary_paid_for_month: boolean }
+
+export type Locks = { locked_through: string | null; site_accounts_archived: boolean; months: { month: string; locked_at: string }[]; reopened: { month: string; locked_at: string; unlocked_at: string }[] }
+
+// What every Books tab is handed: the company's accounts, categories and projects, and a way to load them again
+export type BooksData = { accounts: Account[]; categories: Category[]; projects: Project[]; reload: () => Promise<void> }

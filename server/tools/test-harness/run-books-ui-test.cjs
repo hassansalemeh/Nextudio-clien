@@ -1,0 +1,215 @@
+// Books (FEAT-08), the screens: zero production connection (see books-harness.cjs).
+//
+// Serves the real built client from the in-memory server and drives it with a real headless browser: logs in as an
+// invented admin, opens every Books tab, records money in, confirms a suggested fee, saves a voucher signed on the
+// two pads, uploads a statement, pays a salary and reads the reports. Fails on any browser error. A company with
+// Books switched off must not see the Books menu entry.
+//
+// Usage (from the repo root), after `npm run build` in client/:
+//   node server/tools/test-harness/run-books-ui-test.cjs
+//
+// Needs Edge or Chrome on this machine. Deletes server/public (its temporary copy of the built client) when done.
+
+const fs = require('fs')
+const path = require('path')
+const { startBooksHarness } = require('./books-harness.cjs')
+
+const SERVER_DIR = path.resolve(__dirname, '..', '..')
+const CLIENT_DIST_DIR = path.resolve(SERVER_DIR, '..', 'client', 'dist')
+const SERVER_PUBLIC_DIR = path.join(SERVER_DIR, 'public')
+const BROWSERS = ['C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', '/usr/bin/google-chrome', '/usr/bin/chromium']
+
+async function main() {
+  if (!fs.existsSync(path.join(CLIENT_DIST_DIR, 'index.html'))) throw new Error('Build the client first: npm run build in client/')
+  const executablePath = BROWSERS.find((candidate) => fs.existsSync(candidate))
+  if (!executablePath) throw new Error('This test needs Edge or Chrome installed')
+  // the server only serves the website if server/public exists when it starts
+  fs.rmSync(SERVER_PUBLIC_DIR, { recursive: true, force: true })
+  fs.cpSync(CLIENT_DIST_DIR, SERVER_PUBLIC_DIR, { recursive: true })
+
+  let browser = null
+  try {
+    const h = await startBooksHarness('books-ui')
+    const { db, record, pastMonth } = h
+    const { chromium } = require(path.join(SERVER_DIR, 'node_modules', 'playwright-core'))
+
+    const A = await h.seedCompany('Example Studio A')
+    const C = await h.seedCompany('Example Studio C', { books: false })
+    await h.seedChart(A.admin)
+    await h.seedProject(A.orgId, 'Example Client One', 'Example Villa', 10)
+    await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect', 'Architect', 1200, $1)", [A.orgId])
+
+    browser = await chromium.launch({ executablePath, headless: true })
+    const errors = []
+    const openPage = async () => {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+      const page = await context.newPage()
+      page.on('pageerror', (err) => errors.push(`page error: ${err.message}`))
+      page.on('console', (message) => {
+        if (message.type() === 'error') errors.push(`console: ${message.text()}`)
+      })
+      return page
+    }
+    const login = async (page, company) => {
+      await page.goto(h.baseUrl)
+      await page.fill('input[type="email"]', company.email)
+      await page.fill('input[type="password"]', company.password)
+      await page.click('button[type="submit"]')
+      await page.waitForSelector('.sidebar-nav')
+      // before the login the app asks "who am I?" and is told 401: expected, and not an error of a Books screen
+      for (let i = errors.length - 1; i >= 0; i--) if (errors[i].includes('401 (Unauthorized)')) errors.splice(i, 1)
+    }
+    const field = (page, label) => page.locator('label.form-field', { hasText: label }).first()
+    const toast = (page, text) => page.waitForSelector(`.toast-success:has-text("${text}")`, { timeout: 15000 })
+    const step = async (name, run) => {
+      try {
+        await run()
+        record(name, true)
+      } catch (err) {
+        record(name, false, String(err.message).split('\n')[0])
+      }
+    }
+    const draw = async (page, canvas) => {
+      await canvas.scrollIntoViewIfNeeded()
+      const box = await canvas.boundingBox()
+      await page.mouse.move(box.x + 30, box.y + 40)
+      await page.mouse.down()
+      await page.mouse.move(box.x + 90, box.y + 90, { steps: 6 })
+      await page.mouse.move(box.x + 160, box.y + 50, { steps: 6 })
+      await page.mouse.up()
+    }
+
+    const page = await openPage()
+    await login(page, A)
+
+    await step('the menu shows Books for a company that has it on', async () => {
+      await page.click('.nav-link:has-text("Books")')
+      await page.waitForSelector('text=Money in all accounts')
+    })
+
+    await step('money in: the form shows the posting before saving, then records it', async () => {
+      await page.goto(`${h.baseUrl}/books/money-in`)
+      await field(page, 'Received in').locator('select').selectOption({ label: 'Example bank ($0.00)' })
+      await field(page, 'Category').locator('select').selectOption({ label: 'From partners' })
+      await field(page, 'Amount').locator('input').fill('500')
+      await field(page, 'Description').locator('input').fill('Partners put money in')
+      await page.waitForSelector('text=This will post')
+      const preview = await page.locator('form >> text=1010 · Example bank').count()
+      if (preview === 0) throw new Error('the posting preview does not show the bank account')
+      await page.click('button:has-text("Record money in")')
+      await toast(page, 'Money in recorded')
+      await page.waitForSelector('td:has-text("Partners put money in")')
+    })
+
+    await step('an entry shows the double-entry posting it made', async () => {
+      await page.locator('tr', { hasText: 'Partners put money in' }).locator('button:has-text("Posting")').click()
+      await page.waitForSelector('td:has-text("3000 · Partners")')
+    })
+
+    await step('client site money suggests the project fee, which the admin confirms', async () => {
+      await field(page, 'Category').locator('select').selectOption({ label: 'Client site money' })
+      await field(page, 'Project').locator('select').selectOption({ label: 'Example Villa' })
+      await field(page, 'Amount').locator('input').fill('1000')
+      await field(page, 'Description').locator('input').fill('Client money for the site')
+      await page.click('button:has-text("Record money in")')
+      await page.waitForSelector('h2:has-text("Fee on this site payment?")')
+      await page.waitForSelector('text=fee rate is 10%')
+      const panel = page.locator('.card', { hasText: 'Fee on this site payment?' })
+      const suggested = await panel.locator('label.form-field', { hasText: 'Fee' }).last().locator('input').inputValue()
+      if (suggested !== '100') throw new Error(`suggested fee was ${suggested}`)
+      const before = Number((await db.query("select count(*)::int as n from books_entries where kind = 'fee_from_site'")).rows[0].n)
+      if (before !== 0) throw new Error('the fee was posted before the admin confirmed it')
+      await panel.locator('label.form-field', { hasText: 'Counts as' }).locator('select').selectOption({ label: 'Contracting fee' })
+      await panel.locator('button:has-text("Confirm the fee")').click()
+      await toast(page, 'Fee recorded')
+    })
+
+    await step('a voucher is signed on both pads and saved with its money', async () => {
+      await page.goto(`${h.baseUrl}/books/vouchers`)
+      await page.click('button:has-text("New voucher")')
+      await field(page, 'Paid from').locator('select').selectOption({ label: 'Example bank' })
+      await field(page, 'Category').locator('select').selectOption({ label: 'Rent' })
+      await field(page, 'Paid to').locator('input').fill('Example Landlord')
+      await page.fill('input[aria-label="Item description"]', 'Office rent')
+      await page.fill('input[aria-label="Item amount"]', '300')
+      const pads = page.locator('canvas')
+      await draw(page, pads.nth(0))
+      await draw(page, pads.nth(1))
+      await field(page, 'Signed by').locator('input').fill('Example Admin')
+      await page.waitForSelector('text=Saving this voucher will post')
+      await page.click('button:has-text("Save voucher")')
+      await toast(page, 'PV-0001 saved')
+      await page.waitForSelector('td:has-text("PV-0001")')
+      const signatures = Number((await db.query('select count(*)::int as n from books_voucher_signatures where octet_length(image) > 200')).rows[0].n)
+      if (signatures !== 2) throw new Error(`expected 2 drawn signatures, found ${signatures}`)
+    })
+
+    await step('a statement is uploaded, its columns guessed, and the leftovers listed', async () => {
+      const month = pastMonth(0).month
+      const csv = ['Date,Details,Money out,Money in', `01/${month.slice(5)}/${month.slice(0, 4)},Bank charges,4.50,`].join('\n')
+      await page.goto(`${h.baseUrl}/books/statements`)
+      await page.locator('label', { hasText: 'Account' }).first().locator('select').selectOption({ label: 'Example bank' })
+      await page.setInputFiles('input[type="file"]', { name: 'example.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+      await page.waitForSelector('text=The columns were guessed from the titles')
+      await page.click('button:has-text("Save and match")')
+      await page.waitForSelector('h2:has-text("On the statement, not in the books (1)")')
+      await page.click('button:has-text("Add to the books")')
+      await page.locator('.modal label.form-field select').selectOption({ label: 'Bank charges' })
+      await page.click('.modal button:has-text("Add")')
+      await toast(page, 'Added to the books')
+      await page.waitForSelector('h2:has-text("On the statement, not in the books (0)")')
+    })
+
+    await step('"Pay salary" records the salary in one click', async () => {
+      await page.goto(`${h.baseUrl}/books/employees`)
+      await page.locator('label', { hasText: 'Paid from' }).locator('select').selectOption({ index: 2 })
+      await page.click('button:has-text("Pay salary")')
+      await toast(page, 'Salary of Example Architect')
+      await page.waitForSelector('.status-paid:has-text("Paid")')
+    })
+
+    await step('the reports show the figures, and the trial balance balances', async () => {
+      await page.goto(`${h.baseUrl}/books/reports`)
+      await page.waitForSelector('td:has-text("Result before partners")')
+      await page.waitForSelector('td:has-text("4010 · Contracting fees")')
+      await page.click('button:has-text("Trial balance")')
+      await page.waitForSelector('text=The books balance')
+      await page.click('button:has-text("Per project")')
+      await page.waitForSelector('td:has-text("Example Villa")')
+      await page.click('button:has-text("Account statement")')
+      await page.locator('label', { hasText: 'Account' }).locator('select').selectOption({ label: '1010 · Example bank' })
+      await page.waitForSelector('td:has-text("Closing balance")')
+    })
+
+    for (const [tab, text] of [['overview', 'Client money held'], ['money-out', 'Record money out'], ['transfers', 'Transfer between accounts'], ['to-collect', 'Still to collect'], ['suppliers', 'Add a supplier'], ['settings', 'Chart of accounts'], ['month-close', 'Start date']]) {
+      await step(`the ${tab} tab opens`, async () => {
+        await page.goto(`${h.baseUrl}/books/${tab}`)
+        await page.waitForSelector(`text=${text}`, { timeout: 15000 })
+      })
+    }
+
+    await step('the month-close tab locks last month', async () => {
+      await page.locator('tr', { hasText: pastMonth(1).month }).locator('button:has-text("Lock")').click()
+      await toast(page, 'is locked')
+    })
+
+    const offPage = await openPage()
+    await login(offPage, C)
+    record('a company with Books off has no Books menu entry', (await offPage.locator('.nav-link:has-text("Books")').count()) === 0)
+
+    record('the browser reported no errors', errors.length === 0, errors.slice(0, 3).join(' | '))
+    await browser.close()
+    browser = null
+    fs.rmSync(SERVER_PUBLIC_DIR, { recursive: true, force: true })
+    await h.checkEveryEntryBalances()
+    await h.finish('every Books tab opens and the main jobs (money in, fee, voucher, statement, salary, reports, lock) work in a real browser.')
+  } finally {
+    if (browser) await browser.close().catch(() => undefined)
+    fs.rmSync(SERVER_PUBLIC_DIR, { recursive: true, force: true })
+  }
+}
+
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

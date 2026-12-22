@@ -29,6 +29,7 @@ import SignaturesAndStampsPage from '../features/signatures-and-stamps/pages/Sig
 import SiteVisitsPage from '../features/site-visits/pages/SiteVisitsPage'
 import SiteAccountsPage from '../features/site-accounts/pages/SiteAccountsPage'
 import { circleNavigate } from '../features/site-accounts/circleTransition'
+import BooksPage from '../features/books/pages/BooksPage'
 import AssignWorkPage from '../features/work-assignments/pages/AssignWorkPage'
 import TimeTrackingPage from '../features/time-tracking/pages/TimeTrackingPage'
 
@@ -98,6 +99,13 @@ function App() {
   // It is switched on per company: for everyone else neither the button nor the space exists (and the
   // server refuses its API regardless).
   const hasSiteAccounts = !isEmployee && user.siteAccountsEnabled
+  // Books (the accounting module) is switched on per company too. Once its history is imported, Site Accounts is
+  // archived: still reachable to read, from a quieter link, and the server refuses every change to it.
+  const hasBooks = !isEmployee && user.booksEnabled === true
+  const siteAccountsArchived = hasSiteAccounts && user.siteAccountsArchived === true
+  const navSections = hasBooks
+    ? sections.map((section) => (section.title === 'Money' ? { ...section, links: [{ to: '/books', label: 'Books' }, ...section.links] } : section))
+    : sections
   if (hasSiteAccounts && location.pathname.startsWith('/site-accounts')) {
     return <SiteAccountsPage />
   }
@@ -133,7 +141,7 @@ function App() {
           </button>
         </div>
         <nav className="sidebar-nav" aria-label="Main navigation">
-          {sections.map((section) => {
+          {navSections.map((section) => {
             const collapsed = collapsedSections.includes(section.title)
             const activeSection = section.links.some((link) =>
               link.to === '/' ? location.pathname === '/' : location.pathname === link.to || location.pathname.startsWith(link.to + '/')
@@ -171,7 +179,7 @@ function App() {
         </nav>
         <div className="sidebar-footer">
           {hasSiteAccounts && <button type="button" className="sidebar-space-link" onClick={openSiteAccounts}>
-            <span>Site Accounts</span>
+            <span>{siteAccountsArchived ? 'Site Accounts (archived)' : 'Site Accounts'}</span>
             <span aria-hidden="true">→</span>
           </button>}
           {isEmployee && <span className="employee-name">{user.employeeName}</span>}
@@ -215,6 +223,8 @@ function App() {
           <Route path="/payments" element={<PaymentsPage />} />
           <Route path="/financial-summary" element={<ProjectFinancialSummaryPage />} />
           <Route path="/signatures" element={<SignaturesAndStampsPage />} />
+          {hasBooks && <Route path="/books" element={<BooksPage />} />}
+          {hasBooks && <Route path="/books/:tab" element={<BooksPage />} />}
         </Routes>}
       </main>
     </div>

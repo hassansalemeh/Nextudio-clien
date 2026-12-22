@@ -1,0 +1,177 @@
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0 0 var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 0.5rem;
+}
+
+.tab {
+  padding: 0.4rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 0.9rem;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.tab:hover {
+  background: var(--color-surface-subtle);
+  color: var(--color-text);
+}
+
+.tabActive,
+.tabActive:hover {
+  background: var(--color-accent-soft);
+  border-color: var(--color-border);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.posting {
+  margin: 0.5rem 0 0;
+  padding: 0.6rem 0.8rem;
+  background: var(--color-surface-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.posting table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.posting td {
+  padding: 0.15rem 0.4rem;
+}
+
+.posting .side {
+  width: 2.2rem;
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.posting .amount {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.postingTitle {
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.25rem;
+}
+
+.pad {
+  display: block;
+  width: 100%;
+  height: 160px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  touch-action: none;
+}
+
+.padRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.signGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+  margin: var(--space-4) 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.toolbar label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.inlineActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.notice {
+  padding: 0.7rem 0.9rem;
+  margin: 0 0 var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-soft);
+  font-size: 0.9rem;
+}
+
+.totalRow td {
+  font-weight: 700;
+  border-top: 2px solid var(--color-border-strong);
+}
+
+.groupRow td {
+  font-weight: 600;
+  background: var(--color-surface-subtle);
+}
+
+.subRow td:first-child {
+  padding-left: 1.6rem;
+  color: var(--color-text-muted);
+}
+
+.previewGrid {
+  overflow-x: auto;
+  max-height: 320px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  margin: var(--space-3) 0;
+  font-size: 0.8rem;
+}
+
+.previewGrid table {
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+
+.previewGrid td,
+.previewGrid th {
+  padding: 0.2rem 0.5rem;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+}
+
+.previewGrid .headerRow td {
+  background: var(--color-accent-soft);
+  font-weight: 600;
+}
+
+.itemRow {
+  display: grid;
+  grid-template-columns: 1fr 9rem auto;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
