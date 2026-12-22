@@ -1,0 +1,228 @@
+import { Prisma } from '../../generated/prisma/client'
+import { prisma } from '../../db'
+import { cents, dateInput, dateOnly, type Db, moneyText } from './books.shared'
+
+// Every Books report is a sum over books_entry_lines. A reversal sits on the same date as the entry it cancels, so
+// adding up every line gives the right figure for any period; the reports that split money in from money out
+// (partners, project money) look only at live entries, so a cancelled mistake shows as nothing, not as two movements.
+
+type Range = { from: string | null; to: string | null }
+
+const rangeSql = (range: Range) => Prisma.sql`
+  ${range.from ? Prisma.sql`AND e.entry_date >= ${dateInput(range.from)}` : Prisma.empty}
+  ${range.to ? Prisma.sql`AND e.entry_date <= ${dateInput(range.to)}` : Prisma.empty}`
+const LIVE_SQL = Prisma.sql`AND e.reversal_of_id IS NULL AND e.reversed_at IS NULL`
+
+export async function selectAccountList(organizationId: string, db: Db = prisma) {
+  const rows = await db.books_accounts.findMany({
+    where: { organization_id: BigInt(organizationId) },
+    select: { id: true, code: true, name: true, kind: true, report_group: true, project_id: true, money_type: true },
+    orderBy: [{ code: 'asc' }, { id: 'asc' }],
+  })
+  return rows.map((row) => ({ ...row, id: row.id.toString(), project_id: row.project_id === null ? null : row.project_id.toString() }))
+}
+
+// Debit and credit totals per account, in whole cents
+export async function selectSumsByAccount(organizationId: string, range: Range, liveOnly = false) {
+  const rows = await prisma.$queryRaw<{ account_id: bigint; debit: Prisma.Decimal; credit: Prisma.Decimal }[]>`
+    SELECT l.account_id, sum(l.debit) AS debit, sum(l.credit) AS credit
+    FROM books_entry_lines l JOIN books_entries e ON e.id = l.entry_id
+    WHERE l.organization_id = ${BigInt(organizationId)} ${rangeSql(range)} ${liveOnly ? LIVE_SQL : Prisma.empty}
+    GROUP BY l.account_id`
+  return new Map(rows.map((row) => [row.account_id.toString(), { debit: cents(row.debit), credit: cents(row.credit) }]))
+}
+
+// Live lines that carry a project, summed per project, kind of account, profit-and-loss heading and kind of entry
+export async function selectSumsByProject(organizationId: string, range: Range) {
+  const rows = await prisma.$queryRaw<{ project_id: bigint; kind: string; report_group: string | null; entry_kind: string; debit: Prisma.Decimal; credit: Prisma.Decimal }[]>`
+    SELECT l.project_id, a.kind, a.report_group, e.kind AS entry_kind, sum(l.debit) AS debit, sum(l.credit) AS credit
+    FROM books_entry_lines l
+    JOIN books_entries e ON e.id = l.entry_id
+    JOIN books_accounts a ON a.id = l.account_id
+    WHERE l.organization_id = ${BigInt(organizationId)} AND l.project_id IS NOT NULL ${LIVE_SQL} ${rangeSql(range)}
+    GROUP BY l.project_id, a.kind, a.report_group, e.kind`
+  return rows.map((row) => ({ project_id: row.project_id.toString(), kind: row.kind, report_group: row.report_group, entry_kind: row.entry_kind, debit: cents(row.debit), credit: cents(row.credit) }))
+}
+
+export async function selectProjects(organizationId: string, ids: string[]) {
+  if (ids.length === 0) return []
+  const rows = await prisma.projects.findMany({
+    where: { organization_id: BigInt(organizationId), id: { in: ids.map((id) => BigInt(id)) } },
+    select: { id: true, name: true, nextudio_share_percent: true, clients_projects_client_idToclients: { select: { name: true } } },
+    orderBy: { name: 'asc' },
+  })
+  return rows.map((row) => ({ id: row.id.toString(), name: row.name, client_name: row.clients_projects_client_idToclients?.name ?? null, fee_percent: row.nextudio_share_percent.toFixed(2) }))
+}
+
+// Every line of one account between two dates, oldest first, with what its entry says
+export async function selectAccountLines(organizationId: string, accountId: string, range: Range) {
+  const rows = await prisma.books_entry_lines.findMany({
+    where: {
+      organization_id: BigInt(organizationId),
+      account_id: BigInt(accountId),
+      entry: { entry_date: { ...(range.from ? { gte: dateInput(range.from) } : {}), ...(range.to ? { lte: dateInput(range.to) } : {}) } },
+    },
+    include: {
+      entry: {
+        select: { id: true, entry_date: true, kind: true, description: true, external_ref: true, counterparty_name: true, reversal_of_id: true, reversed_at: true, category: { select: { name: true } }, voucher: { select: { voucher_number: true } } },
+      },
+    },
+    orderBy: [{ entry: { entry_date: 'asc' } }, { entry_id: 'asc' }, { id: 'asc' }],
+  })
+  return rows.map((row) => ({
+    line_id: row.id.toString(),
+    entry_id: row.entry.id.toString(),
+    entry_date: dateOnly(row.entry.entry_date),
+    kind: row.entry.kind,
+    description: row.entry.description,
+    category_name: row.entry.category?.name ?? null,
+    reference: row.entry.voucher?.voucher_number ?? row.entry.external_ref,
+    who: row.entry.counterparty_name,
+    reversed: row.entry.reversed_at !== null,
+    is_reversal: row.entry.reversal_of_id !== null,
+    debit: cents(row.debit),
+    credit: cents(row.credit),
+  }))
+}
+
+// ---- to collect ----
+
+export async function selectInvoicesToCollect(organizationId: string) {
+  const rows = await prisma.$queryRaw<{ id: bigint; invoice_number: string; title: string; invoice_date: Date; due_date: Date | null; total: Prisma.Decimal; paid: Prisma.Decimal; client_name: string | null; project_id: bigint | null; project_name: string | null }[]>`
+    SELECT i.id, i.invoice_number, i.title, i.invoice_date, i.due_date, i.total, c.name AS client_name, i.project_id, p.name AS project_name,
+           coalesce((SELECT sum(amount) FROM payments WHERE payments.invoice_id = i.id AND payments.cancelled_at IS NULL), 0) AS paid
+    FROM invoices i
+    JOIN clients c ON c.id = i.client_id
+    LEFT JOIN projects p ON p.id = i.project_id
+    WHERE i.organization_id = ${BigInt(organizationId)}
+    ORDER BY i.invoice_date, i.id`
+  return rows.map((row) => ({
+    id: row.id.toString(),
+    invoice_number: row.invoice_number,
+    title: row.title,
+    invoice_date: dateOnly(row.invoice_date),
+    due_date: row.due_date === null ? null : dateOnly(row.due_date),
+    client_name: row.client_name,
+    project_id: row.project_id === null ? null : row.project_id.toString(),
+    project_name: row.project_name,
+    total: cents(row.total),
+    paid: cents(row.paid),
+  }))
+}
+
+export async function selectOpenItems(organizationId: string) {
+  const org = BigInt(organizationId)
+  const rows = await prisma.books_open_items.findMany({ where: { organization_id: org }, orderBy: [{ as_of: 'asc' }, { id: 'asc' }] })
+  const collected = await prisma.books_entries.groupBy({
+    by: ['open_item_id'],
+    where: { organization_id: org, open_item_id: { not: null }, reversal_of_id: null, reversed_at: null },
+    _sum: { amount: true },
+  })
+  const collectedOf = new Map(collected.map((row) => [row.open_item_id!.toString(), cents(row._sum.amount ?? 0)]))
+  const pick = (ids: (bigint | null)[]) => [...new Set(ids.filter((id): id is bigint => id !== null))]
+  const [clients, projects] = await Promise.all([
+    prisma.clients.findMany({ where: { organization_id: org, id: { in: pick(rows.map((r) => r.client_id)) } }, select: { id: true, name: true } }),
+    prisma.projects.findMany({ where: { organization_id: org, id: { in: pick(rows.map((r) => r.project_id)) } }, select: { id: true, name: true } }),
+  ])
+  const nameOf = (list: { id: bigint; name: string }[], id: bigint | null) => (id === null ? null : list.find((row) => row.id === id)?.name ?? null)
+  return rows.map((row) => ({
+    id: row.id.toString(),
+    external_ref: row.external_ref,
+    description: row.description,
+    as_of: dateOnly(row.as_of),
+    client_id: row.client_id === null ? null : row.client_id.toString(),
+    client_name: nameOf(clients, row.client_id),
+    project_id: row.project_id === null ? null : row.project_id.toString(),
+    project_name: nameOf(projects, row.project_id),
+    amount_open: cents(row.amount_open),
+    collected: collectedOf.get(row.id.toString()) ?? 0,
+    cancelled: row.cancelled_at !== null,
+    cancel_reason: row.cancel_reason,
+    imported: row.import_batch_id !== null,
+  }))
+}
+
+export async function insertOpenItem(organizationId: string, input: { description: string; external_ref: string; amount_open: number; as_of: string; client_id: string | null; project_id: string | null }) {
+  const row = await prisma.books_open_items.create({
+    data: {
+      organization_id: BigInt(organizationId),
+      description: input.description,
+      external_ref: input.external_ref,
+      amount_open: input.amount_open,
+      as_of: dateInput(input.as_of),
+      client_id: input.client_id === null ? null : BigInt(input.client_id),
+      project_id: input.project_id === null ? null : BigInt(input.project_id),
+    },
+    select: { id: true },
+  })
+  return row.id.toString()
+}
+
+// cancelled_at = now() is the database server's clock
+export async function updateOpenItemCancelled(organizationId: string, id: string, userId: string, reason: string) {
+  return prisma.$executeRaw`
+    UPDATE books_open_items SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason}
+    WHERE id = ${BigInt(id)} AND organization_id = ${BigInt(organizationId)} AND cancelled_at IS NULL`
+}
+
+// ---- suppliers and employees ----
+
+// What Books paid each supplier or employee (live money-out entries), with how many payments and the last date
+export async function selectPaidTotals(organizationId: string, who: 'supplier_id' | 'employee_id', range: Range) {
+  const rows = await prisma.books_entries.groupBy({
+    by: [who],
+    where: {
+      organization_id: BigInt(organizationId),
+      kind: 'money_out',
+      reversal_of_id: null,
+      reversed_at: null,
+      [who]: { not: null },
+      entry_date: { ...(range.from ? { gte: dateInput(range.from) } : {}), ...(range.to ? { lte: dateInput(range.to) } : {}) },
+    },
+    _sum: { amount: true },
+    _count: { _all: true },
+    _max: { entry_date: true },
+  })
+  return new Map(
+    rows.map((row) => [
+      (row[who] as bigint).toString(),
+      { paid: cents(row._sum.amount ?? 0), payments: row._count._all, last_paid: row._max.entry_date ? dateOnly(row._max.entry_date) : null },
+    ])
+  )
+}
+
+export async function selectSuppliers(organizationId: string) {
+  const rows = await prisma.suppliers.findMany({ where: { organization_id: BigInt(organizationId) }, select: { id: true, name: true, trade: true, phone: true, is_active: true }, orderBy: { name: 'asc' } })
+  return rows.map((row) => ({ ...row, id: row.id.toString() }))
+}
+
+export async function insertSupplier(organizationId: string, input: { name: string; trade: string | null; phone: string | null }) {
+  const row = await prisma.suppliers.create({ data: { organization_id: BigInt(organizationId), ...input }, select: { id: true } })
+  return row.id.toString()
+}
+
+export async function selectEmployees(organizationId: string) {
+  const rows = await prisma.employees.findMany({
+    where: { organization_id: BigInt(organizationId) },
+    select: { id: true, full_name: true, position: true, monthly_salary: true, is_active: true, kind: true },
+    orderBy: { full_name: 'asc' },
+  })
+  return rows.map((row) => ({ id: row.id.toString(), full_name: row.full_name, position: row.position, monthly_salary: moneyText(row.monthly_salary), is_active: row.is_active, kind: row.kind }))
+}
+
+export async function selectSalaryEntry(db: Db, organizationId: string, reference: string) {
+  return db.books_entries.findFirst({ where: { organization_id: BigInt(organizationId), external_ref: reference, reversal_of_id: null, reversed_at: null }, select: { id: true } })
+}
+
+// The one active money-out category that posts to a staff-cost account, if there is exactly one
+export async function selectStaffCategories(organizationId: string) {
+  const rows = await prisma.books_categories.findMany({
+    where: { organization_id: BigInt(organizationId), direction: 'out', is_active: true, account: { kind: 'expense', report_group: 'staff' } },
+    select: { id: true },
+  })
+  return rows.map((row) => row.id.toString())
+}
+
+export async function countUnmatchedStatementLines(organizationId: string) {
+  return prisma.books_statement_lines.count({ where: { organization_id: BigInt(organizationId), status: 'unmatched' } })
+}

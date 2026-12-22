@@ -1,0 +1,322 @@
+import type { z } from 'zod'
+import { prisma } from '../../db'
+import { HttpError, roundMoney } from '../../shared'
+import * as accountsRepository from './accounts.repository'
+import { balanceCents, DEBIT_KINDS, fromCents } from './books.shared'
+import type { openItemBody, paySalaryBody, supplierBody } from './books.schemas'
+import * as entriesRepository from './entries.repository'
+import { createMoneyOutWithinTransaction, loadEntry } from './entries.service'
+import * as reportsRepository from './reports.repository'
+
+type Range = { from: string | null; to: string | null }
+
+const INCOME_GROUPS = [
+  { key: 'fees', label: 'Fees' },
+  { key: 'paid_back', label: 'Costs paid back by clients' },
+  { key: 'other_income', label: 'Other income' },
+]
+const COST_GROUPS = [
+  { key: 'staff', label: 'Staff' },
+  { key: 'office', label: 'Office costs' },
+  { key: 'bank', label: 'Bank charges' },
+  { key: 'other_costs', label: 'Other costs' },
+  { key: 'sub_consultants', label: 'Sub-consultants' },
+  { key: 'client_costs', label: 'Costs paid for clients' },
+]
+const sumOf = (values: number[]) => values.reduce((total, value) => total + value, 0)
+const dayBefore = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
+
+// ---- account statement: every line of one account with a running balance ----
+
+export async function accountStatement(organizationId: string, accountId: string, range: Range) {
+  const account = await accountsRepository.selectAccountRow(organizationId, accountId)
+  if (!account) throw new HttpError(404, 'Account not found')
+  const sign = DEBIT_KINDS.has(account.kind) ? 1 : -1
+  let running = 0
+  if (range.from) {
+    const before = (await reportsRepository.selectSumsByAccount(organizationId, { from: null, to: dayBefore(range.from) })).get(accountId)
+    running = before ? balanceCents(account.kind, before.debit, before.credit) : 0
+  }
+  const opening = running
+  const lines = (await reportsRepository.selectAccountLines(organizationId, accountId, range)).map((line) => {
+    running += sign * (line.debit - line.credit)
+    // "in" is what makes this account's balance go up: a debit for money and costs, a credit for the rest
+    const up = sign > 0 ? line.debit : line.credit
+    const down = sign > 0 ? line.credit : line.debit
+    return { ...line, debit: fromCents(line.debit), credit: fromCents(line.credit), money_in: fromCents(up), money_out: fromCents(down), balance: fromCents(running) }
+  })
+  return {
+    account: { id: accountId, code: account.code, name: account.name, kind: account.kind },
+    from: range.from,
+    to: range.to,
+    opening_balance: fromCents(opening),
+    total_in: fromCents(sumOf(lines.map((line) => Math.round(Number(line.money_in) * 100)))),
+    total_out: fromCents(sumOf(lines.map((line) => Math.round(Number(line.money_out) * 100)))),
+    closing_balance: fromCents(running),
+    lines,
+  }
+}
+
+// ---- profit and loss (cash basis) ----
+
+export async function profitAndLoss(organizationId: string, range: Range) {
+  const accounts = await reportsRepository.selectAccountList(organizationId)
+  const sums = await reportsRepository.selectSumsByAccount(organizationId, range)
+  const live = await reportsRepository.selectSumsByAccount(organizationId, range, true)
+  const amountOf = (account: { id: string; kind: string }) => {
+    const sum = sums.get(account.id)
+    return sum ? balanceCents(account.kind, sum.debit, sum.credit) : 0
+  }
+  const section = (kind: string, groups: { key: string; label: string }[], fallback: string) =>
+    groups.map((group) => {
+      const rows = accounts
+        .filter((account) => account.kind === kind && (account.report_group ?? fallback) === group.key)
+        .map((account) => ({ account_id: account.id, code: account.code, name: account.name, cents: amountOf(account) }))
+        .filter((row) => row.cents !== 0)
+      return { key: group.key, label: group.label, total: fromCents(sumOf(rows.map((row) => row.cents))), cents: sumOf(rows.map((row) => row.cents)), accounts: rows.map(({ cents: value, ...row }) => ({ ...row, amount: fromCents(value) })) }
+    })
+  const income = section('income', INCOME_GROUPS, 'other_income')
+  const costs = section('expense', COST_GROUPS, 'other_costs')
+  const incomeTotal = sumOf(income.map((group) => group.cents))
+  const costsTotal = sumOf(costs.map((group) => group.cents))
+
+  // Partners: what was paid to them (salaries, commissions, drawings) comes off the result. What they put in is
+  // shown beside it, but it is their money coming in, not income, so it is not added to the result.
+  const partnerRows = accounts
+    .filter((account) => account.kind === 'partners')
+    .map((account) => ({ account_id: account.id, code: account.code, name: account.name, paid: live.get(account.id)?.debit ?? 0, received: live.get(account.id)?.credit ?? 0 }))
+    .filter((row) => row.paid !== 0 || row.received !== 0)
+  const paidToPartners = sumOf(partnerRows.map((row) => row.paid))
+  const before = incomeTotal - costsTotal
+  const strip = (groups: typeof income) => groups.map((group) => ({ key: group.key, label: group.label, total: group.total, accounts: group.accounts }))
+  return {
+    from: range.from,
+    to: range.to,
+    income: strip(income),
+    income_total: fromCents(incomeTotal),
+    costs: strip(costs),
+    costs_total: fromCents(costsTotal),
+    result_before_partners: fromCents(before),
+    partners: {
+      paid: fromCents(paidToPartners),
+      received: fromCents(sumOf(partnerRows.map((row) => row.received))),
+      accounts: partnerRows.map((row) => ({ account_id: row.account_id, code: row.code, name: row.name, paid: fromCents(row.paid), received: fromCents(row.received) })),
+    },
+    result_after_partners: fromCents(before - paidToPartners),
+  }
+}
+
+// ---- trial balance: every account's balance on its own side; the two columns must be equal ----
+
+export async function trialBalance(organizationId: string, asOf: string | null) {
+  const accounts = await reportsRepository.selectAccountList(organizationId)
+  const sums = await reportsRepository.selectSumsByAccount(organizationId, { from: null, to: asOf })
+  const rows = accounts
+    .map((account) => {
+      const sum = sums.get(account.id) ?? { debit: 0, credit: 0 }
+      const net = sum.debit - sum.credit
+      return { account_id: account.id, code: account.code, name: account.name, kind: account.kind, moved: sum.debit !== 0 || sum.credit !== 0, debit: net > 0 ? net : 0, credit: net < 0 ? -net : 0 }
+    })
+    .filter((row) => row.moved)
+  const debit = sumOf(rows.map((row) => row.debit))
+  const credit = sumOf(rows.map((row) => row.credit))
+  return {
+    as_of: asOf,
+    accounts: rows.map((row) => ({ account_id: row.account_id, code: row.code, name: row.name, kind: row.kind, debit: fromCents(row.debit), credit: fromCents(row.credit) })),
+    total_debit: fromCents(debit),
+    total_credit: fromCents(credit),
+    balanced: debit === credit,
+  }
+}
+
+// ---- per project: what the company earned on it, and the client money held for it ----
+
+export async function projectsReport(organizationId: string, range: Range) {
+  const inRange = await reportsRepository.selectSumsByProject(organizationId, range)
+  const toDate = await reportsRepository.selectSumsByProject(organizationId, { from: null, to: range.to })
+  const ids = [...new Set([...inRange, ...toDate].map((row) => row.project_id))]
+  const projects = await reportsRepository.selectProjects(organizationId, ids)
+  const rows = projects.map((project) => {
+    const mine = inRange.filter((row) => row.project_id === project.id)
+    const net = (kind: string, groups: string[] | null, credit: boolean) =>
+      sumOf(mine.filter((row) => row.kind === kind && (groups === null || groups.includes(row.report_group ?? ''))).map((row) => (credit ? row.credit - row.debit : row.debit - row.credit)))
+    const fees = net('income', ['fees'], true)
+    const paidBack = net('income', ['paid_back'], true)
+    const otherIncome = net('income', null, true) - fees - paidBack
+    const clientCosts = net('expense', ['client_costs'], false)
+    const subConsultants = net('expense', ['sub_consultants'], false)
+    const otherCosts = net('expense', null, false) - clientCosts - subConsultants
+    const site = mine.filter((row) => row.kind === 'project')
+    const siteOf = (entryKind: string, side: 'debit' | 'credit') => sumOf(site.filter((row) => row.entry_kind === entryKind).map((row) => row[side]))
+    const held = sumOf(toDate.filter((row) => row.project_id === project.id && row.kind === 'project').map((row) => row.credit - row.debit))
+    return {
+      project_id: project.id,
+      project_name: project.name,
+      client_name: project.client_name,
+      fee_percent: project.fee_percent,
+      fees: fromCents(fees),
+      paid_back: fromCents(paidBack),
+      other_income: fromCents(otherIncome),
+      sub_consultants: fromCents(subConsultants),
+      client_costs: fromCents(clientCosts),
+      other_costs: fromCents(otherCosts),
+      earnings: fromCents(fees + paidBack + otherIncome - subConsultants - clientCosts - otherCosts),
+      // the client's own money for site work: outside the company's profit and loss
+      site_money_received: fromCents(siteOf('money_in', 'credit') + siteOf('opening', 'credit')),
+      site_costs_paid: fromCents(siteOf('money_out', 'debit') + siteOf('opening', 'debit')),
+      fees_taken_from_site: fromCents(siteOf('fee_from_site', 'debit')),
+      site_money_held: fromCents(held),
+    }
+  })
+  const total = (key: 'fees' | 'earnings' | 'site_money_held') => fromCents(sumOf(rows.map((row) => Math.round(Number(row[key]) * 100))))
+  return { from: range.from, to: range.to, projects: rows, totals: { fees: total('fees'), earnings: total('earnings'), site_money_held: total('site_money_held') } }
+}
+
+// ---- to collect: the app's own invoices, and the open invoices carried in from before Books ----
+
+export async function toCollect(organizationId: string) {
+  const invoices = (await reportsRepository.selectInvoicesToCollect(organizationId)).map((invoice) => ({
+    ...invoice,
+    total: fromCents(invoice.total),
+    paid: fromCents(invoice.paid),
+    to_collect: fromCents(Math.max(invoice.total - invoice.paid, 0)),
+    open: invoice.total - invoice.paid > 0,
+  }))
+  const openItems = (await reportsRepository.selectOpenItems(organizationId)).map((item) => ({
+    ...item,
+    amount_open: fromCents(item.amount_open),
+    collected: fromCents(item.collected),
+    to_collect: fromCents(item.cancelled ? 0 : Math.max(item.amount_open - item.collected, 0)),
+    open: !item.cancelled && item.amount_open - item.collected > 0,
+  }))
+  const totalCents = sumOf([...invoices, ...openItems].map((row) => Math.round(Number(row.to_collect) * 100)))
+  return { invoices, open_items: openItems, total_to_collect: fromCents(totalCents) }
+}
+
+export async function createOpenItem(organizationId: string, input: z.infer<typeof openItemBody>) {
+  const problem = await entriesRepository.selectBelongs(prisma, organizationId, { client_id: input.client_id })
+  if (problem) throw new HttpError(400, problem)
+  if (input.project_id && !(await accountsRepository.selectProject(organizationId, input.project_id))) throw new HttpError(400, 'Project does not exist')
+  await reportsRepository.insertOpenItem(organizationId, { ...input, amount_open: roundMoney(input.amount_open) })
+  return toCollect(organizationId)
+}
+
+export async function cancelOpenItem(organizationId: string, id: string, userId: string, reason: string) {
+  const changed = await reportsRepository.updateOpenItemCancelled(organizationId, id, userId, reason)
+  if (changed === 0) throw new HttpError(404, 'Open invoice not found, or already cancelled')
+  return toCollect(organizationId)
+}
+
+// ---- suppliers and employees ----
+
+export async function listSuppliers(organizationId: string, range: Range) {
+  const totals = await reportsRepository.selectPaidTotals(organizationId, 'supplier_id', range)
+  const rows = (await reportsRepository.selectSuppliers(organizationId)).map((supplier) => {
+    const total = totals.get(supplier.id)
+    return { ...supplier, paid: fromCents(total?.paid ?? 0), payments: total?.payments ?? 0, last_paid: total?.last_paid ?? null }
+  })
+  return { from: range.from, to: range.to, suppliers: rows, total_paid: fromCents(sumOf([...totals.values()].map((total) => total.paid))) }
+}
+
+export async function createSupplier(organizationId: string, input: z.infer<typeof supplierBody>) {
+  const id = await reportsRepository.insertSupplier(organizationId, input)
+  return { id, ...input }
+}
+
+const monthRange = (month: string) => {
+  const [year, number] = month.split('-').map(Number)
+  return { from: `${month}-01`, to: new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10) }
+}
+const salaryReference = (employeeId: string, month: string) => `SAL-${employeeId}-${month}`
+
+export async function listEmployees(organizationId: string, month: string) {
+  const inMonth = await reportsRepository.selectPaidTotals(organizationId, 'employee_id', monthRange(month))
+  const inYear = await reportsRepository.selectPaidTotals(organizationId, 'employee_id', { from: `${month.slice(0, 4)}-01-01`, to: `${month.slice(0, 4)}-12-31` })
+  const ever = await reportsRepository.selectPaidTotals(organizationId, 'employee_id', { from: null, to: null })
+  const employees = []
+  for (const employee of await reportsRepository.selectEmployees(organizationId)) {
+    employees.push({
+      ...employee,
+      paid_in_month: fromCents(inMonth.get(employee.id)?.paid ?? 0),
+      paid_in_year: fromCents(inYear.get(employee.id)?.paid ?? 0),
+      last_paid: ever.get(employee.id)?.last_paid ?? null,
+      salary_paid_for_month: (await reportsRepository.selectSalaryEntry(prisma, organizationId, salaryReference(employee.id, month))) !== null,
+    })
+  }
+  return { month, employees }
+}
+
+// "Pay salary": one money-out entry for the employee's salary of one month. A second salary for the same employee
+// and month is refused unless the admin says it is meant (a second part, a correction).
+export async function paySalary(organizationId: string, input: z.infer<typeof paySalaryBody>, userId: string) {
+  const employee = (await reportsRepository.selectEmployees(organizationId)).find((row) => row.id === input.employee_id)
+  if (!employee) throw new HttpError(400, 'Employee does not exist')
+  const amountValue = roundMoney(input.amount ?? Number(employee.monthly_salary))
+  if (!(amountValue > 0)) throw new HttpError(400, `${employee.full_name} has no monthly salary set. Type the amount`)
+  let categoryId = input.category_id
+  if (!categoryId) {
+    const staff = await reportsRepository.selectStaffCategories(organizationId)
+    if (staff.length !== 1) throw new HttpError(400, 'Choose the category for salaries')
+    categoryId = staff[0]
+  }
+  const reference = salaryReference(employee.id, input.month)
+  const id = await prisma.$transaction(async (tx) => {
+    if (!input.confirm_again && (await reportsRepository.selectSalaryEntry(tx, organizationId, reference))) {
+      throw new HttpError(409, `${employee.full_name} already has a salary payment for ${input.month}`)
+    }
+    return createMoneyOutWithinTransaction(
+      tx,
+      organizationId,
+      {
+        entry_date: input.entry_date,
+        money_account_id: input.money_account_id,
+        category_id: categoryId,
+        amount: amountValue,
+        project_id: null,
+        description: `Salary ${input.month} - ${employee.full_name}`.slice(0, 500),
+        external_ref: reference,
+        client_id: null,
+        supplier_id: null,
+        employee_id: employee.id,
+        counterparty_name: null,
+      },
+      userId
+    )
+  })
+  return loadEntry(organizationId, id)
+}
+
+// ---- overview: where the money is, whose it is, and what is waiting ----
+
+export async function overview(organizationId: string) {
+  const accounts = await accountsRepository.selectAccounts(organizationId)
+  const centsOf = (value: string) => Math.round(Number(value) * 100)
+  const money = accounts.filter((account) => account.kind === 'money')
+  const moneyTotal = sumOf(money.map((account) => centsOf(account.balance)))
+  const held = sumOf(accounts.filter((account) => account.kind === 'project').map((account) => centsOf(account.balance)))
+  const today = new Date().toISOString().slice(0, 10)
+  const month = today.slice(0, 7)
+  const thisMonth = await profitAndLoss(organizationId, monthRange(month))
+  const thisYear = await profitAndLoss(organizationId, { from: `${today.slice(0, 4)}-01-01`, to: today })
+  const collect = await toCollect(organizationId)
+  const summary = (report: Awaited<ReturnType<typeof profitAndLoss>>) => ({
+    income: report.income_total,
+    costs: report.costs_total,
+    result_before_partners: report.result_before_partners,
+    paid_to_partners: report.partners.paid,
+    result_after_partners: report.result_after_partners,
+  })
+  return {
+    money_accounts: money.map((account) => ({ id: account.id, code: account.code, name: account.name, money_type: account.money_type, balance: account.balance, is_active: account.is_active })),
+    money_total: fromCents(moneyTotal),
+    // client money held for site work sits inside the accounts above but is not the company's
+    client_money_held: fromCents(held),
+    company_money: fromCents(moneyTotal - held),
+    month,
+    this_month: summary(thisMonth),
+    this_year: summary(thisYear),
+    to_collect: collect.total_to_collect,
+    payments_to_post: (await entriesRepository.selectPaymentsToPost(organizationId)).length,
+    statement_lines_not_in_books: await reportsRepository.countUnmatchedStatementLines(organizationId),
+  }
+}

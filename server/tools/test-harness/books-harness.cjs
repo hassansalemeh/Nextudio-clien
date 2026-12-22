@@ -185,6 +185,16 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
     return { clientId: String(client.rows[0].id), projectId: String(project.rows[0].id) }
   }
 
+  // An invoice straight into the database, as if it had been made on the Invoices page
+  async function seedInvoice(orgId, clientId, projectId, number, total, date = today) {
+    const invoice = await db.query(
+      `insert into invoices (organization_id, client_id, project_id, invoice_number, title, invoice_date, currency, subtotal, discount_type, discount_value, discount, total)
+       values ($1, $2, $3, $4, 'Example invoice', $5, 'USD', $6, 'fixed', 0, 0, $6) returning id`,
+      [orgId, clientId, projectId, number, date, total]
+    )
+    return String(invoice.rows[0].id)
+  }
+
   // A small neutral chart of accounts and categories (example codes only), made through the real API
   async function seedChart(client) {
     const account = async (body) => {
@@ -265,7 +275,7 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
     return { day: isoDay(d), month: isoDay(d).slice(0, 7) }
   }
 
-  return { db, baseUrl, log, record, finish, makeClient, seedCompany, seedEmployeeLogin, seedProject, seedChart, checkEveryEntryBalances, today, pastMonth, SERVER_DIR, REPO_ROOT }
+  return { db, baseUrl, log, record, finish, makeClient, seedCompany, seedEmployeeLogin, seedProject, seedInvoice, seedChart, checkEveryEntryBalances, today, pastMonth, SERVER_DIR, REPO_ROOT }
 }
 
 module.exports = { startBooksHarness }

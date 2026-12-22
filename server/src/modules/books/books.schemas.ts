@@ -196,3 +196,36 @@ export const statementAddBody = z.object({
   description: optionalText('Description', { max: 500 }),
   ...who,
 })
+
+// ---- reports, to collect, suppliers, employees ----
+
+export const rangeQuery = z.object({ from: optionalIsoDate('From'), to: optionalIsoDate('To') })
+export const accountStatementQuery = z.object({ account_id: idString('Account'), from: optionalIsoDate('From'), to: optionalIsoDate('To') })
+export const trialBalanceQuery = z.object({ as_of: optionalIsoDate('As of') })
+const monthText = z.string({ error: 'Choose a month' }).regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'The month must look like 2027-01')
+export const employeesQuery = z.object({ month: monthText })
+
+export const openItemBody = z.object({
+  description: text('Description', { max: 300 }),
+  external_ref: text('Invoice number', { max: 80 }),
+  amount_open: amount('Amount still to collect'),
+  as_of: isoDate('As of'),
+  client_id: optionalIdString('Client'),
+  project_id: optionalIdString('Project'),
+})
+
+export const supplierBody = z.object({
+  name: text('Supplier name', { max: 150 }),
+  trade: optionalText('What for', { max: 100 }),
+  phone: optionalText('Phone', { max: 50 }),
+})
+
+export const paySalaryBody = z.object({
+  employee_id: idString('Employee'),
+  month: monthText,
+  entry_date: isoDate('Date'),
+  money_account_id: idString('Account'),
+  amount: amount().nullable().optional().default(null),
+  category_id: optionalIdString('Category'),
+  confirm_again: z.boolean().optional().default(false),
+})

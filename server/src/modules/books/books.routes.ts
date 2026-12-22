@@ -35,6 +35,7 @@ import {
   reverse,
 } from './entries.service'
 import { loadLocks, lockMonth, moveLockedThrough, unlockMonth } from './locks.service'
+import { registerBooksReportRoutes } from './reports.routes'
 import { registerBooksStatementRoutes } from './statements.routes'
 import { registerBooksVoucherRoutes } from './vouchers.routes'
 
@@ -42,6 +43,7 @@ import { registerBooksVoucherRoutes } from './vouchers.routes'
 export function registerBooksRoutes(app: Express) {
   registerBooksVoucherRoutes(app)
   registerBooksStatementRoutes(app)
+  registerBooksReportRoutes(app)
 
   // ---- the chart of accounts and the categories: the company's own editable data ----
 
