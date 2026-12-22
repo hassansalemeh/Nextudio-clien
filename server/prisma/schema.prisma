@@ -178,6 +178,7 @@ model employees {
   work_assignments       work_assignments[]
   work_entries           work_entries[]
 
+  @@unique([organization_id, id], map: "employees_org_id_key")
   @@index([organization_id])
 }
 
@@ -383,6 +384,7 @@ model invoices {
   projects_projects_source_invoice_idToinvoices          projects?               @relation("projects_source_invoice_idToinvoices")
 
   @@unique([organization_id, invoice_number], map: "invoices_invoice_number_key")
+  @@unique([organization_id, id], map: "invoices_org_id_key")
   @@index([organization_id])
 }
 
@@ -560,6 +562,9 @@ model organizations {
   created_at                   DateTime                @default(now()) @db.Timestamptz(6)
   site_accounts_enabled        Boolean                 @default(false)
   site_accounts_reader_enabled Boolean                 @default(false)
+  books_enabled                Boolean                 @default(false)
+  books_locked_through         DateTime?               @db.Date
+  site_accounts_archived_at    DateTime?               @db.Timestamptz(6)
   account_book_entries         account_book_entries[]
   account_books                account_books[]
   auth_sessions                auth_sessions[]
@@ -628,6 +633,7 @@ model payments {
   projects_payments_organization_id_project_idToprojects projects            @relation("payments_organization_id_project_idToprojects", fields: [organization_id, project_id], references: [organization_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_project_same_org")
   receipts                                               receipts?
 
+  @@unique([organization_id, id], map: "payments_org_id_key")
   @@index([invoice_id, payment_date], map: "invoice_payments_invoice_id_idx")
   @@index([cancelled_at], where: raw("(cancelled_at IS NOT NULL)"))
   @@index([organization_id])
@@ -1123,4 +1129,231 @@ model site_money_entries {
 
   @@index([import_batch], where: raw("(import_batch IS NOT NULL)"))
   @@index([organization_id, project_id, entry_date], map: "site_money_entries_project_idx")
+}
+
+/// Books (FEAT-08). Written by hand to match supabase/migrations/20261225000000_books.sql. Only the relations
+/// Books itself queries through are declared; the same-company foreign keys to existing tables live in the
+/// migration (a later `prisma db pull` adds them here).
+model books_accounts {
+  id              BigInt                @id @default(autoincrement())
+  organization_id BigInt
+  code            String
+  name            String
+  kind            String
+  money_type      String?
+  report_group    String?
+  project_id      BigInt?
+  external_number String?
+  is_active       Boolean               @default(true)
+  created_at      DateTime              @default(now()) @db.Timestamptz(6)
+  categories      books_categories[]
+  lines           books_entry_lines[]
+  statements      books_statements[]
+
+  @@unique([organization_id, id], map: "books_accounts_org_id_key")
+}
+
+model books_categories {
+  id                 BigInt          @id @default(autoincrement())
+  organization_id    BigInt
+  name               String
+  direction          String
+  account_id         BigInt?
+  to_project_account Boolean         @default(false)
+  needs_project      Boolean         @default(false)
+  records_payment    Boolean         @default(false)
+  is_active          Boolean         @default(true)
+  position           Int             @default(0)
+  created_at         DateTime        @default(now()) @db.Timestamptz(6)
+  account            books_accounts? @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  entries            books_entries[]
+
+  @@unique([organization_id, id], map: "books_categories_org_id_key")
+}
+
+model books_import_batches {
+  id              BigInt    @id @default(autoincrement())
+  organization_id BigInt
+  label           String
+  checked_totals  Json
+  applied_at      DateTime  @default(now()) @db.Timestamptz(6)
+  checked_at      DateTime? @db.Timestamptz(6)
+
+  @@unique([organization_id, id], map: "books_import_batches_org_id_key")
+  @@unique([organization_id, label], map: "books_import_batches_label_key")
+}
+
+model books_open_items {
+  id              BigInt          @id @default(autoincrement())
+  organization_id BigInt
+  client_id       BigInt?
+  project_id      BigInt?
+  description     String
+  external_ref    String
+  amount_open     Decimal         @db.Decimal(14, 2)
+  as_of           DateTime        @db.Date
+  import_batch_id BigInt?
+  created_at      DateTime        @default(now()) @db.Timestamptz(6)
+  cancelled_at    DateTime?       @db.Timestamptz(6)
+  cancelled_by    BigInt?
+  cancel_reason   String?
+  entries         books_entries[]
+
+  @@unique([organization_id, id], map: "books_open_items_org_id_key")
+}
+
+model books_entries {
+  id                BigInt              @id @default(autoincrement())
+  organization_id   BigInt
+  entry_date        DateTime            @db.Date
+  kind              String
+  amount            Decimal             @db.Decimal(14, 2)
+  description       String
+  category_id       BigInt?
+  project_id        BigInt?
+  client_id         BigInt?
+  supplier_id       BigInt?
+  employee_id       BigInt?
+  counterparty_name String?
+  invoice_id        BigInt?
+  open_item_id      BigInt?
+  payment_id        BigInt?
+  parent_entry_id   BigInt?
+  fee_percent       Decimal?            @db.Decimal(5, 2)
+  external_ref      String?
+  reversal_of_id    BigInt?             @unique
+  reversed_at       DateTime?           @db.Timestamptz(6)
+  reversed_by       BigInt?
+  reverse_reason    String?
+  import_batch_id   BigInt?
+  import_source     String?
+  created_by        BigInt?
+  created_at        DateTime            @default(now()) @db.Timestamptz(6)
+  category          books_categories?   @relation(fields: [category_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  open_item         books_open_items?   @relation(fields: [open_item_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  reversal_of       books_entries?      @relation("books_entries_reversal", fields: [reversal_of_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  reversal          books_entries?      @relation("books_entries_reversal")
+  parent            books_entries?      @relation("books_entries_parent", fields: [parent_entry_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  children          books_entries[]     @relation("books_entries_parent")
+  lines             books_entry_lines[]
+  voucher           books_vouchers?
+
+  @@unique([organization_id, id], map: "books_entries_org_id_key")
+  @@index([organization_id, entry_date, id], map: "books_entries_date_idx")
+}
+
+model books_entry_lines {
+  id              BigInt                  @id @default(autoincrement())
+  organization_id BigInt
+  entry_id        BigInt
+  account_id      BigInt
+  debit           Decimal                 @default(0) @db.Decimal(14, 2)
+  credit          Decimal                 @default(0) @db.Decimal(14, 2)
+  project_id      BigInt?
+  entry           books_entries           @relation(fields: [entry_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  account         books_accounts          @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  statement_lines books_statement_lines[]
+
+  @@unique([organization_id, id], map: "books_entry_lines_org_id_key")
+  @@index([entry_id], map: "books_entry_lines_entry_idx")
+  @@index([organization_id, account_id], map: "books_entry_lines_account_idx")
+}
+
+model books_vouchers {
+  id                BigInt                     @id @default(autoincrement())
+  organization_id   BigInt
+  voucher_type      String
+  voucher_number    String
+  entry_id          BigInt                     @unique(map: "books_vouchers_entry_key")
+  party_name        String
+  party_phone       String?
+  service           String?
+  company_signer_id BigInt?
+  photo             Bytes?
+  photo_mime        String?
+  created_by        BigInt?
+  created_at        DateTime                   @default(now()) @db.Timestamptz(6)
+  cancelled_at      DateTime?                  @db.Timestamptz(6)
+  cancelled_by      BigInt?
+  cancel_reason     String?
+  entry             books_entries              @relation(fields: [entry_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  items             books_voucher_items[]
+  signatures        books_voucher_signatures[]
+
+  @@unique([organization_id, id], map: "books_vouchers_org_id_key")
+}
+
+model books_voucher_items {
+  id              BigInt         @id @default(autoincrement())
+  organization_id BigInt
+  voucher_id      BigInt
+  position        Int
+  description     String
+  amount          Decimal        @db.Decimal(14, 2)
+  voucher         books_vouchers @relation(fields: [voucher_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([voucher_id, position], map: "books_voucher_items_position_key")
+}
+
+model books_voucher_signatures {
+  id              BigInt         @id @default(autoincrement())
+  organization_id BigInt
+  voucher_id      BigInt
+  party           String
+  signer_name     String
+  image           Bytes
+  signed_at       DateTime       @default(now()) @db.Timestamptz(6)
+  voucher         books_vouchers @relation(fields: [voucher_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@unique([voucher_id, party], map: "books_voucher_signatures_party_key")
+}
+
+model books_statements {
+  id              BigInt                  @id @default(autoincrement())
+  organization_id BigInt
+  account_id      BigInt
+  file_name       String
+  period_from     DateTime                @db.Date
+  period_to       DateTime                @db.Date
+  uploaded_by     BigInt?
+  uploaded_at     DateTime                @default(now()) @db.Timestamptz(6)
+  account         books_accounts          @relation(fields: [account_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  lines           books_statement_lines[]
+
+  @@unique([organization_id, id], map: "books_statements_org_id_key")
+}
+
+model books_statement_mappings {
+  organization_id BigInt
+  account_id      BigInt
+  mapping         Json
+  updated_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([organization_id, account_id])
+}
+
+model books_statement_lines {
+  id              BigInt             @id @default(autoincrement())
+  organization_id BigInt
+  statement_id    BigInt
+  position        Int
+  line_date       DateTime           @db.Date
+  amount          Decimal            @db.Decimal(14, 2)
+  description     String             @default("")
+  status          String             @default("unmatched")
+  matched_line_id BigInt?
+  statement       books_statements   @relation(fields: [statement_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  matched_line    books_entry_lines? @relation(fields: [matched_line_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([statement_id, position], map: "books_statement_lines_statement_idx")
+}
+
+model books_month_locks {
+  id              BigInt    @id @default(autoincrement())
+  organization_id BigInt
+  month           DateTime  @db.Date
+  locked_at       DateTime  @default(now()) @db.Timestamptz(6)
+  locked_by       BigInt?
+  unlocked_at     DateTime? @db.Timestamptz(6)
+  unlocked_by     BigInt?
 }

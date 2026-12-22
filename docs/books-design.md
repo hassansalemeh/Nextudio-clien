@@ -1,6 +1,6 @@
-# Books — design (Phase 0)
+# Books — design
 
-Status: **draft, not approved**. Written against `origin/main` in the `FEAT-08-books` branch. No schema, migration or code exists yet. This document is the Phase 0 design and the list of questions for the admin.
+Status: **approved** (Phase 0), being built on the `FEAT-08-books` branch. The admin's answers are in §11, and the decisions taken during the build without the admin are in §12. Where those two sections differ from the earlier text, they win.
 
 No real company data appears here. Where the admin's files are described, only their **shape** is described (sheet kinds, column headings, how rows are laid out). Names, amounts, account numbers and dates of real entries stay in the admin's files, outside the repo.
 
@@ -217,22 +217,31 @@ Written in the existing `server/tools/test-harness/run-*-test.cjs` style: real H
 
 1. Migrations + `schema.prisma` by hand. 2. Accounts, categories, entries, posting service, transfers, locks, payments hook. 3. Vouchers, signatures, PDF, WhatsApp, reader. 4. Statements and matching. 5. Reports. 6. Frontend pages. 7. Import + check scripts with the invented fixture. 8. Tests, builds, all existing tests. Each phase is committed and pushed to `FEAT-08-books` with a short report.
 
-## 11. Open questions for the admin
+## 11. The admin's answers
 
-1. **Why was the earlier accounting module removed?** No reason is recorded, and it's worth knowing before building a second one.
-2. Is this approach right (new `books_*` tables; reversal instead of edit; openings against Opening Balance Equity)?
-3. The abandoned `money_locations` / `money_movements` / `categories` tables: leave them untouched (this design's assumption), or clean them up later in a separate change?
-4. **Fee rate:** is reusing `projects.nextudio_share_percent` fine, with 0 meaning "no rate"? Is the rate only for contracting fees taken from site money, or also for PM fees? Should Books only *suggest* the fee (rate × client site payment), or post it automatically?
-5. **Chart codes:** the workbook carries codes only for project accounts and the backup's counter and cost accounts. Please supply the codes for every company money account and every money-out / money-in category. A short mapping list kept with your files is enough.
-6. **Project money (§3.4):** do you and the accountant agree that a project account is "client money held" (client advances), with site costs outside company results, and site cash boxes as separate money accounts?
-7. **Signatures:** the demo stores two signatures per voucher (other party + company). Should the company's be drawn fresh every time, or should a stored signature from `document_signers` be allowed?
-8. **Open invoices:** carry them in as memo `books_open_items` (proposed), or create real app invoices? We only know the amount still to collect, so a real invoice would need made-up totals and dates.
-9. **Switching on:** with `books_enabled` on, should Site Accounts become read-only immediately, or only after the import has been applied for that organization?
-10. OK to add the two new libraries in §7?
-11. Stay on a cash basis (matches your workbook), or plan for accruals later?
-12. Your workbook's notes mention a backup of your accounting system with voucher numbers and codes. Should that backup be a source for codes or counterparties, or is the workbook enough?
-13. Employees aren't created by the import (§8.2 step 5): fine to add any missing ones by hand first?
+1. The earlier accounting tables were abandoned in favour of Site Accounts. There was no other reason.
+2. Yes: new `books_*` tables, reversal instead of edit, openings against Opening Balance Equity.
+3. The old `money_locations` / `money_movements` / `categories` tables stay untouched.
+4. The fee rate reuses `projects.nextudio_share_percent` (0 = no rate). Books only **suggests** the fee (rate × client site payment). The admin confirms it, and it is never posted automatically.
+5. The chart of accounts is editable data (a settings page for admins), not code. Tests seed only neutral example codes. The real codes are typed in by the admin or come from the import mapping file.
+6. A project account is client money held. Site costs are outside the company's profit and loss.
+7. The other party always signs fresh on the pad. The company may use a stored signer from Signatures & Stamps.
+8. Open invoices carried in are memo records (`books_open_items`), never made-up invoices.
+9. Site Accounts becomes read-only only after the import has been applied **and checked** for that company.
+10. Yes to a signature pad and a spreadsheet library, if well maintained and small.
+11. Cash basis.
+12. The workbook is enough; the old accounting backup is ignored.
+13. Missing employees are added by hand before the import.
 
----
+## 12. Decisions made without the admin
 
-Waiting for approval before any schema, migration or code is written.
+Each was taken as the safest option that can be changed later.
+
+1. **Payments entered outside Books are not posted automatically.** A payment saved on the Payments or Receipts page carries no money account and no category, so Books would have to guess. Instead, such payments are listed under Money in → "Payments not yet in the books", and one click posts each with the account and category the admin picks. A payment already posted that is later corrected or cancelled is reversed automatically, in the same transaction. If its date is locked, the correction or cancellation is refused with a message, because a locked month can't change. A payment entered from Books itself (a fee category that records a payment) is saved through the existing payments service and posted at once.
+2. **The archive switch is `organizations.site_accounts_archived_at`.** The import's `--apply` sets it, only after every check passed and was run again on the loaded data in the same transaction. Site Accounts is read-only only while `books_enabled` is on **and** this is set. Clearing the column (by hand, in the database) undoes the archive.
+3. **A reversal has the same date as the entry it cancels**, so the reports for that period become right again. It is therefore refused when that date is locked.
+4. **One Opening Balance Equity account and one import clearing account per company** (`kind='equity'`, `kind='clearing'`).
+5. **The database enforces the important rules itself**, not only the program. Every entry balances (checked at commit); posted entries, lines, voucher items and signatures can't be edited or deleted; nothing can be posted into a locked date. Only the import may load locked history, by setting `books.import_in_progress` for its own transaction.
+6. **`employees`, `invoices` and `payments` get a `(organization_id, id)` unique key**, so Books' same-company foreign keys can point to them. `id` was already unique, so no data changes.
+7. **Libraries:** `read-excel-file` (server) and `signature_pad` (client). Its sibling `write-excel-file` is a development-only dependency, used only to build the invented test workbook. CSV statements are read by a small parser in Books, rather than adding a third library.
+8. **The migration can't be mirrored into `deploy/godaddy/` from the branch**: that folder is gitignored and isn't in the worktree. Copy `supabase/migrations/20261225000000_books.sql` there by hand before deploying.

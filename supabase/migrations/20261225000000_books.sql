@@ -1,0 +1,443 @@
+-- Books (FEAT-08): the company's double-entry accounts.
+--
+-- Switched on per company (organizations.books_enabled, off by default). Nothing here changes Site Accounts:
+-- its tables are untouched, and it only becomes read-only for a company once that company's 2026 books have
+-- been imported and checked (organizations.site_accounts_archived_at, set by the import script).
+--
+-- Every money event is one books_entries row with two or more books_entry_lines, and an entry's debits and
+-- credits always add up to the same amount: the database checks that when the transaction commits. Posted
+-- entries and lines are never edited or deleted - a mistake is corrected by a reversing entry. Nothing dated on
+-- or before organizations.books_locked_through, or inside a locked month, can be posted, reversed or changed.
+--
+-- Cash basis: an entry is real money moving. Invoices and carried-in open invoices (books_open_items) never post.
+
+alter table organizations
+    add column books_enabled             boolean not null default false,
+    -- everything dated on or before this day is locked (the imported history)
+    add column books_locked_through      date,
+    add column site_accounts_archived_at timestamptz;
+
+-- For the same-company foreign keys below. id is already unique on its own, so these change no data.
+alter table employees add constraint employees_org_id_key unique (organization_id, id);
+alter table invoices  add constraint invoices_org_id_key  unique (organization_id, id);
+alter table payments  add constraint payments_org_id_key  unique (organization_id, id);
+
+-- ---- the chart of accounts: editable data, typed in by the admin (no code is fixed in the program) ----
+create table books_accounts (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    code            text not null check (trim(code) <> ''),
+    name            text not null check (trim(name) <> ''),
+    -- money:        a place money sits (the safe, Whish, a bank account, a card, one site's cash box)
+    -- project:      client money held for one project's site work; negative when the company advanced money
+    -- income / expense: the company's own results
+    -- partners:     partners' money put in and taken out
+    -- pass_through: money received for someone else and paid on to them
+    -- equity:       opening balances (one per company)
+    -- clearing:     only used while an import pairs the two sides of a transfer; always ends at zero
+    kind            text not null check (kind in ('money', 'project', 'income', 'expense', 'partners', 'pass_through', 'equity', 'clearing')),
+    money_type      text check (money_type in ('cash', 'wallet', 'bank', 'card')),
+    -- the profit-and-loss heading an income or expense account is added up under
+    report_group    text check (report_group in ('fees', 'paid_back', 'other_income', 'staff', 'office', 'sub_consultants', 'client_costs', 'bank', 'other_costs', 'partners')),
+    -- set for a project account, and for a money account that is one site's own cash box
+    project_id      bigint,
+    -- the account or card number the bank prints on its own statements
+    external_number text,
+    is_active       boolean not null default true,
+    created_at      timestamptz not null default now(),
+    constraint books_accounts_org_id_key unique (organization_id, id),
+    constraint books_accounts_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete restrict,
+    constraint books_accounts_money_type check ((kind = 'money') = (money_type is not null)),
+    constraint books_accounts_report_group check ((kind in ('income', 'expense')) = (report_group is not null)),
+    constraint books_accounts_project_needs_project check (kind <> 'project' or project_id is not null),
+    constraint books_accounts_project_only_for_places check (project_id is null or kind in ('project', 'money'))
+);
+create unique index books_accounts_code_key on books_accounts(organization_id, lower(trim(code)));
+create unique index books_accounts_project_key on books_accounts(organization_id, project_id) where kind = 'project';
+create unique index books_accounts_one_equity on books_accounts(organization_id) where kind = 'equity';
+create unique index books_accounts_one_clearing on books_accounts(organization_id) where kind = 'clearing';
+alter table books_accounts enable row level security;
+
+-- ---- what money comes in for and goes out on; each choice posts to one account ----
+create table books_categories (
+    id                 bigint generated always as identity primary key,
+    organization_id    bigint not null references organizations(id) on delete restrict,
+    name               text not null check (trim(name) <> ''),
+    direction          text not null check (direction in ('in', 'out')),
+    -- the account the other side of the entry goes to. Empty when it goes to the entry's own project
+    -- account instead (client site money in, site costs paid from site money)
+    account_id         bigint,
+    to_project_account boolean not null default false,
+    needs_project      boolean not null default false,
+    -- a project fee: also saved as a payment, so invoices, the project page and the dashboard see it
+    records_payment    boolean not null default false,
+    is_active          boolean not null default true,
+    position           integer not null default 0,
+    created_at         timestamptz not null default now(),
+    constraint books_categories_org_id_key unique (organization_id, id),
+    constraint books_categories_account_fk foreign key (organization_id, account_id) references books_accounts(organization_id, id) on delete restrict,
+    constraint books_categories_target check ((account_id is null) = to_project_account),
+    constraint books_categories_project_account_needs_project check (not to_project_account or needs_project),
+    constraint books_categories_payment check (not records_payment or (direction = 'in' and needs_project and not to_project_account))
+);
+create unique index books_categories_name_key on books_categories(organization_id, direction, lower(trim(name)));
+alter table books_categories enable row level security;
+
+-- ---- one run of the 2026 import (never stores a file name or path) ----
+create table books_import_batches (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    label           text not null check (trim(label) <> ''),
+    -- every check the import ran: what the workbook says, what the books say
+    checked_totals  jsonb not null,
+    applied_at      timestamptz not null default now(),
+    -- set once the totals were checked again after loading, in the same transaction
+    checked_at      timestamptz,
+    constraint books_import_batches_org_id_key unique (organization_id, id),
+    constraint books_import_batches_label_key unique (organization_id, label)
+);
+alter table books_import_batches enable row level security;
+
+-- ---- invoices carried in from before Books: only the amount still to collect is known. Memo only, never posted ----
+create table books_open_items (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    client_id       bigint,
+    project_id      bigint,
+    description     text not null check (trim(description) <> ''),
+    -- the invoice's number in the tool it was issued from
+    external_ref    text not null check (trim(external_ref) <> ''),
+    amount_open     numeric(14,2) not null check (amount_open > 0),
+    as_of           date not null,
+    import_batch_id bigint,
+    created_at      timestamptz not null default now(),
+    cancelled_at    timestamptz,
+    cancelled_by    bigint references app_users(id) on delete set null,
+    cancel_reason   text,
+    constraint books_open_items_org_id_key unique (organization_id, id),
+    constraint books_open_items_client_same_org foreign key (organization_id, client_id) references clients(organization_id, id) on delete restrict,
+    constraint books_open_items_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete restrict,
+    constraint books_open_items_batch_same_org foreign key (organization_id, import_batch_id) references books_import_batches(organization_id, id) on delete restrict
+);
+create unique index books_open_items_ref_key on books_open_items(organization_id, lower(trim(external_ref)));
+alter table books_open_items enable row level security;
+
+-- ---- entries and their lines ----
+create table books_entries (
+    id                bigint generated always as identity primary key,
+    organization_id   bigint not null references organizations(id) on delete restrict,
+    entry_date        date not null,
+    kind              text not null check (kind in ('money_in', 'money_out', 'transfer', 'fee_from_site', 'opening')),
+    -- the amount as the admin sees it (a transfer's amount, a payment's amount...)
+    amount            numeric(14,2) not null check (amount > 0),
+    description       text not null check (trim(description) <> ''),
+    category_id       bigint,
+    project_id        bigint,
+    client_id         bigint,
+    supplier_id       bigint,
+    employee_id       bigint,
+    -- who paid or was paid, when it is none of the above
+    counterparty_name text,
+    invoice_id        bigint,
+    open_item_id      bigint,
+    -- set when this entry records a payment (payments): a payment has at most one live entry
+    payment_id        bigint,
+    -- a fee taken from site money points to the client site payment it was worked out from
+    parent_entry_id   bigint,
+    fee_percent       numeric(5,2) check (fee_percent between 0 and 100),
+    -- the voucher or journal number in the source the entry came from
+    external_ref      text,
+    -- a reversing entry points to the entry it cancels; the cancelled entry gets reversed_at
+    reversal_of_id    bigint,
+    reversed_at       timestamptz,
+    reversed_by       bigint references app_users(id) on delete set null,
+    reverse_reason    text,
+    import_batch_id   bigint,
+    -- where in the imported file the line came from (sheet and row)
+    import_source     text,
+    created_by        bigint references app_users(id) on delete set null,
+    created_at        timestamptz not null default now(),
+    constraint books_entries_org_id_key unique (organization_id, id),
+    constraint books_entries_category_same_org foreign key (organization_id, category_id) references books_categories(organization_id, id) on delete restrict,
+    constraint books_entries_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete restrict,
+    constraint books_entries_client_same_org foreign key (organization_id, client_id) references clients(organization_id, id) on delete restrict,
+    constraint books_entries_supplier_same_org foreign key (organization_id, supplier_id) references suppliers(organization_id, id) on delete restrict,
+    constraint books_entries_employee_same_org foreign key (organization_id, employee_id) references employees(organization_id, id) on delete restrict,
+    constraint books_entries_invoice_same_org foreign key (organization_id, invoice_id) references invoices(organization_id, id) on delete restrict,
+    constraint books_entries_open_item_same_org foreign key (organization_id, open_item_id) references books_open_items(organization_id, id) on delete restrict,
+    constraint books_entries_payment_same_org foreign key (organization_id, payment_id) references payments(organization_id, id) on delete restrict,
+    constraint books_entries_parent_same_org foreign key (organization_id, parent_entry_id) references books_entries(organization_id, id) on delete restrict,
+    constraint books_entries_reversal_same_org foreign key (organization_id, reversal_of_id) references books_entries(organization_id, id) on delete restrict,
+    constraint books_entries_batch_same_org foreign key (organization_id, import_batch_id) references books_import_batches(organization_id, id) on delete restrict,
+    constraint books_entries_reversed_fields_together check ((reversed_at is null) = (reverse_reason is null)),
+    constraint books_entries_import_fields_together check ((import_batch_id is null) = (import_source is null)),
+    constraint books_entries_reversal_is_final check (reversal_of_id is null or reversed_at is null)
+);
+create unique index books_entries_reversal_key on books_entries(reversal_of_id) where reversal_of_id is not null;
+create unique index books_entries_live_payment_key on books_entries(organization_id, payment_id)
+    where payment_id is not null and reversal_of_id is null and reversed_at is null;
+create unique index books_entries_import_key on books_entries(organization_id, import_batch_id, import_source) where import_batch_id is not null;
+create index books_entries_date_idx on books_entries(organization_id, entry_date, id);
+create index books_entries_project_idx on books_entries(organization_id, project_id) where project_id is not null;
+alter table books_entries enable row level security;
+
+create table books_entry_lines (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    entry_id        bigint not null,
+    account_id      bigint not null,
+    debit           numeric(14,2) not null default 0,
+    credit          numeric(14,2) not null default 0,
+    -- tags income and cost lines with their project, for the per-project reports
+    project_id      bigint,
+    constraint books_entry_lines_org_id_key unique (organization_id, id),
+    constraint books_entry_lines_entry_same_org foreign key (organization_id, entry_id) references books_entries(organization_id, id) on delete restrict,
+    constraint books_entry_lines_account_same_org foreign key (organization_id, account_id) references books_accounts(organization_id, id) on delete restrict,
+    constraint books_entry_lines_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete restrict,
+    constraint books_entry_lines_one_side check (debit >= 0 and credit >= 0 and (debit > 0) <> (credit > 0))
+);
+create index books_entry_lines_entry_idx on books_entry_lines(entry_id);
+create index books_entry_lines_account_idx on books_entry_lines(organization_id, account_id);
+alter table books_entry_lines enable row level security;
+
+-- ---- payment and receipt vouchers: the signed paper for one entry ----
+create table books_vouchers (
+    id                bigint generated always as identity primary key,
+    organization_id   bigint not null references organizations(id) on delete restrict,
+    voucher_type      text not null check (voucher_type in ('payment', 'receipt')),
+    voucher_number    text not null check (trim(voucher_number) <> ''),
+    entry_id          bigint not null,
+    party_name        text not null check (trim(party_name) <> ''),
+    party_phone       text,
+    service           text,
+    -- when the company signed with a stored signature from Signatures & Stamps
+    company_signer_id bigint,
+    photo             bytea,
+    photo_mime        text,
+    created_by        bigint references app_users(id) on delete set null,
+    created_at        timestamptz not null default now(),
+    cancelled_at      timestamptz,
+    cancelled_by      bigint references app_users(id) on delete set null,
+    cancel_reason     text,
+    constraint books_vouchers_org_id_key unique (organization_id, id),
+    constraint books_vouchers_entry_same_org foreign key (organization_id, entry_id) references books_entries(organization_id, id) on delete restrict,
+    constraint books_vouchers_signer_same_org foreign key (organization_id, company_signer_id) references document_signers(organization_id, id) on delete restrict,
+    constraint books_vouchers_photo_fields_together check ((photo is null) = (photo_mime is null)),
+    constraint books_vouchers_photo_size check (photo is null or octet_length(photo) <= 10485760)
+);
+create unique index books_vouchers_entry_key on books_vouchers(entry_id);
+create unique index books_vouchers_number_key on books_vouchers(organization_id, voucher_type, lower(trim(voucher_number)));
+alter table books_vouchers enable row level security;
+
+create table books_voucher_items (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    voucher_id      bigint not null,
+    position        integer not null,
+    description     text not null check (trim(description) <> ''),
+    amount          numeric(14,2) not null check (amount > 0),
+    constraint books_voucher_items_voucher_same_org foreign key (organization_id, voucher_id) references books_vouchers(organization_id, id) on delete restrict,
+    constraint books_voucher_items_position_key unique (voucher_id, position)
+);
+alter table books_voucher_items enable row level security;
+
+create table books_voucher_signatures (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    voucher_id      bigint not null,
+    -- other_party: the person who paid or was paid, always signed fresh on the pad
+    party           text not null check (party in ('other_party', 'company')),
+    signer_name     text not null check (trim(signer_name) <> ''),
+    -- a PNG: drawn on the pad, or copied from the stored signer at the moment of signing
+    image           bytea not null check (octet_length(image) between 1 and 1048576),
+    signed_at       timestamptz not null default now(),
+    constraint books_voucher_signatures_voucher_same_org foreign key (organization_id, voucher_id) references books_vouchers(organization_id, id) on delete restrict,
+    constraint books_voucher_signatures_party_key unique (voucher_id, party)
+);
+alter table books_voucher_signatures enable row level security;
+
+-- ---- bank and Whish statements, and matching them against the books ----
+create table books_statements (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    account_id      bigint not null,
+    file_name       text not null check (trim(file_name) <> ''),
+    period_from     date not null,
+    period_to       date not null,
+    uploaded_by     bigint references app_users(id) on delete set null,
+    uploaded_at     timestamptz not null default now(),
+    constraint books_statements_org_id_key unique (organization_id, id),
+    constraint books_statements_account_same_org foreign key (organization_id, account_id) references books_accounts(organization_id, id) on delete restrict,
+    constraint books_statements_period check (period_to >= period_from)
+);
+create index books_statements_account_idx on books_statements(organization_id, account_id, period_from);
+alter table books_statements enable row level security;
+
+-- the column mapping used last time for an account, so next month's file needs no mapping again
+create table books_statement_mappings (
+    organization_id bigint not null references organizations(id) on delete restrict,
+    account_id      bigint not null,
+    mapping         jsonb not null,
+    updated_at      timestamptz not null default now(),
+    primary key (organization_id, account_id),
+    constraint books_statement_mappings_account_same_org foreign key (organization_id, account_id) references books_accounts(organization_id, id) on delete restrict
+);
+alter table books_statement_mappings enable row level security;
+
+create table books_statement_lines (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    statement_id    bigint not null,
+    position        integer not null,
+    line_date       date not null,
+    -- money in is positive, money out negative, as on the statement
+    amount          numeric(14,2) not null check (amount <> 0),
+    description     text not null default '',
+    status          text not null default 'unmatched' check (status in ('unmatched', 'matched', 'added', 'ignored')),
+    matched_line_id bigint,
+    constraint books_statement_lines_statement_same_org foreign key (organization_id, statement_id) references books_statements(organization_id, id) on delete cascade,
+    constraint books_statement_lines_line_same_org foreign key (organization_id, matched_line_id) references books_entry_lines(organization_id, id) on delete restrict,
+    constraint books_statement_lines_match check ((status in ('matched', 'added')) = (matched_line_id is not null))
+);
+-- a line in the books is matched to at most one statement line
+create unique index books_statement_lines_matched_key on books_statement_lines(matched_line_id) where matched_line_id is not null;
+create index books_statement_lines_statement_idx on books_statement_lines(statement_id, position);
+alter table books_statement_lines enable row level security;
+
+-- ---- month close. A lock is never deleted: unlocking keeps the row, with who and when ----
+create table books_month_locks (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    month           date not null check (month = date_trunc('month', month)::date),
+    locked_at       timestamptz not null default now(),
+    locked_by       bigint references app_users(id) on delete set null,
+    unlocked_at     timestamptz,
+    unlocked_by     bigint references app_users(id) on delete set null
+);
+create unique index books_month_locks_open_key on books_month_locks(organization_id, month) where unlocked_at is null;
+alter table books_month_locks enable row level security;
+
+-- ---- the rules the database keeps by itself, whatever the program does ----
+
+create function books_date_is_locked(org bigint, day date) returns boolean
+language sql stable as $$
+    select coalesce((select o.books_locked_through >= day from organizations o where o.id = org), false)
+        or exists (select 1 from books_month_locks l
+                   where l.organization_id = org and l.month = date_trunc('month', day)::date and l.unlocked_at is null)
+$$;
+
+-- Only the 2026 import sets this, for its own transaction, to load the history of the locked months.
+create function books_locks_bypassed() returns boolean
+language sql stable as $$
+    select coalesce(current_setting('books.import_in_progress', true), '') = 'on'
+$$;
+
+-- Entries: never deleted; never changed, except being marked reversed once (and a removed user's id
+-- becoming empty); nothing new or reversed inside a locked period.
+create function books_entries_guard() returns trigger
+language plpgsql as $$
+begin
+    if tg_op = 'DELETE' then
+        raise exception 'BOOKS_IMMUTABLE: a Books entry is never deleted; reverse it instead';
+    end if;
+    if tg_op = 'UPDATE' then
+        if (to_jsonb(new) - 'reversed_at' - 'reversed_by' - 'reverse_reason' - 'created_by')
+               is distinct from (to_jsonb(old) - 'reversed_at' - 'reversed_by' - 'reverse_reason' - 'created_by')
+           or (new.created_by is distinct from old.created_by and new.created_by is not null)
+           or (old.reversed_at is not null and (new.reversed_at is distinct from old.reversed_at
+                                                or new.reverse_reason is distinct from old.reverse_reason
+                                                or (new.reversed_by is distinct from old.reversed_by and new.reversed_by is not null))) then
+            raise exception 'BOOKS_IMMUTABLE: a posted Books entry cannot be changed; reverse it instead';
+        end if;
+        if new.reversed_at is not distinct from old.reversed_at then
+            return new;
+        end if;
+    end if;
+    if not books_locks_bypassed() and books_date_is_locked(new.organization_id, new.entry_date) then
+        raise exception 'BOOKS_PERIOD_LOCKED: % is in a locked period', new.entry_date;
+    end if;
+    return new;
+end
+$$;
+create trigger books_entries_guard before insert or update or delete on books_entries
+    for each row execute function books_entries_guard();
+
+create function books_entry_lines_guard() returns trigger
+language plpgsql as $$
+declare
+    day date;
+begin
+    if tg_op <> 'INSERT' then
+        raise exception 'BOOKS_IMMUTABLE: a Books entry line is never changed or deleted; reverse the entry instead';
+    end if;
+    select entry_date into day from books_entries where id = new.entry_id;
+    if not books_locks_bypassed() and books_date_is_locked(new.organization_id, day) then
+        raise exception 'BOOKS_PERIOD_LOCKED: % is in a locked period', day;
+    end if;
+    return new;
+end
+$$;
+create trigger books_entry_lines_guard before insert or update or delete on books_entry_lines
+    for each row execute function books_entry_lines_guard();
+
+-- Checked at COMMIT, once every line of the transaction is in: an entry has at least two lines, and its
+-- debits equal its credits. A transaction that breaks this is refused as a whole.
+create function books_entry_must_balance() returns trigger
+language plpgsql as $$
+declare
+    eid bigint;
+    total_debit numeric;
+    total_credit numeric;
+    line_count integer;
+begin
+    if tg_table_name = 'books_entries' then
+        eid := new.id;
+    else
+        eid := new.entry_id;
+    end if;
+    select coalesce(sum(debit), 0), coalesce(sum(credit), 0), count(*)
+      into total_debit, total_credit, line_count
+      from books_entry_lines where entry_id = eid;
+    if line_count < 2 or total_debit <> total_credit then
+        raise exception 'BOOKS_UNBALANCED: entry % has % lines, debits % and credits %', eid, line_count, total_debit, total_credit;
+    end if;
+    return null;
+end
+$$;
+create constraint trigger books_entries_balanced after insert on books_entries
+    deferrable initially deferred for each row execute function books_entry_must_balance();
+create constraint trigger books_entry_lines_balanced after insert on books_entry_lines
+    deferrable initially deferred for each row execute function books_entry_must_balance();
+
+-- Vouchers keep what was signed: never deleted, only ever marked cancelled once. Items and signatures are
+-- written with the voucher and never changed.
+create function books_vouchers_guard() returns trigger
+language plpgsql as $$
+begin
+    if tg_op = 'DELETE' then
+        raise exception 'BOOKS_IMMUTABLE: a voucher is never deleted; cancel it instead';
+    end if;
+    if (to_jsonb(new) - 'cancelled_at' - 'cancelled_by' - 'cancel_reason' - 'created_by')
+           is distinct from (to_jsonb(old) - 'cancelled_at' - 'cancelled_by' - 'cancel_reason' - 'created_by')
+       or (new.created_by is distinct from old.created_by and new.created_by is not null)
+       or (old.cancelled_at is not null and (new.cancelled_at is distinct from old.cancelled_at
+                                             or new.cancel_reason is distinct from old.cancel_reason
+                                             or (new.cancelled_by is distinct from old.cancelled_by and new.cancelled_by is not null))) then
+        raise exception 'BOOKS_IMMUTABLE: a voucher cannot be changed; cancel it instead';
+    end if;
+    return new;
+end
+$$;
+create trigger books_vouchers_guard before update or delete on books_vouchers
+    for each row execute function books_vouchers_guard();
+
+create function books_written_once_guard() returns trigger
+language plpgsql as $$
+begin
+    raise exception 'BOOKS_IMMUTABLE: % rows are never changed or deleted', tg_table_name;
+end
+$$;
+create trigger books_voucher_items_guard before update or delete on books_voucher_items
+    for each row execute function books_written_once_guard();
+create trigger books_voucher_signatures_guard before update or delete on books_voucher_signatures
+    for each row execute function books_written_once_guard();
