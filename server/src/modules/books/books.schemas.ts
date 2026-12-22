@@ -120,3 +120,41 @@ export const feeSuggestionQuery = z.object({
 
 export const lockMonthBody = z.object({ confirm_unmatched: z.boolean().optional().default(false) })
 export const lockedThroughBody = z.object({ locked_through: isoDate('Locked through') })
+
+// ---- vouchers ----
+
+export const VOUCHER_TYPES = ['payment', 'receipt'] as const
+export const voucherPartyParams = z.object({ id: idString('id'), party: z.enum(['other_party', 'company']) })
+
+// a signature drawn on the pad: a PNG data URL (about 1 MB of image at most)
+const signature = (label: string) => z.string({ error: `${label} is required` }).min(30, `${label} is required`).max(1_500_000, `${label} is too large`)
+
+export const voucherBody = z.object({
+  voucher_type: z.enum(VOUCHER_TYPES, { error: 'Choose a payment voucher or a receipt voucher' }),
+  entry_date: isoDate('Date'),
+  money_account_id: idString('Account'),
+  category_id: idString('Category'),
+  project_id: optionalIdString('Project'),
+  invoice_id: optionalIdString('Invoice'),
+  open_item_id: optionalIdString('Open invoice'),
+  client_id: optionalIdString('Client'),
+  supplier_id: optionalIdString('Supplier'),
+  employee_id: optionalIdString('Employee'),
+  party_name: text('Name', { max: 200 }),
+  party_phone: optionalText('Phone', { max: 40 }),
+  service: optionalText('What it is for', { max: 300 }),
+  items: z
+    .array(z.object({ description: text('Item', { max: 300 }), amount: amount('Item amount') }), { error: 'Add at least one item' })
+    .min(1, 'Add at least one item')
+    .max(50, 'A voucher holds at most 50 items'),
+  other_party_signature: signature("The other party's signature"),
+  other_party_signer_name: optionalText('Signed by', { max: 200 }),
+  company_signature: signature("The company's signature").nullable().optional().default(null),
+  company_signer_name: optionalText('Signed for the company by', { max: 200 }),
+  company_signer_id: optionalIdString('Stored signature'),
+})
+
+export const vouchersQuery = z.object({
+  voucher_type: z.enum(VOUCHER_TYPES).nullable().optional().default(null),
+  limit: z.coerce.number().int().min(1).max(2000).optional().default(500),
+})

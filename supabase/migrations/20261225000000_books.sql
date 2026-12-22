@@ -212,8 +212,6 @@ create table books_vouchers (
     service           text,
     -- when the company signed with a stored signature from Signatures & Stamps
     company_signer_id bigint,
-    photo             bytea,
-    photo_mime        text,
     created_by        bigint references app_users(id) on delete set null,
     created_at        timestamptz not null default now(),
     cancelled_at      timestamptz,
@@ -221,9 +219,7 @@ create table books_vouchers (
     cancel_reason     text,
     constraint books_vouchers_org_id_key unique (organization_id, id),
     constraint books_vouchers_entry_same_org foreign key (organization_id, entry_id) references books_entries(organization_id, id) on delete restrict,
-    constraint books_vouchers_signer_same_org foreign key (organization_id, company_signer_id) references document_signers(organization_id, id) on delete restrict,
-    constraint books_vouchers_photo_fields_together check ((photo is null) = (photo_mime is null)),
-    constraint books_vouchers_photo_size check (photo is null or octet_length(photo) <= 10485760)
+    constraint books_vouchers_signer_same_org foreign key (organization_id, company_signer_id) references document_signers(organization_id, id) on delete restrict
 );
 create unique index books_vouchers_entry_key on books_vouchers(entry_id);
 create unique index books_vouchers_number_key on books_vouchers(organization_id, voucher_type, lower(trim(voucher_number)));
@@ -248,13 +244,27 @@ create table books_voucher_signatures (
     -- other_party: the person who paid or was paid, always signed fresh on the pad
     party           text not null check (party in ('other_party', 'company')),
     signer_name     text not null check (trim(signer_name) <> ''),
-    -- a PNG: drawn on the pad, or copied from the stored signer at the moment of signing
+    -- drawn on the pad (a PNG), or copied from the stored signer at the moment of signing
     image           bytea not null check (octet_length(image) between 1 and 1048576),
+    mime_type       text not null default 'image/png' check (mime_type in ('image/png', 'image/jpeg', 'image/webp')),
     signed_at       timestamptz not null default now(),
     constraint books_voucher_signatures_voucher_same_org foreign key (organization_id, voucher_id) references books_vouchers(organization_id, id) on delete restrict,
     constraint books_voucher_signatures_party_key unique (voucher_id, party)
 );
 alter table books_voucher_signatures enable row level security;
+
+-- the photo or PDF of the paper the voucher was made from, if there was one (kept apart: it is large)
+create table books_voucher_photos (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    voucher_id      bigint not null,
+    mime_type       text not null,
+    file            bytea not null check (octet_length(file) between 1 and 10485760),
+    uploaded_at     timestamptz not null default now(),
+    constraint books_voucher_photos_voucher_same_org foreign key (organization_id, voucher_id) references books_vouchers(organization_id, id) on delete restrict,
+    constraint books_voucher_photos_voucher_key unique (voucher_id)
+);
+alter table books_voucher_photos enable row level security;
 
 -- ---- bank and Whish statements, and matching them against the books ----
 create table books_statements (
@@ -440,4 +450,6 @@ $$;
 create trigger books_voucher_items_guard before update or delete on books_voucher_items
     for each row execute function books_written_once_guard();
 create trigger books_voucher_signatures_guard before update or delete on books_voucher_signatures
+    for each row execute function books_written_once_guard();
+create trigger books_voucher_photos_guard before update or delete on books_voucher_photos
     for each row execute function books_written_once_guard();

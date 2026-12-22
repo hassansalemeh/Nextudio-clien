@@ -1269,8 +1269,6 @@ model books_vouchers {
   party_phone       String?
   service           String?
   company_signer_id BigInt?
-  photo             Bytes?
-  photo_mime        String?
   created_by        BigInt?
   created_at        DateTime                   @default(now()) @db.Timestamptz(6)
   cancelled_at      DateTime?                  @db.Timestamptz(6)
@@ -1279,6 +1277,7 @@ model books_vouchers {
   entry             books_entries              @relation(fields: [entry_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
   items             books_voucher_items[]
   signatures        books_voucher_signatures[]
+  photo             books_voucher_photos?
 
   @@unique([organization_id, id], map: "books_vouchers_org_id_key")
 }
@@ -1302,10 +1301,21 @@ model books_voucher_signatures {
   party           String
   signer_name     String
   image           Bytes
+  mime_type       String         @default("image/png")
   signed_at       DateTime       @default(now()) @db.Timestamptz(6)
   voucher         books_vouchers @relation(fields: [voucher_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@unique([voucher_id, party], map: "books_voucher_signatures_party_key")
+}
+
+model books_voucher_photos {
+  id              BigInt         @id @default(autoincrement())
+  organization_id BigInt
+  voucher_id      BigInt         @unique(map: "books_voucher_photos_voucher_key")
+  mime_type       String
+  file            Bytes
+  uploaded_at     DateTime       @default(now()) @db.Timestamptz(6)
+  voucher         books_vouchers @relation(fields: [voucher_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 }
 
 model books_statements {

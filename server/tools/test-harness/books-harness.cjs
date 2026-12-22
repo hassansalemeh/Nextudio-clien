@@ -185,6 +185,51 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
     return { clientId: String(client.rows[0].id), projectId: String(project.rows[0].id) }
   }
 
+  // A small neutral chart of accounts and categories (example codes only), made through the real API
+  async function seedChart(client) {
+    const account = async (body) => {
+      const res = await client.post('/api/books/accounts', body)
+      if (res.status !== 201) throw new Error(`account ${body.code} not created: ${res.status} ${JSON.stringify(res.json)}`)
+      return res.json.id
+    }
+    const category = async (body) => {
+      const res = await client.post('/api/books/categories', body)
+      if (res.status !== 201) throw new Error(`category ${body.name} not created: ${res.status} ${JSON.stringify(res.json)}`)
+      return res.json.find((c) => c.name === body.name && c.direction === body.direction).id
+    }
+    const acc = {
+      safe: await account({ code: '1000', name: 'Example safe', kind: 'money', money_type: 'cash' }),
+      bank: await account({ code: '1010', name: 'Example bank', kind: 'money', money_type: 'bank', external_number: 'EX-0001' }),
+      wallet: await account({ code: '1020', name: 'Example wallet', kind: 'money', money_type: 'wallet' }),
+      designIncome: await account({ code: '4000', name: 'Design fees', kind: 'income', report_group: 'fees' }),
+      contractingIncome: await account({ code: '4010', name: 'Contracting fees', kind: 'income', report_group: 'fees' }),
+      paidBack: await account({ code: '4100', name: 'Costs paid back', kind: 'income', report_group: 'paid_back' }),
+      salaries: await account({ code: '5000', name: 'Salaries', kind: 'expense', report_group: 'staff' }),
+      rent: await account({ code: '5100', name: 'Rent', kind: 'expense', report_group: 'office' }),
+      bankCharges: await account({ code: '5200', name: 'Bank charges', kind: 'expense', report_group: 'bank' }),
+      subConsultants: await account({ code: '5300', name: 'Sub-consultants', kind: 'expense', report_group: 'sub_consultants' }),
+      clientCosts: await account({ code: '5400', name: 'Costs paid for clients', kind: 'expense', report_group: 'client_costs' }),
+      partners: await account({ code: '3000', name: 'Partners', kind: 'partners' }),
+      equity: await account({ code: '3900', name: 'Opening balance equity', kind: 'equity' }),
+      clearing: await account({ code: '1900', name: 'Transfers on the way', kind: 'clearing' }),
+    }
+    const cat = {
+      designFee: await category({ name: 'Design fee', direction: 'in', account_id: acc.designIncome, needs_project: true, records_payment: true }),
+      contractingFee: await category({ name: 'Contracting fee', direction: 'in', account_id: acc.contractingIncome, needs_project: true, records_payment: true }),
+      paidBack: await category({ name: 'Expenses paid back', direction: 'in', account_id: acc.paidBack }),
+      fromPartners: await category({ name: 'From partners', direction: 'in', account_id: acc.partners }),
+      siteMoney: await category({ name: 'Client site money', direction: 'in', to_project_account: true, needs_project: true }),
+      salaries: await category({ name: 'Staff salaries', direction: 'out', account_id: acc.salaries }),
+      rent: await category({ name: 'Rent', direction: 'out', account_id: acc.rent }),
+      bankCharges: await category({ name: 'Bank charges', direction: 'out', account_id: acc.bankCharges }),
+      subConsultants: await category({ name: 'Sub-consultants', direction: 'out', account_id: acc.subConsultants }),
+      clientCosts: await category({ name: 'Costs paid for a client', direction: 'out', account_id: acc.clientCosts, needs_project: true }),
+      drawings: await category({ name: "Partners' drawings", direction: 'out', account_id: acc.partners }),
+      siteCosts: await category({ name: 'Site costs', direction: 'out', to_project_account: true, needs_project: true }),
+    }
+    return { acc, cat }
+  }
+
   // The rule every test ends on: no entry in the database is out of balance
   async function checkEveryEntryBalances(label = 'every entry in the database balances') {
     const bad = await db.query(`
@@ -207,6 +252,8 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
     } else {
       log(`\nAll ${results.length} checks passed: ${summary}`)
     }
+    // a test that printed a PDF leaves the browser open, which would keep this process alive
+    setImmediate(() => process.exit(process.exitCode ?? 0))
   }
 
   const isoDay = (date) => date.toISOString().slice(0, 10)
@@ -218,7 +265,7 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
     return { day: isoDay(d), month: isoDay(d).slice(0, 7) }
   }
 
-  return { db, baseUrl, log, record, finish, makeClient, seedCompany, seedEmployeeLogin, seedProject, checkEveryEntryBalances, today, pastMonth, SERVER_DIR, REPO_ROOT }
+  return { db, baseUrl, log, record, finish, makeClient, seedCompany, seedEmployeeLogin, seedProject, seedChart, checkEveryEntryBalances, today, pastMonth, SERVER_DIR, REPO_ROOT }
 }
 
 module.exports = { startBooksHarness }

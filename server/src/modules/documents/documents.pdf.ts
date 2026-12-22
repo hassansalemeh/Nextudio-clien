@@ -65,6 +65,18 @@ export async function renderPdf(doc: DocumentData): Promise<Buffer> {
   }
 }
 
+// A plain one-page HTML paper (a Books voucher), printed with the same browser
+export async function renderHtmlPdf(html: string): Promise<Buffer> {
+  const browser = await getBrowser()
+  const page = await browser.newPage()
+  try {
+    await page.setContent(html, { waitUntil: 'load' })
+    return await page.pdf({ format: 'A4', printBackground: true, margin: { top: '16mm', bottom: '16mm', left: '14mm', right: '14mm' } })
+  } finally {
+    await page.close()
+  }
+}
+
 // Used by `npm run check` on a new host: really launches the browser and prints a small test PDF
 export async function checkPdfEngine(): Promise<{ ok: boolean; browser?: string; bytes?: number; ms?: number; error?: string }> {
   const started = Date.now()
