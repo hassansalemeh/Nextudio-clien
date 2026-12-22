@@ -222,7 +222,7 @@ Written in the existing `server/tools/test-harness/run-*-test.cjs` style: real H
 1. The earlier accounting tables were abandoned in favour of Site Accounts. There was no other reason.
 2. Yes: new `books_*` tables, reversal instead of edit, openings against Opening Balance Equity.
 3. The old `money_locations` / `money_movements` / `categories` tables stay untouched.
-4. The fee rate reuses `projects.nextudio_share_percent` (0 = no rate). Books only **suggests** the fee (rate × client site payment). The admin confirms it, and it is never posted automatically.
+4. The fee rate reuses `projects.nextudio_share_percent` (0 = no rate). Books only **suggests** the fee (rate × client site payment). The admin confirms it, and it is never posted automatically. **Replaced by §13.1: the fee is charged automatically on every site cost.**
 5. The chart of accounts is editable data (a settings page for admins), not code. Tests seed only neutral example codes. The real codes are typed in by the admin or come from the import mapping file.
 6. A project account is client money held. Site costs are outside the company's profit and loss.
 7. The other party always signs fresh on the pad. The company may use a stored signer from Signatures & Stamps.
@@ -245,3 +245,69 @@ Each was taken as the safest option that can be changed later.
 6. **`employees`, `invoices` and `payments` get a `(organization_id, id)` unique key**, so Books' same-company foreign keys can point to them. `id` was already unique, so no data changes.
 7. **Libraries:** `read-excel-file` (server) and `signature_pad` (client). Its sibling `write-excel-file` is a development-only dependency, used only to build the invented test workbook. CSV statements are read by a small parser in Books, rather than adding a third library.
 8. **The migration can't be mirrored into `deploy/godaddy/` from the branch**: that folder is gitignored and isn't in the worktree. Copy `supabase/migrations/20261225000000_books.sql` there by hand before deploying.
+
+## 13. Admin additions
+
+The admin extended the demo after this design was approved. This section replaces what it contradicts above (answer 4 in §11, the "only moves forward" lock in §3, "reversal is the only way to change a line") and plans the new features. Nothing here uses a real name, code or amount.
+
+### 13.1 Corrected answers (built before the remaining phases)
+
+**Fee rate: charged automatically, collected separately.**
+
+- Every site cost (money out whose category goes to the project account) is charged the project's fee rate at that moment. The rate (`projects.nextudio_share_percent`) is editable per project from Books. The entry keeps the rate and the fee it was charged (`books_entries.fee_percent`, `fee_amount`), so changing the rate later never rewrites past charges.
+- The fee is **charged, not collected**: the cash and the client's money held stay in the project account until a "fee taken from site money" moves it.
+- **Fee invoice per project**, cumulative:
+  1. *Live preview*: every charged site cost of the project not yet on an official fee invoice, with its total.
+  2. *Make it official*: freezes those lines under a number (`books_fee_invoices`, `books_fee_invoice_entries`). An optional **discount**, either an amount or "round down to the nearest 5", lowers the fee.
+  3. *Pay it*: posts one "fee taken from site money" for the invoice total and marks the invoice paid.
+  A fee can still be taken from site money without an invoice; the project's fee panel shows charged, discounted, collected and outstanding.
+- **Design or contracting:** each project says what its fees count as (`books_project_settings.fees_count_as`, default contracting). A design-type project's fees taken from site money post to the design fee category. The two categories are picked once in Settings (`books_settings`).
+- **When is the fee income?** A company setting, `books_settings.fee_income_timing`:
+  - `collected` (default): charging posts nothing. Income is posted when the fee is taken (Dr project account / Cr fee income). A discount simply means less is taken.
+  - `charged`: the site cost's entry also posts Dr *fees charged, not collected* (a new account kind, `receivable`) / Cr fee income. Taking the fee then clears the receivable first (Dr project account / Cr receivable) and only the excess is new income. A discount posts Dr fee income / Cr receivable.
+  The setting applies to charges made from then on. This is OQ-A1 for the admin's accountant.
+- Imported history is never charged a fee: its fees are the ones the workbook itself lists.
+
+**Lock.** Everything before a configurable *start date* is locked (`organizations.books_locked_through` = the day before). The admin sets it on Month close; the page offers "the 1st of this month". Months after it close one by one, with unlock, as before. The start date can move back only while no import has been loaded; after an import it only moves forward.
+
+**Corrections.** A money in or money out line in the open period can be corrected: date, type (category), project, counterparty, amount, description. Never the account, never a transfer, never anything dated before the lock, and the new date must be open too.
+
+- Storage: the original entry is never overwritten. A correction reverses it and posts a replacement, and `books_corrections` links the two with what changed. Balances, fees and reports therefore use the corrected version with no special case.
+- The lists show the replacement once, marked **Edited**; the original and its reversal are hidden from the lists but stay in the ledger.
+- Month close lists every correction of the month with **Undo**: the replacement is reversed and the original values are posted again.
+- Not correctable (reverse and re-enter instead): a line with a signed voucher, a site cost already on an official fee invoice, and a change of amount, date or project on a line that recorded a payment in the Payments module (its description, type and counterparty can be corrected).
+
+**Duplicate warning.** Before saving money in, money out or a transfer, the page asks the server for live entries on the same account with the same amount within 3 days, and shows them with "Save anyway".
+
+### 13.2 New features, as extra phases after phase 8
+
+| Phase | Feature | How it fits |
+|---|---|---|
+| 9 | **Invoices edited on the page**: lines (description, quantity, price), discount as amount or percent, optional VAT per line (default 11%, after discount; the company VAT number shows only when VAT is used), preview and PDF, "Record payment" on the invoice and "Pays invoice" from Money in, numbering pattern per company with year and editable next number. | Extends the existing `invoices` module: new nullable columns on `invoices` / `invoice_items` and on the company's settings. Existing invoices keep their numbers and totals; an invoice with no VAT renders as today. |
+| 10 | **Receipts**: "Make receipt" on any money line without recording the money again; one combined receipt for several money-in lines of the same project and account; the company signature saved once and filled in automatically; design matching the invoice; money out prints as "Payment voucher". | `books_vouchers` gets a link table to entries (a voucher can cover several existing entries) and `books_settings.default_signer_id`. |
+| 11 | **Partners, suppliers, employees**: a statement per partner (each partner is one `partners` account with its own code) and a combined one, with PDF; suppliers get a chart code (supplier class), optional email and a statement; employees get a statement; "monthly service providers" kept out of salaries; sort and filter by name, code, amount, project. | Side table `books_supplier_details` so the shared `suppliers` table and Site Accounts are untouched. |
+| 12 | **Money lists and accounts**: imported book lines and new entries together with totals; filters by account (or all company accounts), project, type, search, dates; "Paid to" picks from suppliers, employees and partners. Accounts show opening, in, out and closing, statement preview, full-year option, PDF. | Reads only. |
+| 13 | **Reports with PDF**: trial balance, profit and loss, balance sheet, cash flow, account balances, general ledger. | Reads only; PDFs through the existing `renderHtmlPdf`. |
+| 14 | **Dashboard**: the year at a glance (live), money from the opening to today, money in and out by month, by category for any month; for the company, all projects or one project. | Reads only. |
+| 15 | **New project / client form** inside Books. | Calls the existing clients and projects services; no second copy of either. |
+| 16 | **Import of past invoices from a Wave export** (lines, payments, terms). | Planned in §13.4. Blocked: the file has not been provided. |
+
+### 13.3 Import: the newest workbook
+
+The workbook will be provided again at import time and may differ slightly (projects split, lines moved between categories or people, an account renamed). Nothing about its content is in the code: sheets are recognised by their heading row, and every name is resolved through the mapping file kept beside the workbook. A renamed sheet, a new label or a split project is one line to change in that file; the dry run lists exactly what is not mapped yet. The checks do not relax: the import and the check script still refuse unless every account sheet's closing balance, the trial balance and the listed totals equal the workbook.
+
+### 13.4 Import of past invoices (Wave export), plan
+
+- Input: the export file(s), kept outside the repository, path given at run time, with a small mapping (customer → client id, optional project id).
+- Each past invoice becomes a real invoice in `invoices` with its own number kept as it was (the numbering pattern only applies to new invoices), lines, terms and VAT as exported. Its payments become `payments` rows; payments dated in the locked history are **not** posted to Books again (the workbook already holds that money), so nothing is counted twice.
+- The open invoices carried as memo records (`books_open_items`) are replaced by the imported invoices they stand for, matched by number; the check requires the same "still to collect" total before and after.
+- Dry run by default, one transaction, refused twice, tested on PGlite with an invented export of the same shape.
+
+### 13.5 Conflicts and questions for the admin
+
+- **OQ-A1 (accountant):** fee income when charged or when collected. Built as a setting, default "when collected".
+- **OQ-A2 (blocked):** the Wave export file is needed to build and test phase 16. Its column layout is unknown, so only the plan above exists.
+- **OQ-A3:** "when charged" is accrual for that one income line, while the rest of Books is cash basis (answer 11). Kept behind the setting only.
+- **OQ-A4:** which projects are design-type. The app's service types are free text per company, so Books asks per project instead of guessing; default contracting.
+- **OQ-A5:** the fee invoice is numbered in its own series inside Books. Whether it should instead be a normal invoice in the Invoices module is the admin's call; it can be changed later without touching the entries.
+- **OQ-A6:** a line with a signed voucher cannot be corrected, because the signed paper states the old values. Cancel the voucher and enter it again.
