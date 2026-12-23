@@ -51,8 +51,8 @@ function EstimateActions({ busy, isNew, locked, status, id, links, onPreview, on
         </button>
       )}
       {!isNew && !locked && status !== 'rejected' && (
-        <button type="button" className="btn-convert" disabled={busy} onClick={onConvert} title="Use this when the client has approved the quotation">
-          {busy ? <Spinner /> : <InvoiceIcon />} Convert to Invoice
+        <button type="button" className="btn-convert" disabled={busy} onClick={onConvert} title="Use this when the client has accepted the quotation">
+          {busy ? <Spinner /> : <InvoiceIcon />} Turn into invoice
         </button>
       )}
       {locked && links.invoice_id && (

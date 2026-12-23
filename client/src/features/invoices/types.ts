@@ -51,7 +51,12 @@ export type InvoiceDetail = {
   discount_type: string
   discount_value: string
   discount: string
+  vat: string
   total: string
+  // normal, retention, or a site-works contract (client money for site works)
+  kind: 'normal' | 'retention' | 'site_works'
+  paid_before: string
+  written_off: string
   estimate_id: string | null
   estimate_number: string | null
   project_id: string | null
@@ -60,7 +65,7 @@ export type InvoiceDetail = {
   paid: number
   amount_due: number
   status: string
-  items: { id: string; name: string; description: string | null; quantity: string; unit: string; unit_price: string; amount: string; is_free: boolean }[]
+  items: { id: string; name: string; description: string | null; quantity: string; unit: string; unit_price: string; amount: string; is_free: boolean; vat: boolean }[]
   payments: {
     id: string
     payment_date: string
@@ -93,4 +98,5 @@ export type ClientFundsItemForm = {
   quantity: string
   unit: string
   unit_price: string
+  vat: boolean
 }

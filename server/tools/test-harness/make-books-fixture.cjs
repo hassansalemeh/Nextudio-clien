@@ -157,6 +157,38 @@ function exportSheets() {
       ['code', 'name', 'paid in 2026', 'salary payments', 'last paid', 'paid since (demo entries)'],
       ['E-001', 'Example Architect', 600, 1, '2024-01-31', 0],
     ],
+    // The invoices list, and each invoice as it was written in the invoicing tool. One number is used twice, one
+    // invoice has only a year for a date, one has no lines at all.
+    Invoices: [
+      ['Every invoice: what was paid, written off and is still open.'],
+      ['id', 'no', 'Wave no', 'kind', 'date', 'client', 'project', 'total', 'paid in Wave / books', 'paid total', 'written off', 'open', 'note', 'from 2025', 'fee invoice'],
+      ['i1', 'EX_INV_24_001', '101', 'inv', '2024-01-05', 'Example Client Two', 'Example Office', 1500, 1500, 1500, null, 0, null, null, null],
+      ['i2', 'EX_INV_24_002', '102', 'inv', '2024-05-10', 'Example Client Two', 'Example Office', 1110, 500, 500, null, 610, null, null, null],
+      ['i3', 'EX_INV_24_003', '103', 'ret', '2024', 'Example Client Two', 'Example Office', 300, 0, 0, 50, 250, 'Held back until handover', null, null],
+      ['i4', 'EX_INV_24_004', '104', 'site', '2024-02-01', 'Example Client One', 'Example Villa', 3000, 3000, 3000, null, 0, null, null, null],
+      ['i5', 'EX_INV_24_002', '105', 'inv', '2024', 'Example Client Two', 'Example Office', 200, 0, 0, null, 200, null, null, null],
+    ],
+    'Open invoices': [
+      ['The invoices still to collect.'],
+      ['id', 'no', 'Wave no', 'kind', 'date', 'client', 'project', 'total', 'paid in Wave / books', 'paid total', 'written off', 'open', 'note', 'from 2025', 'fee invoice'],
+      ['i2', 'EX_INV_24_002', '102', 'inv', '2024-05-10', 'Example Client Two', 'Example Office', 1110, 500, 500, null, 610, null, null, null],
+      ['i3', 'EX_INV_24_003', '103', 'ret', '2024', 'Example Client Two', 'Example Office', 300, 0, 0, 50, 250, 'Held back until handover', null, null],
+      ['i5', 'EX_INV_24_002', '105', 'inv', '2024', 'Example Client Two', 'Example Office', 200, 0, 0, null, 200, null, null, null],
+    ],
+    'Wave invoices': [
+      ['The invoices as written in the invoicing tool.'],
+      ['invoice no', 'Wave no', 'date', 'payment due', 'bill to', 'client email', 'summary / subject', 'lines', 'subtotal', 'discount name', 'discount type', 'discount', 'VAT', 'total', 'paid', 'open', 'notes / terms', 'in the demo invoices list'],
+      ['EX_INV_24_001', '101', '2024-01-05', '2024-02-04', 'Example Client Two Ltd', 'two@example.test', 'Design fee', 2, 1600, 'Goodwill', '$', 100, 0, 1500, 1500, 0, 'Pay within 30 days', 'yes'],
+      ['EX_INV_24_002', '102', '2024-05-10', '2024-06-09', 'Example Client Two', null, 'Project management', 1, 1000, null, null, 0, 110, 1110, 500, 610, 'Pay within 30 days', 'yes'],
+      ['EX_INV_24_003', '103', '2024-06-01', '2024-07-01', 'Example Client Two', null, 'Retention', 1, 300, null, null, 0, 0, 300, 0, 300, null, 'yes'],
+    ],
+    'Wave invoice lines': [
+      ['invoice no', 'Wave no', 'line', 'service', 'description', 'qty', 'unit price', 'amount', 'VAT 11%'],
+      ['EX_INV_24_001', '101', 1, 'Concept design', 'Phase one', 1, 1000, 1000, 'no'],
+      ['EX_INV_24_001', '101', 2, 'Drawings', 'Set of drawings', 2, 300, 600, 'no'],
+      ['EX_INV_24_002', '102', 1, 'Project management', 'May', 1, 1000, 1000, 'yes'],
+      ['EX_INV_24_003', '103', 1, 'Retention', 'Held back', 1, 300, 300, 'no'],
+    ],
     'Service providers': [['Recurring providers.'], ['name', 'service', 'category', 'monthly fee'], ['Example Cleaner', 'Cleaning', 'Miscellaneous', 50]],
     '2026 book lines': [
       ['Locked lines as the demo reads them. + = in, - = out.'],

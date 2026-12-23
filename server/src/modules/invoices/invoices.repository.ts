@@ -31,6 +31,10 @@ const INVOICE_SELECT = {
   id: true,
   invoice_number: true,
   invoice_type: true,
+  vat: true,
+  is_retention: true,
+  paid_before: true,
+  written_off: true,
   client_id: true,
   client_name: true,
   client_phone: true,
@@ -104,7 +108,13 @@ function mapInvoiceRow(row: InvoiceRow, paid: Prisma.Decimal) {
     discount_type: row.discount_type,
     discount_value: decimalToString(row.discount_value),
     discount: decimalToString(row.discount),
+    vat: decimalToString(row.vat),
     total: decimalToString(row.total),
+    // normal, retention, or a site-works contract (client money for site works, kept apart from fees)
+    kind: (row.is_retention ? 'retention' : row.invoice_type === 'client_funds' ? 'site_works' : 'normal') as 'normal' | 'retention' | 'site_works',
+    // paid before the app (in the previous invoicing tool), and what was written off
+    paid_before: decimalToString(row.paid_before),
+    written_off: decimalToString(row.written_off),
     pricing_method: row.pricing_method as 'itemized' | 'lump_sum',
     lump_sum_fee: decimalToString(row.lump_sum_fee),
     contract_terms: row.contract_terms,
@@ -145,7 +155,7 @@ export async function selectInvoiceById(organizationId: string, invoiceId: strin
 export async function selectInvoiceItems(invoiceId: string | number) {
   const rows = await prisma.invoice_items.findMany({
     where: { invoice_id: BigInt(invoiceId) },
-    select: { id: true, position: true, name: true, description: true, quantity: true, unit: true, unit_price: true, amount: true, is_free: true },
+    select: { id: true, position: true, name: true, description: true, quantity: true, unit: true, unit_price: true, amount: true, is_free: true, vat: true },
     orderBy: [{ position: 'asc' }, { id: 'asc' }],
   })
   return rows.map((row) => ({
@@ -158,6 +168,7 @@ export async function selectInvoiceItems(invoiceId: string | number) {
     unit_price: decimalToString(row.unit_price),
     amount: decimalOrNull(row.amount),
     is_free: row.is_free,
+    vat: row.vat,
   }))
 }
 
@@ -205,7 +216,7 @@ export async function insertInvoiceItem(
   tx: Prisma.TransactionClient,
   invoiceId: string | number,
   position: number,
-  item: { name: string; description: string | null; quantity: number; unit: string; unit_price: number; is_free?: boolean }
+  item: { name: string; description: string | null; quantity: number; unit: string; unit_price: number; is_free?: boolean; vat?: boolean }
 ) {
   await tx.invoice_items.create({
     data: {
@@ -217,14 +228,15 @@ export async function insertInvoiceItem(
       unit: item.unit,
       unit_price: item.unit_price,
       is_free: item.is_free ?? false,
+      vat: item.vat ?? false,
     },
   })
 }
 
 // No organization_id filter here (same as the original SQL) - always called right after an insert this
 // same transaction just made, or after the caller already locked/verified the invoice's ownership.
-export async function updateInvoiceTotals(tx: Prisma.TransactionClient, invoiceId: string | number, totals: { subtotal: number; discount: number; total: number }) {
-  await tx.invoices.update({ where: { id: BigInt(invoiceId) }, data: { subtotal: totals.subtotal, discount: totals.discount, total: totals.total } })
+export async function updateInvoiceTotals(tx: Prisma.TransactionClient, invoiceId: string | number, totals: { subtotal: number; discount: number; vat?: number; total: number }) {
+  await tx.invoices.update({ where: { id: BigInt(invoiceId) }, data: { subtotal: totals.subtotal, discount: totals.discount, vat: totals.vat ?? 0, total: totals.total } })
 }
 
 type ClientSnapshot = { client_name: string | null; client_email: string | null; client_phone: string | null; client_address: string | null }
@@ -358,6 +370,13 @@ export async function selectInvoiceTypeForUpdate(tx: Prisma.TransactionClient, o
   const rows = await tx.$queryRaw<{ invoice_type: string }[]>`
     SELECT invoice_type FROM invoices WHERE id = ${BigInt(id)} AND organization_id = ${BigInt(organizationId)} FOR UPDATE`
   return rows[0] ?? null
+}
+
+export async function updateInvoiceCollection(tx: Prisma.TransactionClient, organizationId: string, id: string, values: { is_retention: boolean; written_off: number }) {
+  await tx.invoices.updateMany({
+    where: { id: BigInt(id), organization_id: BigInt(organizationId) },
+    data: { is_retention: values.is_retention, written_off: values.written_off },
+  })
 }
 
 export async function updateInvoiceContract(

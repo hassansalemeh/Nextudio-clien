@@ -190,9 +190,11 @@ export type ProjectsReport = {
 }
 
 export type ToCollect = {
-  invoices: { id: string; invoice_number: string; title: string; invoice_date: string; client_name: string | null; project_name: string | null; total: string; paid: string; to_collect: string; open: boolean }[]
+  invoices: { id: string; invoice_number: string; title: string; invoice_date: string; client_name: string | null; project_name: string | null; total: string; paid: string; written_off: string; kind: 'normal' | 'retention' | 'site_works'; to_collect: string; open: boolean }[]
   open_items: { id: string; external_ref: string; description: string; as_of: string; client_name: string | null; project_id: string | null; project_name: string | null; amount_open: string; collected: string; to_collect: string; open: boolean; cancelled: boolean }[]
   total_to_collect: string
+  retention_to_collect: string
+  site_works_to_collect: string
 }
 
 export type SupplierRow = { id: string; name: string; trade: string | null; phone: string | null; is_active: boolean; paid: string; payments: number; last_paid: string | null; code: string | null; email: string | null; is_monthly_provider: boolean; monthly_amount: string | null; category_id: string | null; provider_paid_this_month: boolean }

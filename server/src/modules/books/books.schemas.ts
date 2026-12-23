@@ -179,6 +179,20 @@ export const companyDetailsBody = z.object({
   footer: companyText('Footer', 600),
   bank_details: companyText('Bank details', 1000),
 })
+// {YY} or {YYYY} for the year, {N}, {NN}, {NNN}... for the counter; null goes back to the app's own numbering
+const numberPattern = z
+  .object({
+    pattern: z
+      .string()
+      .trim()
+      .min(3, 'The pattern is too short')
+      .max(60, 'The pattern is too long')
+      .regex(/\{N+\}/, 'The pattern needs a counter, for example {NNN}')
+      .regex(/^([A-Za-z0-9_\-\/. ]|\{YY\}|\{YYYY\}|\{N+\})+$/, 'Use letters, digits, - _ / . and the tokens {YY}, {YYYY}, {NNN}'),
+    next_number: z.number().int('The next number must be a whole number').min(1, 'The next number must be 1 or more').max(99999999),
+  })
+  .nullable()
+export const numberPatternsBody = z.object({ invoice: numberPattern, estimate: numberPattern })
 export const projectFeeSettingsBody = z.object({
   fee_percent: z.number().finite().min(0, 'The fee rate must be between 0 and 100').max(100, 'The fee rate must be between 0 and 100'),
   fees_count_as: z.enum(['contracting', 'design']),

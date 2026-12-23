@@ -156,6 +156,32 @@ async function main() {
   const back = await a.put('/api/books/locked-through', { locked_before: '2024-01-01' })
   record('once history is imported the start date cannot move back', back.status === 400)
 
+  // ---- the invoices of the export: into the app's own invoices, nothing posted ----
+  const invoices = (await db.query('select i.*, p.name as project_name from invoices i left join projects p on p.id = i.project_id where i.organization_id = $1 order by i.invoice_number', [A.orgId])).rows
+  const invoice = (number) => invoices.find((row) => row.invoice_number === number)
+  const itemsOf = async (number) => (await db.query('select name, quantity, unit_price, amount, vat from invoice_items where invoice_id = $1 order by position', [invoice(number).id])).rows
+  const day = (value) => new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+  record('the 5 invoices of the export are in the app, and no posting was made for them', dry.counts.invoices === 5 && applied.counts.invoices === 5 && invoices.length === 5 && (await count('books_entries')) === PAIRS && (await count('payments')) === 0, `${invoices.length}`)
+  const one = invoice('EX_INV_24_001')
+  const oneItems = await itemsOf('EX_INV_24_001')
+  record('an invoice keeps its lines, discount, due date, terms and the name it was billed to', one.subtotal === '1600.00' && one.discount === '100.00' && one.total === '1500.00' && oneItems.length === 2 && oneItems[1].amount === '600.00' && day(one.due_date) === '2024-02-04' && one.notes === 'Pay within 30 days' && one.client_name === 'Example Client Two Ltd' && one.client_email === 'two@example.test' && one.title === 'Design fee' && one.customer_ref === '101', JSON.stringify(oneItems))
+  record('what was paid is kept as paid before the app: the invoice is settled', one.paid_before === '1500.00' && one.invoice_type === 'professional_services' && one.is_retention === false)
+  const two = invoice('EX_INV_24_002')
+  record('VAT comes with its line', two.vat === '110.00' && two.total === '1110.00' && (await itemsOf('EX_INV_24_002'))[0].vat === true && two.paid_before === '500.00')
+  const three = invoice('EX_INV_24_003')
+  record('a retention is marked as one, with what was written off; a year-only date takes the date of its detail', three.is_retention === true && three.written_off === '50.00' && day(three.invoice_date) === '2024-06-01')
+  const four = invoice('EX_INV_24_004')
+  const fourItems = await itemsOf('EX_INV_24_004')
+  record('a site-works invoice goes on its project; an invoice without lines gets one line for its total', four.invoice_type === 'client_funds' && four.project_name === 'Example Villa' && fourItems.length === 1 && fourItems[0].amount === '3000.00')
+  const five = invoice('EX_INV_24_002 (2)')
+  record('a number used twice is loaded with "(2)"; without any full date the first day of its year is used', five !== undefined && five.total === '200.00' && day(five.invoice_date) === '2024-01-01' && applied.notes.some((note) => note.includes('share a number')) && applied.notes.some((note) => note.includes('no full date')) && applied.notes.some((note) => note.includes('one line for its total')))
+  record('the invoice checks ran and agree', ['total of each invoice', 'still to collect on each invoice', 'still to collect on all invoices'].every((name) => applied.checks.some((c) => c.check === name && c.ok && c.required)))
+  const collect = (await a.get('/api/books/to-collect')).json
+  record('Books shows what is still to collect: 610 + 250 + 200, the retention apart, site works apart', collect.total_to_collect === '1060.00' && collect.retention_to_collect === '250.00' && collect.site_works_to_collect === '0.00' && collect.invoices.find((row) => row.invoice_number === 'EX_INV_24_002').paid === '500.00', `${collect.total_to_collect}/${collect.retention_to_collect}/${collect.site_works_to_collect}`)
+  const twoApi = (await a.get(`/api/invoices/${two.id}`)).json
+  const overpay = await a.post('/api/payments', { project_id: String(office.projectId), invoice_id: String(two.id), payment_date: h.today, amount: 610.01, reason: 'Too much', method: 'bank_transfer', reference: null })
+  record('the invoice page says the same, and no more than what is open can be paid on it', twoApi.amount_due === 610 && twoApi.status === 'partially_paid' && twoApi.kind === 'normal' && overpay.status === 400, `due=${twoApi.amount_due} overpay=${overpay.status}`)
+
   // ---- twice, and the check script ----
   const again = await run(good, { apply: true })
   record('the same import cannot be loaded twice', again.applied === false && has(again, 'was already loaded') && (await count('books_entries')) >= PAIRS)
@@ -166,6 +192,10 @@ async function main() {
   const tiles = siteCosts.find((e) => e.description === 'Roof tiles')
   const correctOpen = await a.post(`/api/books/entries/${tiles.id}/correct`, { description: 'Roof tiles and ridge' })
   record('an imported line dated after the lock date is an ordinary open line: it can be corrected', correctOpen.status === 200, `${correctOpen.status}`)
+  await db.query("update invoices set written_off = 60 where organization_id = $1 and invoice_number = 'EX_INV_24_003'", [A.orgId])
+  const checkInvoice = await runCheck(good, { organizationId: String(A.orgId), lockedThrough: LOCK, label: 'invented', names })
+  record('the check script fails when an imported invoice no longer says what the export says', checkInvoice.ok === false && checkInvoice.checks.some((c) => !c.ok && c.check === 'still to collect on each invoice' && c.differences.length === 1))
+  await db.query("update invoices set written_off = 50 where organization_id = $1 and invoice_number = 'EX_INV_24_003'", [A.orgId])
   const checkOther = await runCheck(good, { organizationId: String(B.orgId), lockedThrough: LOCK, label: 'invented' })
   record('the check script says so when a company has no such import', checkOther.ok === false && checkOther.problems.some((p) => p.includes('no import named')))
   record('the other company was never touched', (await count('books_entries', B.orgId)) === 0 && (await count('books_accounts', B.orgId)) === 0 && (await count('suppliers', B.orgId)) === 0)
@@ -175,6 +205,30 @@ async function main() {
   const created = await runImport(good, { organizationId: String(B.orgId), lockedThrough: LOCK, label: 'invented', apply: true, createMissingProjects: true })
   const made = (await db.query('select p.name, c.name as client from projects p join clients c on c.id = p.client_id where p.organization_id = $1 order by p.name', [B.orgId])).rows
   record('with --create-missing-projects the projects and their clients are added from the export', created.applied === true && created.counts.projects_added === 3 && made.length === 3 && made.find((row) => row.name === 'Example Shop').client === 'Example Client Three' && made.find((row) => row.name === 'Example Villa').client === 'Example Client One', created.problems.join(' | ') + JSON.stringify(made))
+
+  const madeInvoices = (await db.query('select i.invoice_number, c.name as client from invoices i join clients c on c.id = i.client_id where i.organization_id = $1', [B.orgId])).rows
+  record('its invoices are loaded too, on the clients just added', created.counts.invoices === 5 && madeInvoices.length === 5 && madeInvoices.every((row) => row.client.startsWith('Example Client')))
+
+  // ---- invoices the import refuses, in a third company ----
+  const C = await h.seedCompany('Example Studio C')
+  await h.seedProject(C.orgId, 'Example Client One', 'Example Villa', 0)
+  const officeC = await h.seedProject(C.orgId, 'Example Client Two', 'Example Office', 0)
+  await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect Senior', 'Architect', 600, $1)", [C.orgId])
+  const runC = (book, options = {}) => runImport(book, { organizationId: String(C.orgId), lockedThrough: LOCK, label: 'invented', apply: true, names, ...options })
+  const nothingC = async () => (await count('invoices', C.orgId)) === 0 && (await count('books_entries', C.orgId)) === 0
+  const spoiled = async (label, change, text) => {
+    const result = await runC(await file(change))
+    record(label, result.applied === false && has(result, text) && (await nothingC()), result.problems.join(' | ').slice(0, 200))
+  }
+  await spoiled('an invoice whose open amount is not total - paid - written off is refused', (sheets) => (rowsOf(sheets, 'Invoices')[3][11] = 600), 'open is not total - paid - written off')
+  await spoiled('a list of open invoices that adds up differently is refused', (sheets) => (rowsOf(sheets, 'Open invoices')[2][11] = 611), 'the sheet "Open invoices" adds up to')
+  await spoiled('an invoice of an unknown kind is refused', (sheets) => (rowsOf(sheets, 'Invoices')[2][3] = 'gift'), 'the kind must start with')
+  await spoiled('an invoice for a client the app does not have stops the load, by name', (sheets) => (rowsOf(sheets, 'Invoices')[2][5] = 'Example Client Nine') && (rowsOf(sheets, 'Invoices')[2][6] = 'Example Shop'), '"Example Client Nine"')
+  await spoiled('a site-works invoice without a project of the app stops the load', (sheets) => (rowsOf(sheets, 'Invoices')[5][6] = 'Example Shop'), 'a site-works invoice needs a project')
+  // an invoice the app already has under that number is left as it is: a different total fails the check
+  await h.seedInvoice(C.orgId, officeC.clientId, officeC.projectId, 'EX_INV_24_001', 999, '2024-01-05')
+  const clash = await runC(good)
+  record('an invoice already in the app is never overwritten; a different total refuses the whole load', clash.applied === false && has(clash, 'check failed: total of each invoice') && (await count('invoices', C.orgId)) === 1 && (await count('books_entries', C.orgId)) === 0, clash.problems.join(' | ').slice(0, 200))
 
   fs.rmSync(tmp, { recursive: true, force: true })
   await h.finish("the import loads the invented export all or nothing, equals its totals, refuses what it cannot explain, cannot run twice, and locks the history.")

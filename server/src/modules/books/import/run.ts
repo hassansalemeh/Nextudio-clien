@@ -3,6 +3,7 @@ import { prisma } from '../../../db'
 import { dateInput, dateOnly, fromCents } from '../books.shared'
 import { postEntry } from '../posting'
 import { type CheckRow, computeChecks } from './checks'
+import { invoiceChecks, loadInvoices } from './invoices'
 import { buildPlan, type Plan } from './plan'
 import { type ExportData, key, parseExport, type Sheets } from './workbook'
 
@@ -41,7 +42,7 @@ export type ImportResult = {
   problems: string[]
   notes: string[]
   checks: CheckRow[]
-  counts: { postings: number; entries: number; accounts: number; categories: number; suppliers_added: number; projects_added: number; partners: number; fee_rates: number }
+  counts: { postings: number; entries: number; accounts: number; categories: number; suppliers_added: number; projects_added: number; partners: number; fee_rates: number; invoices?: number }
 }
 
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
@@ -97,10 +98,11 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
   const projects = await tx.projects.findMany({ where: { organization_id: org }, select: { id: true, name: true } })
   const clients = await tx.clients.findMany({ where: { organization_id: org }, select: { id: true, name: true } })
   const clientOf = new Map<string, string>([
+    ...data.invoices.filter((invoice) => invoice.project !== '' && invoice.client !== '').map((invoice) => [key(invoice.project), invoice.client] as const),
     ...data.projects.map((row) => [key(row.project), row.client] as const),
     ...plan.accounts.filter((account) => account.project && account.client).map((account) => [key(account.project!), account.client!] as const),
   ])
-  const wanted = [...new Set([...plan.accounts.map((account) => account.project), ...plan.entries.map((entry) => entry.project)].filter((name): name is string => name !== null && name !== ''))]
+  const wanted = [...new Set([...plan.accounts.map((account) => account.project), ...plan.entries.map((entry) => entry.project), ...data.invoices.map((invoice) => invoice.project)].filter((name): name is string => name !== null && name !== ''))]
   const missingProjects: string[] = []
   for (const name of wanted) {
     const mapped = options.names?.projects && name in options.names.projects ? options.names.projects[name] : name
@@ -315,8 +317,11 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
     )
   }
 
+  // ---- the invoices: into the app's own invoices, nothing posted ----
+  result.counts.invoices = await loadInvoices(tx, organizationId, data, { lockedThrough: options.lockedThrough, createMissing: options.createMissingProjects === true }, projectIds, problems, result.notes)
+
   // ---- the books must now say what the export says, or nothing is kept ----
-  result.checks = await computeChecks(tx, organizationId, plan, data, batch.id, options.names?.employees)
+  result.checks = [...(await computeChecks(tx, organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(tx, organizationId, data))]
   for (const check of result.checks) {
     if (check.ok) continue
     const lines = [`${check.check}: the export says ${check.workbook}, the books say ${check.books}`, ...(check.differences ?? []).slice(0, 15).map((difference) => `    ${difference}`)]
@@ -341,6 +346,6 @@ export async function runCheck(exportBook: Sheets, options: Pick<ImportOptions, 
   const batch = await prisma.books_import_batches.findFirst({ where: { organization_id: org, label: options.label }, select: { id: true } })
   if (!batch) return { ...result, problems: [`no import named "${options.label}" has been loaded for this company`] }
   const reversed = await prisma.books_entries.count({ where: { organization_id: org, import_batch_id: batch.id, reversed_at: { not: null } } })
-  const checks: CheckRow[] = [{ check: 'imported entries reversed since', workbook: '0', books: String(reversed), ok: reversed === 0, required: true }, ...(await computeChecks(prisma, options.organizationId, plan, data, batch.id, options.names?.employees))]
+  const checks: CheckRow[] = [{ check: 'imported entries reversed since', workbook: '0', books: String(reversed), ok: reversed === 0, required: true }, ...(await computeChecks(prisma, options.organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(prisma, options.organizationId, data))]
   return { ...result, checks, ok: checks.every((check) => check.ok || !check.required) }
 }

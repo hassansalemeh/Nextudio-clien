@@ -6,6 +6,7 @@ import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { useToast } from '../../../shared/components/Toast'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
+import { apiPut } from '../../../shared/api/client'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, booksPost } from '../api'
@@ -28,6 +29,17 @@ function ToCollectTab({ data }: { data: BooksData }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [cancelling, setCancelling] = useState<OpenItem | null>(null)
+
+  // A retention is still the company's money to collect; it is only shown apart
+  const setRetention = async (invoice: ToCollect['invoices'][number], isRetention: boolean) => {
+    try {
+      const response = await apiPut(`/api/invoices/${invoice.id}/collection`, { is_retention: isRetention, written_off: Number(invoice.written_off) })
+      if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? 'Could not save.')
+      collect.reload()
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Could not save.'))
+    }
+  }
 
   async function add(event: React.FormEvent) {
     event.preventDefault()
@@ -66,7 +78,8 @@ function ToCollectTab({ data }: { data: BooksData }) {
   return (
     <>
       <dl className="dashboard-metrics">
-        <div><dt>Still to collect</dt><dd>{money(collect.data.total_to_collect)}<span>Across every open invoice</span></dd></div>
+        <div><dt>Still to collect</dt><dd>{money(collect.data.total_to_collect)}<span>Fees and retentions{Number(collect.data.retention_to_collect) > 0 ? ` (retentions ${money(collect.data.retention_to_collect)})` : ''}</span></dd></div>
+        <div><dt>Site-works contracts</dt><dd>{money(collect.data.site_works_to_collect)}<span>Client money for site works, counted apart</span></dd></div>
         <div><dt>Open invoices</dt><dd>{collect.data.invoices.filter((i) => i.open).length + collect.data.open_items.filter((i) => i.open).length}<span>With something left to collect</span></dd></div>
       </dl>
       <p><label><input type="checkbox" checked={showPaid} onChange={(e) => setShowPaid(e.target.checked)} /> Also show paid and cancelled invoices</label></p>
@@ -80,7 +93,7 @@ function ToCollectTab({ data }: { data: BooksData }) {
             <tbody>
               {invoices.map((invoice) => (
                 <tr key={invoice.id}>
-                  <td data-label="Invoice"><Link to={`/invoices/${invoice.id}`}>{invoice.invoice_number}</Link><div className="stat-note">{invoice.title}</div></td>
+                  <td data-label="Invoice"><Link to={`/invoices/${invoice.id}`}>{invoice.invoice_number}</Link>{invoice.kind !== 'normal' && <span className="status-badge"> {invoice.kind === 'retention' ? 'Retention' : 'Site works'}</span>}<div className="stat-note">{invoice.title}</div>{invoice.kind !== 'site_works' && <label className="stat-note"><input type="checkbox" aria-label={`Retention ${invoice.invoice_number}`} checked={invoice.kind === 'retention'} onChange={(e) => setRetention(invoice, e.target.checked)} /> Retention</label>}</td>
                   <td data-label="Client">{invoice.client_name}<div className="stat-note">{invoice.project_name}</div></td>
                   <td data-label="Date">{invoice.invoice_date}</td>
                   <td data-label="Total" className="num">{money(invoice.total)}</td>

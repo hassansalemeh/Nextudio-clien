@@ -88,8 +88,8 @@ export async function selectAccountLines(organizationId: string, accountId: stri
 // ---- to collect ----
 
 export async function selectInvoicesToCollect(organizationId: string) {
-  const rows = await prisma.$queryRaw<{ id: bigint; invoice_number: string; title: string; invoice_date: Date; due_date: Date | null; total: Prisma.Decimal; paid: Prisma.Decimal; client_name: string | null; project_id: bigint | null; project_name: string | null }[]>`
-    SELECT i.id, i.invoice_number, i.title, i.invoice_date, i.due_date, i.total, c.name AS client_name, i.project_id, p.name AS project_name,
+  const rows = await prisma.$queryRaw<{ id: bigint; invoice_number: string; title: string; invoice_date: Date; due_date: Date | null; total: Prisma.Decimal; paid: Prisma.Decimal; client_name: string | null; project_id: bigint | null; project_name: string | null; invoice_type: string; is_retention: boolean; paid_before: Prisma.Decimal; written_off: Prisma.Decimal }[]>`
+    SELECT i.id, i.invoice_number, i.title, i.invoice_date, i.due_date, i.total, i.invoice_type, i.is_retention, i.paid_before, i.written_off, c.name AS client_name, i.project_id, p.name AS project_name,
            coalesce((SELECT sum(amount) FROM payments WHERE payments.invoice_id = i.id AND payments.cancelled_at IS NULL), 0) AS paid
     FROM invoices i
     JOIN clients c ON c.id = i.client_id
@@ -106,7 +106,10 @@ export async function selectInvoicesToCollect(organizationId: string) {
     project_id: row.project_id === null ? null : row.project_id.toString(),
     project_name: row.project_name,
     total: cents(row.total),
-    paid: cents(row.paid),
+    // payments recorded in the app, plus what was paid before it
+    paid: cents(row.paid) + cents(row.paid_before),
+    written_off: cents(row.written_off),
+    kind: (row.is_retention ? 'retention' : row.invoice_type === 'client_funds' ? 'site_works' : 'normal') as 'normal' | 'retention' | 'site_works',
   }))
 }
 

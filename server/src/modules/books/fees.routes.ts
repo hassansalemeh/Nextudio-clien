@@ -4,7 +4,8 @@ import { validate } from '../../middleware/validate'
 import { Role } from '../../shared'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
-import { booksSettingsBody, companyDetailsBody, correctionBody, correctionEntryBody, correctionsQuery, duplicatesQuery, feeInvoiceBody, feeInvoicePayBody, idParams, projectFeeSettingsBody, reverseBody } from './books.schemas'
+import { selectNumberPatterns, saveNumberPattern } from '../invoices/numberPatterns'
+import { booksSettingsBody, companyDetailsBody, numberPatternsBody, correctionBody, correctionEntryBody, correctionsQuery, duplicatesQuery, feeInvoiceBody, feeInvoicePayBody, idParams, projectFeeSettingsBody, reverseBody } from './books.schemas'
 import { correctEntry, correctionEntry, listCorrections, undoCorrection } from './corrections.service'
 import { possibleDuplicates } from './entries.service'
 import { cancelFeeInvoice, loadCompanyDetails, loadSettings, saveCompanyDetails, makeFeeInvoice, payFeeInvoice, projectFees, saveProjectFeeSettings, saveSettings } from './fees.service'
@@ -34,6 +35,26 @@ export function registerBooksFeeRoutes(app: Express) {
       res.json(await saveCompanyDetails(organizationIdOf(req), req.body))
     } catch (err) {
       sendBooksError(res, err, 'Failed to save the company details')
+    }
+  })
+
+  // The number pattern of new invoices and estimates (existing documents keep their numbers)
+  app.get('/api/books/numbering', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await selectNumberPatterns(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the numbering')
+    }
+  })
+
+  app.put('/api/books/numbering', allow(Role.Admin), booksEnabled, validate({ body: numberPatternsBody }), async (req, res) => {
+    try {
+      const organizationId = organizationIdOf(req)
+      await saveNumberPattern(organizationId, 'invoice', req.body.invoice)
+      await saveNumberPattern(organizationId, 'estimate', req.body.estimate)
+      res.json(await selectNumberPatterns(organizationId))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to save the numbering')
     }
   })
 

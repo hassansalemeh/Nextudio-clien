@@ -7,6 +7,7 @@ import { loadClientSnapshotTx } from '../clients/clients.service'
 import type { ClientSnapshot } from '../clients/clients.service'
 import type { createEstimateBody, estimateHeaderBody } from './estimates.schemas'
 import { UNITS } from './estimates.schemas'
+import { nextPatternNumber } from '../invoices/numberPatterns'
 import * as estimatesRepository from './estimates.repository'
 
 export { UNITS, ESTIMATE_STATUSES, PRICING_METHODS } from './estimates.schemas'
@@ -21,18 +22,28 @@ async function assertProjectReference(db: typeof prisma | Prisma.TransactionClie
   if (!exists) throw new HttpError(400, 'Project does not exist')
 }
 
-export type ItemInput = { name: string; description: string | null; quantity: number; unit: string; unit_price: number; is_free?: boolean }
+export type ItemInput = { name: string; description: string | null; quantity: number; unit: string; unit_price: number; is_free?: boolean; vat?: boolean }
 type RawEstimateItem = z.infer<typeof createEstimateBody>['items'][number]
 // estimate_number is optional at the schema level (see estimates.schemas), but by the time a header reaches
 // these functions it is always a concrete string: updateEstimateBody's refine requires it for PUT, and the
 // POST route fills in an auto-generated one before calling createEstimate.
 export type EstimateHeader = Omit<z.infer<typeof estimateHeaderBody>, 'estimate_number'> & { estimate_number: string }
 
+// VAT is a fixed legal rate: it is ticked per line and never typed, so an issued document cannot change.
+export const VAT_RATE_PERCENT = 11
+
+// 2 decimals, half away from zero (the rule for every VAT amount)
+function roundCents(amount: number) {
+  return (Math.sign(amount) * Math.round(Math.abs(amount) * 100 + 1e-7)) / 100
+}
+
 // The single place quotation totals are calculated. The client only displays what this returns.
+// VAT (itemized pricing only) = the sum of the ticked lines x (1 - discount / subtotal) x the rate, rounded to
+// cents; the total is subtotal - discount + VAT. With no line ticked nothing changes.
 // Itemized: subtotal is the sum of the line amounts. Lump Sum: subtotal is only the lump sum fee -
 // the line items still carry quantity/unit/unit_price internally, but none of that feeds the subtotal.
 export function computeTotals(
-  items: { quantity: number; unit_price: number }[],
+  items: { quantity: number; unit_price: number; vat?: boolean }[],
   discountType: string,
   discountValue: number,
   pricingMethod: string = 'itemized',
@@ -49,7 +60,9 @@ export function computeTotals(
   if (discount > subtotal) {
     throw new HttpError(400, 'The discount cannot be more than the subtotal')
   }
-  return { subtotal, discount, total: roundMoney(subtotal - discount) }
+  const vatLines = pricingMethod === 'lump_sum' ? 0 : items.reduce((sum, item) => sum + (item.vat ? roundMoney(item.quantity * item.unit_price) : 0), 0)
+  const vat = subtotal > 0 && vatLines > 0 ? roundCents((vatLines * (1 - discount / subtotal) * VAT_RATE_PERCENT) / 100) : 0
+  return { subtotal, discount, vat, total: roundMoney(subtotal - discount + vat) }
 }
 
 // name's shape is already guaranteed by estimateItemSchema; quantity/unit/unit_price are only meaningfully
@@ -60,6 +73,7 @@ export function finalizeItems(rawItems: RawEstimateItem[], pricingMethod: string
   return rawItems.map((item, index) => {
     const row = `Item ${index + 1}`
     const { name, description: rawDescription, quantity, unit, unit_price, is_free } = item
+    const vat = Boolean(item.vat) && !is_free
     // Descriptions keep their line breaks exactly as typed
     const description = typeof rawDescription === 'string' && rawDescription.trim() ? rawDescription : null
 
@@ -76,6 +90,7 @@ export function finalizeItems(rawItems: RawEstimateItem[], pricingMethod: string
         unit: typeof unit === 'string' && (UNITS as readonly string[]).includes(unit) ? unit : 'ls',
         unit_price: is_free ? 0 : validUnitPrice ? unit_price : 0,
         is_free: Boolean(is_free),
+        vat: false,
       }
     }
 
@@ -86,12 +101,12 @@ export function finalizeItems(rawItems: RawEstimateItem[], pricingMethod: string
       throw new HttpError(400, `${row}: unit must be one of ${UNITS.join(', ')}`)
     }
     if (is_free) {
-      return { name, description, quantity, unit, unit_price: 0, is_free: true }
+      return { name, description, quantity, unit, unit_price: 0, is_free: true, vat: false }
     }
     if (typeof unit_price !== 'number' || !Number.isFinite(unit_price) || unit_price < 0) {
       throw new HttpError(400, `${row}: unit price must be 0 or more`)
     }
-    return { name, description, quantity, unit, unit_price, is_free: false }
+    return { name, description, quantity, unit, unit_price, is_free: false, vat }
   })
 }
 
@@ -134,6 +149,9 @@ async function saveItemsAndTotals(
 // The next free estimate number (within this company): the highest trailing number in this company's
 // existing estimate numbers, plus one.
 export async function nextEstimateNumber(organizationId: string, db: typeof prisma | Prisma.TransactionClient = prisma): Promise<string> {
+  // the company's own pattern, when it has one (the counter only moves inside the creating transaction)
+  const patterned = await nextPatternNumber(organizationId, 'estimate', db, db !== prisma)
+  if (patterned) return patterned
   const rows = await estimatesRepository.selectAllEstimateNumbers(organizationId, db)
   let highest = 0
   for (const row of rows) {
@@ -153,6 +171,8 @@ export async function nextEstimateNumber(organizationId: string, db: typeof pris
 // The next free invoice number (within this company), used when an estimate is approved. Mirrors
 // nextEstimateNumber() above - no shared, cross-company DB sequence to race on.
 async function nextInvoiceNumber(organizationId: string, db: typeof prisma | Prisma.TransactionClient): Promise<string> {
+  const patterned = await nextPatternNumber(organizationId, 'invoice', db, db !== prisma)
+  if (patterned) return patterned
   const rows = await estimatesRepository.selectInvoiceNumbers(organizationId, db)
   let highest = 0
   for (const row of rows) {
@@ -307,7 +327,7 @@ export async function duplicateEstimate(organizationId: string, estimateId: stri
         }
 
         const totals = computeTotals(
-          source.items.map((item: { quantity: string; unit_price: string }) => ({ quantity: Number(item.quantity), unit_price: Number(item.unit_price) })),
+          source.items.map((item: { quantity: string; unit_price: string; vat?: boolean }) => ({ quantity: Number(item.quantity), unit_price: Number(item.unit_price), vat: item.vat })),
           source.discount_type,
           Number(source.discount_value),
           source.pricing_method,

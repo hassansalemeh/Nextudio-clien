@@ -215,6 +215,7 @@ model estimate_items {
   amount      Decimal?  @default(dbgenerated("round((quantity * unit_price), 2)")) @db.Decimal(14, 2)
   unit        String    @default("sqm")
   is_free     Boolean   @default(false)
+  vat         Boolean   @default(false)
   estimates   estimates @relation(fields: [estimate_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([estimate_id, position], map: "estimate_items_estimate_id_idx")
@@ -257,6 +258,7 @@ model estimates {
   client_phone                                            String?
   client_address                                          String?
   document_language                                       String            @default("en")
+  vat                                                     Decimal           @default(0) @db.Decimal(14, 2)
   organization_id                                         BigInt            @default(dbgenerated("default_organization_id()"))
   estimate_emails                                         estimate_emails[]
   estimate_items                                          estimate_items[]
@@ -324,6 +326,7 @@ model invoice_items {
   unit_price  Decimal  @db.Decimal(14, 2)
   amount      Decimal? @default(dbgenerated("round((quantity * unit_price), 2)")) @db.Decimal(14, 2)
   is_free     Boolean  @default(false)
+  vat         Boolean  @default(false)
   invoices    invoices @relation(fields: [invoice_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([invoice_id, position], map: "invoice_items_invoice_id_idx")
@@ -364,6 +367,10 @@ model invoices {
   client_phone                                           String?
   client_address                                         String?
   document_language                                      String                  @default("en")
+  vat                                                    Decimal                 @default(0) @db.Decimal(14, 2)
+  is_retention                                           Boolean                 @default(false)
+  paid_before                                            Decimal                 @default(0) @db.Decimal(14, 2)
+  written_off                                            Decimal                 @default(0) @db.Decimal(14, 2)
   contract_terms                                         String?
   client_representative_name                             String?
   client_representative_title                            String?
@@ -1386,6 +1393,16 @@ model books_settings {
   payment_voucher_prefix      String   @default("PV")
   default_signer_id           BigInt?
   updated_at                  DateTime @default(now()) @db.Timestamptz(6)
+}
+
+model document_number_patterns {
+  organization_id BigInt
+  document        String
+  pattern         String
+  next_number     Int      @default(1)
+  updated_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@id([organization_id, document])
 }
 
 model books_company_details {

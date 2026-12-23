@@ -1,6 +1,7 @@
 import { HttpError } from '../../shared'
 import { labelsFor } from '../../shared/i18n/documentLabels'
-import { loadEstimate } from '../estimates/estimates.service'
+import { selectCompanyDetails } from '../books/fees.repository'
+import { loadEstimate, VAT_RATE_PERCENT } from '../estimates/estimates.service'
 import { loadInvoice } from '../invoices/invoices.service'
 import { loadReceipt } from '../receipts/receipts.service'
 import { loadLetter } from '../letters/letters.service'
@@ -11,6 +12,14 @@ import { DocumentData, DocItem } from './documents.layout'
 export { renderPdf, checkPdfEngine } from './documents.pdf'
 
 // ---- Data -> document ----
+
+// The VAT lines of a document: nothing at all when no line carries VAT, so documents without VAT print
+// exactly as before; the company's VAT number is only looked up (and printed) when VAT is used.
+async function vatOf(organizationId: string, vat: string | undefined) {
+  if (!(Number(vat ?? 0) > 0)) return {}
+  const company = await selectCompanyDetails(organizationId)
+  return { vat, vatRate: VAT_RATE_PERCENT, vatNumber: company.vat_number }
+}
 
 // The four terms sections, in the order they are printed; empty ones are left out. Only the section
 // titles are translated by Document Language - the text itself is the admin's own writing.
@@ -59,6 +68,7 @@ export async function quotationDocument(organizationId: string, estimateId: stri
     discount: estimate.discount,
     discountType: estimate.discount_type,
     discountValue: estimate.discount_value,
+    ...(await vatOf(organizationId, estimate.vat)),
     total: estimate.total,
     sections: sectionsOf(estimate),
     payments: [],
@@ -98,6 +108,7 @@ export async function invoiceDocument(organizationId: string, invoiceId: string)
     discount: invoice.discount,
     discountType: invoice.discount_type,
     discountValue: invoice.discount_value,
+    ...(await vatOf(organizationId, invoice.vat)),
     total: invoice.total,
     sections: sectionsOf(invoice),
     // A cancelled payment no longer counts - don't print it on a document the client sees

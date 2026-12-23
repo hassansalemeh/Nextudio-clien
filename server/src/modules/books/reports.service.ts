@@ -183,8 +183,10 @@ export async function toCollect(organizationId: string) {
     ...invoice,
     total: fromCents(invoice.total),
     paid: fromCents(invoice.paid),
-    to_collect: fromCents(Math.max(invoice.total - invoice.paid, 0)),
-    open: invoice.total - invoice.paid > 0,
+    written_off: fromCents(invoice.written_off),
+    // open = total - paid - written off
+    to_collect: fromCents(Math.max(invoice.total - invoice.paid - invoice.written_off, 0)),
+    open: invoice.total - invoice.paid - invoice.written_off > 0,
   }))
   const openItems = (await reportsRepository.selectOpenItems(organizationId)).map((item) => ({
     ...item,
@@ -193,8 +195,18 @@ export async function toCollect(organizationId: string) {
     to_collect: fromCents(item.cancelled ? 0 : Math.max(item.amount_open - item.collected, 0)),
     open: !item.cancelled && item.amount_open - item.collected > 0,
   }))
-  const totalCents = sumOf([...invoices, ...openItems].map((row) => Math.round(Number(row.to_collect) * 100)))
-  return { invoices, open_items: openItems, total_to_collect: fromCents(totalCents) }
+  // "Still to collect" is the company's own money: normal invoices and retentions. A site-works contract is
+  // client money for the site, so its open amount is shown apart and never added to it.
+  const centsOf = (rows: { to_collect: string }[]) => sumOf(rows.map((row) => Math.round(Number(row.to_collect) * 100)))
+  const own = invoices.filter((invoice) => invoice.kind !== 'site_works')
+  const siteWorks = invoices.filter((invoice) => invoice.kind === 'site_works')
+  return {
+    invoices,
+    open_items: openItems,
+    total_to_collect: fromCents(centsOf(own) + centsOf(openItems)),
+    retention_to_collect: fromCents(centsOf(own.filter((invoice) => invoice.kind === 'retention'))),
+    site_works_to_collect: fromCents(centsOf(siteWorks)),
+  }
 }
 
 export async function createOpenItem(organizationId: string, input: z.infer<typeof openItemBody>) {

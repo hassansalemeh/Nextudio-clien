@@ -64,4 +64,5 @@ prints its checks and exits 1 if any fails. Set `BOOKS_TEST_SKIP_BUILD=1` to ski
 - `run-books-reports-test.cjs`: account statement, profit and loss, trial balance, per project, salaries.
 - `run-books-fees-test.cjs`: fees charged on site costs, fee invoices, corrections and undo, duplicates, start date.
 - `run-books-import-test.cjs`: the import of the demo's export and its checks, on the invented export built by `make-books-fixture.cjs`.
+- `run-books-invoices-test.cjs`: VAT per line, estimate statuses, invoice kinds, paid before and written off, number patterns.
 - `run-books-ui-test.cjs`: the Books pages in a real browser.

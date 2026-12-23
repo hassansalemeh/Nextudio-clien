@@ -20,6 +20,36 @@ alter table organizations
 -- For the same-company foreign keys below. id is already unique on its own, so these change no data.
 alter table employees add constraint employees_org_id_key unique (organization_id, id);
 alter table invoices  add constraint invoices_org_id_key  unique (organization_id, id);
+
+-- Invoices and estimates, extended in place (every default leaves an existing document exactly as it was):
+--   VAT is ticked per line and worked out after the discount; the document keeps its VAT amount, and its total
+--   is subtotal - discount + VAT.
+--   An invoice can be a retention. What was paid before the app (in the previous invoicing tool) and what was
+--   written off are kept apart from the payments recorded here: open = total - paid - written off.
+--   An estimate can be "accepted" before it is turned into an invoice.
+alter table invoice_items  add column vat boolean not null default false;
+alter table estimate_items add column vat boolean not null default false;
+alter table estimates add column vat numeric(14,2) not null default 0 check (vat >= 0);
+alter table invoices
+    add column vat          numeric(14,2) not null default 0 check (vat >= 0),
+    add column is_retention boolean not null default false,
+    add column paid_before  numeric(14,2) not null default 0 check (paid_before >= 0),
+    add column written_off  numeric(14,2) not null default 0 check (written_off >= 0);
+alter table estimates drop constraint if exists estimates_status_check;
+alter table estimates add constraint estimates_status_check check (status in ('draft', 'pending', 'accepted', 'approved', 'rejected'));
+
+-- The number pattern of new invoices and estimates, per company. Tokens: {YY} or {YYYY} for the year of the
+-- document, and {N}, {NN}, {NNN}... for the counter (as many digits as there are N). Without a row the app's
+-- own numbering is used. Existing documents are never renumbered.
+create table document_number_patterns (
+    organization_id bigint not null references organizations(id) on delete restrict,
+    document        text not null check (document in ('invoice', 'estimate')),
+    pattern         text not null check (pattern ~ '\{N+\}' and length(pattern) <= 60),
+    next_number     integer not null default 1 check (next_number >= 1),
+    updated_at      timestamptz not null default now(),
+    primary key (organization_id, document)
+);
+alter table document_number_patterns enable row level security;
 alter table payments  add constraint payments_org_id_key  unique (organization_id, id);
 
 -- ---- the chart of accounts: editable data, typed in by the admin (no code is fixed in the program) ----

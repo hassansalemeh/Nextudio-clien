@@ -125,6 +125,10 @@ export type DocumentData = {
   discount: string
   discountType: string
   discountValue: string
+  // VAT on the ticked lines, after the discount; the company's VAT number is printed only with it
+  vat?: string
+  vatRate?: number
+  vatNumber?: string | null
   total: string
   sections: { key: 'paymentTerms' | 'timeline' | 'notes' | 'exclusions'; text: string }[]
   payments: { payment_date: string; amount: string; method: string | null }[]
@@ -351,15 +355,22 @@ export function bodyHtml(doc: DocumentData) {
   const hasDiscount = Number(doc.discount) > 0
   const discountLabel = doc.discountType === 'percent' ? `${plainNumber(doc.discountValue)}% ${t.discount}` : t.discount
 
+  const hasVat = Number(doc.vat ?? 0) > 0
+  const vatRows = hasVat
+    ? `<tr><td class="t-label">${escapeHtml(t.vat)}${doc.vatRate ? ` ${plainNumber(String(doc.vatRate))}%` : ''}:</td><td class="t-value">${money(doc.vat as string, currency)}</td></tr>${doc.vatNumber ? `<tr><td class="t-label">${escapeHtml(t.vatNumber)}:</td><td class="t-value">${escapeHtml(doc.vatNumber)}</td></tr>` : ''}`
+    : ''
+
   const totals =
     doc.kind === 'quotation'
       ? `
-      ${hasDiscount || isLumpSum ? `<tr><td class="t-label">${escapeHtml(subtotalLabel)}:</td><td class="t-value">${money(doc.subtotal, currency)}</td></tr>` : ''}
+      ${hasDiscount || isLumpSum || hasVat ? `<tr><td class="t-label">${escapeHtml(subtotalLabel)}:</td><td class="t-value">${money(doc.subtotal, currency)}</td></tr>` : ''}
       ${hasDiscount ? `<tr><td class="t-label">${escapeHtml(discountLabel)}:</td><td class="t-value">(${money(doc.discount, currency)})</td></tr>` : ''}
+      ${vatRows}
       <tr class="t-grand"><td class="t-label"><b>${escapeHtml(t.grandTotal)} (${escapeHtml(currency)}):</b></td><td class="t-value"><b>${money(doc.total, currency)}</b></td></tr>`
       : `
       <tr><td class="t-label"><b>${escapeHtml(subtotalLabel)}:</b></td><td class="t-value">${money(doc.subtotal, currency)}</td></tr>
       ${hasDiscount ? `<tr><td class="t-label">${escapeHtml(discountLabel)}:</td><td class="t-value">(${money(doc.discount, currency)})</td></tr>` : ''}
+      ${vatRows}
       <tr class="t-grand"><td class="t-label"><b>${escapeHtml(t.total)}:</b></td><td class="t-value">${money(doc.total, currency)}</td></tr>
       ${doc.payments
         .map((p) => {

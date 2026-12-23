@@ -36,7 +36,7 @@ function readArguments(argv: string[]) {
 
 export function printResult(result: ImportResult, mode: 'dry' | 'apply' | 'check') {
   const { counts } = result
-  console.log(`\nRead ${counts.postings} postings: ${counts.entries} entries on ${counts.accounts} accounts, ${counts.categories} categories.`)
+  console.log(`\nRead ${counts.postings} postings: ${counts.entries} entries on ${counts.accounts} accounts, ${counts.categories} categories${counts.invoices === undefined ? '' : `, ${counts.invoices} invoice(s) to load`}.`)
   for (const note of result.notes) console.log(`  note: ${note}`)
   if (result.checks.length > 0) {
     console.log('\nChecks (export / books):')

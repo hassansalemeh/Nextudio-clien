@@ -97,7 +97,17 @@ export type ExportData = {
   bookLines: { accountId: string; date: string; kind: string; cents: number; description: string }[]
   typedEntries: { date: string; cents: number; kind: string }[]
   monthly: { month: string; in: number; out: number }[]
+  // the invoices list (amounts in cents), and the detail of each invoice as it was written in Wave
+  invoices: { row: number; number: string; waveNo: string; kind: 'normal' | 'retention' | 'site_works'; date: string; client: string; project: string; total: number; paid: number; writtenOff: number; open: number; note: string }[]
+  waveInvoices: { number: string; waveNo: string; date: string; due: string; billTo: string; email: string; subject: string; subtotal: number; discount: number; vat: number; total: number; notes: string }[]
+  waveLines: { number: string; waveNo: string; line: number; service: string; description: string; quantity: number; price: number; cents: number; vat: boolean }[]
 }
+
+const INVOICE_KINDS = [
+  ['inv', 'normal'],
+  ['ret', 'retention'],
+  ['site', 'site_works'],
+] as const
 
 export function parseExport(sheets: Sheets): { data: ExportData; problems: string[] } {
   const problems: string[] = []
@@ -142,12 +152,69 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
     })),
     bookLines: has('2026 book lines') ? rows('2026 book lines', ['account id', 'date', 'kind', 'description', 'amount']).map((row) => ({ accountId: row.text('account id'), date: row.text('date'), kind: row.text('kind'), cents: Math.abs(row.cents('amount')), description: row.text('description') })) : [],
     typedEntries: has('DB entries') ? rows('DB entries', ['amount', 'date', 'kind']).map((row) => ({ date: row.text('date'), cents: Math.abs(row.cents('amount')), kind: row.text('kind') })) : [],
+    invoices: has('Invoices')
+      ? rows('Invoices', ['no', 'kind', 'date', 'client', 'project', 'total', 'paid total', 'written off', 'open'], ['wave no', 'note']).map((row) => ({
+          row: row.number,
+          number: row.text('no'),
+          waveNo: row.text('wave no'),
+          kind: INVOICE_KINDS.find(([start]) => key(row.text('kind')).startsWith(start))?.[1] ?? ('' as 'normal'),
+          date: row.text('date'),
+          client: row.text('client'),
+          project: row.text('project'),
+          total: row.cents('total'),
+          paid: row.cents('paid total'),
+          writtenOff: row.cents('written off'),
+          open: row.cents('open'),
+          note: row.text('note'),
+        }))
+      : [],
+    waveInvoices: has('Wave invoices')
+      ? rows('Wave invoices', ['invoice no', 'date', 'payment due', 'bill to', 'subtotal', 'discount', 'vat', 'total'], ['wave no', 'client email', 'summary', 'notes']).map((row) => ({
+          number: row.text('invoice no'),
+          waveNo: row.text('wave no'),
+          date: row.text('date'),
+          due: row.text('payment due'),
+          billTo: row.text('bill to'),
+          email: row.text('client email'),
+          subject: row.text('summary'),
+          subtotal: row.cents('subtotal'),
+          discount: row.cents('discount'),
+          vat: row.cents('vat'),
+          total: row.cents('total'),
+          notes: row.text('notes'),
+        }))
+      : [],
+    waveLines: has('Wave invoice lines')
+      ? rows('Wave invoice lines', ['invoice no', 'line', 'service', 'description', 'qty', 'unit price', 'amount'], ['wave no', 'vat']).map((row) => ({
+          number: row.text('invoice no'),
+          waveNo: row.text('wave no'),
+          line: Number(row.value('line') ?? 0),
+          service: row.text('service'),
+          description: row.text('description'),
+          quantity: Number(row.value('qty') ?? 0),
+          price: Number(row.value('unit price') ?? 0),
+          cents: row.cents('amount'),
+          vat: /^(y|true|1|x)/i.test(row.text('vat')),
+        }))
+      : [],
     monthly: has('Monthly 2026') ? rows('Monthly 2026', ['month', 'money in', 'money out']).map((row) => ({ month: row.text('month'), in: row.cents('money in'), out: row.cents('money out') })) : [],
   }
   for (const row of data.ledger) {
     if (!isDate(row.date)) problems.push(`General ledger row ${row.row}: "${row.date}" is not a date like 2026-01-31`)
     if (row.code === '' || row.counterCode === '') problems.push(`General ledger row ${row.row} has no account code or no counter code`)
     if (row.debit < 0 || row.credit < 0 || (row.debit > 0) === (row.credit > 0)) problems.push(`General ledger row ${row.row} needs either a debit or a credit`)
+  }
+  for (const invoice of data.invoices) {
+    if (invoice.number === '') problems.push(`Invoices row ${invoice.row} has no number`)
+    if ((invoice.kind as string) === '') problems.push(`Invoices row ${invoice.row}: the kind must start with inv, ret or site`)
+    if (invoice.total < 0 || invoice.paid < 0 || invoice.writtenOff < 0) problems.push(`Invoices row ${invoice.row} has a negative amount`)
+    if (Math.max(invoice.total - invoice.paid - invoice.writtenOff, 0) !== invoice.open) problems.push(`Invoices row ${invoice.row}: open is not total - paid - written off`)
+  }
+  if (has('Open invoices') && data.invoices.length > 0) {
+    // the export's own list of open invoices must say the same as its invoices list
+    const listed = rows('Open invoices', ['no', 'open']).reduce((sum, row) => sum + row.cents('open'), 0)
+    const open = data.invoices.reduce((sum, invoice) => sum + invoice.open, 0)
+    if (listed !== open) problems.push(`the sheet "Open invoices" adds up to ${usd(listed)}, the open amounts of the sheet "Invoices" to ${usd(open)}`)
   }
   return { data, problems }
 }

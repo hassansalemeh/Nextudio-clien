@@ -19,6 +19,7 @@ export type ItemForm = {
   unit: string
   unit_price: string
   is_free: boolean
+  vat: boolean
 }
 
 export type EstimateListItem = {
