@@ -213,8 +213,67 @@ async function main() {
   record('each company has its own numbering', firstB.status === 201 && firstB.json.voucher_number === 'PV-0001', `${firstB.status} ${firstB.json?.voucher_number}`)
   record('the first voucher is untouched by all of the above', (await a.get(`/api/books/vouchers/${v1.json.id}`)).json.cancelled === false)
 
+  // ---- "Make receipt": a receipt for money already in the books records nothing ----
+  const moneyIn = async (extra = {}) => (await a.post('/api/books/money-in', { entry_date: today, money_account_id: acc.bank, category_id: cat.designFee, amount: 300, project_id: p1.projectId, client_id: p1.clientId, description: 'Design fee, part', ...extra })).json.id
+  const in1 = await moneyIn()
+  const in2 = await moneyIn({ amount: 200.5, description: 'Design fee, rest' })
+  const in3 = await moneyIn({ money_account_id: acc.safe, category_id: cat.paidBack, project_id: null, client_id: null, counterparty_name: 'Example Payer', amount: 50, description: 'Paid back' })
+  const out1 = (await a.post('/api/books/money-out', { entry_date: today, money_account_id: acc.safe, category_id: cat.rent, amount: 75, supplier_id: supplier, description: 'Storage rent' })).json.id
+  const out2 = (await a.post('/api/books/money-out', { entry_date: today, money_account_id: acc.safe, category_id: cat.rent, amount: 20, supplier_id: supplier, description: 'Storage key' })).json.id
+  const entriesBefore = await count('books_entries')
+  const bankBeforeReceipts = await balanceOf(acc.bank)
+
+  const unsigned2 = await a.post('/api/books/vouchers/for-entries', { entry_ids: [in1, in2] })
+  record('a receipt for lines in the books still needs the company to sign', unsigned2.status === 400 && /company must sign/.test(unsigned2.json.error), `${unsigned2.status} ${unsigned2.json?.error}`)
+  const settingsNow = (await a.get('/api/books/settings')).json
+  const saved = await a.put('/api/books/settings', { contracting_fee_category_id: settingsNow.contracting_fee_category_id, design_fee_category_id: settingsNow.design_fee_category_id, receipt_voucher_prefix: 'EX-RV', payment_voucher_prefix: 'EX-PV', default_signer_id: signer })
+  record('the company signature and the two prefixes are saved once in settings', saved.status === 200 && saved.json.default_signer_id === signer && saved.json.receipt_voucher_prefix === 'EX-RV', `${saved.status} ${JSON.stringify(saved.json)}`)
+  const foreignSigner = await a.put('/api/books/settings', { contracting_fee_category_id: null, design_fee_category_id: null, default_signer_id: signerB })
+  record("another company's stored signature cannot be chosen", foreignSigner.status >= 400 && (await a.get('/api/books/settings')).json.default_signer_id === signer, `${foreignSigner.status}`)
+
+  const combined = await a.post('/api/books/vouchers/for-entries', { entry_ids: [in1, in2], service: 'Design fees' })
+  record('a combined receipt is made for two money-in lines of the same project and account', combined.status === 201 && combined.json.voucher_type === 'receipt' && combined.json.amount === '500.50' && combined.json.items.length === 2 && combined.json.entry_ids.length === 2, `${combined.status} ${JSON.stringify(combined.json?.error ?? combined.json?.amount)}`)
+  record('receipts are numbered apart, with the prefix from settings', combined.json.voucher_number === 'EX-RV-0001', combined.json.voucher_number)
+  record('the company signature is filled in by itself; the payer may sign on the paper', combined.json.company_signed_by === 'Example Partner' && combined.json.other_party_signed_by === null && combined.json.party_name === 'Example Client One', JSON.stringify([combined.json.company_signed_by, combined.json.other_party_signed_by, combined.json.party_name]))
+  record('the receipt records no money: no new entry, the same balance', combined.json.recorded_money === false && (await count('books_entries')) === entriesBefore && (await balanceOf(acc.bank)) === bankBeforeReceipts)
+  const listed = (await a.get('/api/books/entries?kind=money_in')).json.find((e) => e.id === in1)
+  record('the line shows its receipt', listed.voucher?.voucher_number === 'EX-RV-0001' && listed.voucher.recorded_money === false, JSON.stringify(listed.voucher))
+  const twice = await a.post('/api/books/vouchers/for-entries', { entry_ids: [in1] })
+  record('a line cannot have two receipts', twice.status === 400 && /already made/.test(twice.json.error), `${twice.status} ${twice.json?.error}`)
+  const mixed = await a.post('/api/books/vouchers/for-entries', { entry_ids: [in3, await moneyIn({ description: 'Another part' })] })
+  record('a combined receipt refuses lines of different accounts or projects', mixed.status === 400 && /same project and the same account/.test(mixed.json.error), `${mixed.status} ${mixed.json?.error}`)
+  const inAndOut = await a.post('/api/books/vouchers/for-entries', { entry_ids: [in3, out1] })
+  const twoOut = await a.post('/api/books/vouchers/for-entries', { entry_ids: [out1, out2] })
+  record('money in and money out cannot share a paper, and a payment voucher is for one line', inAndOut.status === 400 && twoOut.status === 400, `${inAndOut.status} ${twoOut.status}`)
+  const pv = await a.post('/api/books/vouchers/for-entries', { entry_ids: [out1], other_party_signature: PNG })
+  record('money out makes a payment voucher, in its own series, signed by the one who was paid', pv.status === 201 && pv.json.voucher_type === 'payment' && pv.json.voucher_number === 'EX-PV-0001' && pv.json.party_name === 'Example Supplier' && pv.json.other_party_signed_by === 'Example Supplier', `${pv.status} ${JSON.stringify([pv.json?.voucher_number, pv.json?.party_name, pv.json?.other_party_signed_by])}`)
+  const voucherOfSaved = await a.post('/api/books/vouchers/for-entries', { entry_ids: [v1.json.entry_id] })
+  record('a line that was saved with its signed voucher gets no second paper', voucherOfSaved.status === 400, `${voucherOfSaved.status}`)
+  const correctUnder = await a.post(`/api/books/entries/${in1}/correct`, { amount: 310 })
+  record('a line with a receipt cannot be corrected until the receipt is cancelled', correctUnder.status === 400 && /Cancel the receipt first/.test(correctUnder.json.error), `${correctUnder.status} ${correctUnder.json?.error}`)
+  const receiptPdf = await a.get(`/api/books/vouchers/${combined.json.id}/pdf`)
+  record('the receipt prints as a PDF', receiptPdf.status === 200, `${receiptPdf.status}`)
+  const cancelPaper = await a.post(`/api/books/vouchers/${combined.json.id}/cancel`, { reason: 'Wrong name' })
+  const stillThere = (await a.get('/api/books/entries?kind=money_in')).json.find((e) => e.id === in1)
+  record('cancelling that receipt cancels the paper only: the money stays in the books', cancelPaper.status === 200 && cancelPaper.json.cancelled === true && stillThere.reversed_at === null && stillThere.voucher === null && (await count('books_entries')) === entriesBefore + 1, `${cancelPaper.status} ${JSON.stringify(stillThere?.voucher)} ${await count('books_entries')} ${entriesBefore}`)
+  const remade = await a.post('/api/books/vouchers/for-entries', { entry_ids: [in1], party_name: 'Example Client One Ltd' })
+  record('a new receipt can then be made, with the next number', remade.status === 201 && remade.json.voucher_number === 'EX-RV-0002' && remade.json.party_name === 'Example Client One Ltd', `${remade.status} ${remade.json?.voucher_number}`)
+  const reverseLine = await a.post(`/api/books/entries/${in1}/reverse`, { reason: 'Entered twice' })
+  record('reversing the line voids the receipt made for it', reverseLine.status < 300 && (await a.get(`/api/books/vouchers/${remade.json.id}`)).json.cancelled === true, `${reverseLine.status}`)
+  const foreignLine = await b.post('/api/books/vouchers/for-entries', { entry_ids: [in2], company_signer_id: signerB })
+  record("another company cannot make a receipt for a line that isn't theirs", foreignLine.status === 404, `${foreignLine.status}`)
+
+  // ---- company details, printed on every document ----
+  const details = { name: 'Example Studio', address: '1 Example Street\nExample City', phone: '+000 0 000 000', mobile: '', website: 'www.example.test', vat_number: '000000-000', footer: 'Thank you', bank_details: 'Example Bank, account 000' }
+  const company0 = (await a.get('/api/books/company')).json
+  const putCompany = await a.put('/api/books/company', details)
+  record("the company's details start from its name and are saved in settings", company0.name === 'Example Studio A' && company0.address === null && putCompany.status === 200 && putCompany.json.vat_number === '000000-000' && putCompany.json.mobile === null && (await a.get('/api/books/company')).json.address === details.address, `${putCompany.status} ${JSON.stringify(company0)}`)
+  const { footer: _footer, ...partial } = details
+  record('a body that forgot a field is refused, so nothing is cleared by mistake', (await a.put('/api/books/company', partial)).status === 400)
+  record("another company's details are its own", (await b.get('/api/books/company')).json.name === 'Example Studio B')
+
   await h.checkEveryEntryBalances()
-  await h.finish('a voucher and its money are saved together or not at all, both parties sign, a cancelled voucher reverses its entry, and locked periods and other companies are refused.')
+  await h.finish('a voucher and its money are saved together or not at all, both parties sign, a cancelled voucher reverses its entry, a receipt made for money already in the books records nothing, and locked periods and other companies are refused.')
 }
 
 main().catch((err) => {

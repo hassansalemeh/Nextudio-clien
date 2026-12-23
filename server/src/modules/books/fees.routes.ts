@@ -4,10 +4,10 @@ import { validate } from '../../middleware/validate'
 import { Role } from '../../shared'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
-import { booksSettingsBody, correctionBody, correctionEntryBody, correctionsQuery, duplicatesQuery, feeInvoiceBody, feeInvoicePayBody, idParams, projectFeeSettingsBody, reverseBody } from './books.schemas'
+import { booksSettingsBody, companyDetailsBody, correctionBody, correctionEntryBody, correctionsQuery, duplicatesQuery, feeInvoiceBody, feeInvoicePayBody, idParams, projectFeeSettingsBody, reverseBody } from './books.schemas'
 import { correctEntry, correctionEntry, listCorrections, undoCorrection } from './corrections.service'
 import { possibleDuplicates } from './entries.service'
-import { cancelFeeInvoice, loadSettings, makeFeeInvoice, payFeeInvoice, projectFees, saveProjectFeeSettings, saveSettings } from './fees.service'
+import { cancelFeeInvoice, loadCompanyDetails, loadSettings, saveCompanyDetails, makeFeeInvoice, payFeeInvoice, projectFees, saveProjectFeeSettings, saveSettings } from './fees.service'
 
 // Books settings, the fees charged on site costs with each project's fee invoice, corrections, and the
 // "this looks like a duplicate" check. Admin only, like the rest of Books.
@@ -17,6 +17,23 @@ export function registerBooksFeeRoutes(app: Express) {
       res.json(await loadSettings(organizationIdOf(req)))
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the settings')
+    }
+  })
+
+  // The company's details printed on every document
+  app.get('/api/books/company', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await loadCompanyDetails(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the company details')
+    }
+  })
+
+  app.put('/api/books/company', allow(Role.Admin), booksEnabled, validate({ body: companyDetailsBody }), async (req, res) => {
+    try {
+      res.json(await saveCompanyDetails(organizationIdOf(req), req.body))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to save the company details')
     }
   })
 

@@ -1241,6 +1241,7 @@ model books_entries {
   children          books_entries[]     @relation("books_entries_parent")
   lines             books_entry_lines[]
   voucher           books_vouchers?
+  voucher_links     books_voucher_entries[]
   fee_invoice_line  books_fee_invoice_entries?
   corrected_by      books_corrections?  @relation("books_corrections_original")
   correction        books_corrections?  @relation("books_corrections_replacement")
@@ -1271,7 +1272,7 @@ model books_vouchers {
   organization_id   BigInt
   voucher_type      String
   voucher_number    String
-  entry_id          BigInt                     @unique(map: "books_vouchers_entry_key")
+  entry_id          BigInt?                    @unique(map: "books_vouchers_entry_key")
   party_name        String
   party_phone       String?
   service           String?
@@ -1281,12 +1282,24 @@ model books_vouchers {
   cancelled_at      DateTime?                  @db.Timestamptz(6)
   cancelled_by      BigInt?
   cancel_reason     String?
-  entry             books_entries              @relation(fields: [entry_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  entry             books_entries?             @relation(fields: [entry_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  entries           books_voucher_entries[]
   items             books_voucher_items[]
   signatures        books_voucher_signatures[]
   photo             books_voucher_photos?
 
   @@unique([organization_id, id], map: "books_vouchers_org_id_key")
+}
+
+model books_voucher_entries {
+  voucher_id      BigInt
+  entry_id        BigInt
+  organization_id BigInt
+  voucher         books_vouchers @relation(fields: [voucher_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  entry           books_entries  @relation(fields: [entry_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@id([voucher_id, entry_id])
+  @@index([entry_id], map: "books_voucher_entries_entry_idx")
 }
 
 model books_voucher_items {
@@ -1371,6 +1384,7 @@ model books_settings {
   design_fee_category_id      BigInt?
   receipt_voucher_prefix      String   @default("RV")
   payment_voucher_prefix      String   @default("PV")
+  default_signer_id           BigInt?
   updated_at                  DateTime @default(now()) @db.Timestamptz(6)
 }
 

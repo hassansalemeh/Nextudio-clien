@@ -2,8 +2,12 @@ import type { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
 import { dateOnly, type Db, idText, moneyText } from './books.shared'
 
+const ENTRY_FACTS = { select: { entry_date: true, amount: true, description: true, project_id: true, category: { select: { name: true } }, lines: { select: { debit: true, account: { select: { name: true, kind: true } } } } } } satisfies Prisma.books_vouchers$entryArgs
+
 const VOUCHER_INCLUDE = {
-  entry: { select: { entry_date: true, amount: true, description: true, project_id: true, category: { select: { name: true } }, lines: { select: { debit: true, account: { select: { name: true, kind: true } } } } } },
+  entry: ENTRY_FACTS,
+  // the lines a receipt was made for afterwards (it recorded no money itself)
+  entries: { select: { entry_id: true, entry: ENTRY_FACTS }, orderBy: { entry_id: 'asc' } },
   items: { orderBy: { position: 'asc' } },
   signatures: { select: { party: true, signer_name: true, signed_at: true } },
   photo: { select: { mime_type: true } },
@@ -11,23 +15,31 @@ const VOUCHER_INCLUDE = {
 
 type VoucherRow = Prisma.books_vouchersGetPayload<{ include: typeof VOUCHER_INCLUDE }>
 
+// The entry whose date, project and account the voucher shows: its own, or the first line it was made for
+const factsOf = (row: VoucherRow) => row.entry ?? row.entries[0].entry
+
 function mapVoucher(row: VoucherRow, projectNames: Map<string, string>) {
-  const place = row.entry.lines.find((line) => line.account.kind === 'money')
+  const entry = factsOf(row)
+  const place = entry.lines.find((line) => line.account.kind === 'money')
+  const total = row.items.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0)
   const signer = (party: string) => row.signatures.find((s) => s.party === party) ?? null
   return {
     id: row.id.toString(),
     voucher_type: row.voucher_type,
     voucher_number: row.voucher_number,
-    entry_id: row.entry_id.toString(),
-    entry_date: dateOnly(row.entry.entry_date),
-    amount: moneyText(row.entry.amount),
+    entry_id: (row.entry_id ?? row.entries[0].entry_id).toString(),
+    entry_ids: row.entry_id !== null ? [row.entry_id.toString()] : row.entries.map((link) => link.entry_id.toString()),
+    // false: made for lines already in the books, so cancelling it leaves the money where it is
+    recorded_money: row.entry_id !== null,
+    entry_date: dateOnly(entry.entry_date),
+    amount: (total / 100).toFixed(2),
     party_name: row.party_name,
     party_phone: row.party_phone,
     service: row.service,
-    category_name: row.entry.category?.name ?? null,
+    category_name: entry.category?.name ?? null,
     money_account_name: place?.account.name ?? null,
-    project_id: idText(row.entry.project_id),
-    project_name: row.entry.project_id === null ? null : projectNames.get(row.entry.project_id.toString()) ?? null,
+    project_id: idText(entry.project_id),
+    project_name: entry.project_id === null ? null : projectNames.get(entry.project_id.toString()) ?? null,
     items: row.items.map((item) => ({ description: item.description, amount: moneyText(item.amount) })),
     other_party_signed_by: signer('other_party')?.signer_name ?? null,
     company_signed_by: signer('company')?.signer_name ?? null,
@@ -43,7 +55,7 @@ function mapVoucher(row: VoucherRow, projectNames: Map<string, string>) {
 export type Voucher = ReturnType<typeof mapVoucher>
 
 async function projectNamesFor(organizationId: string, rows: VoucherRow[], db: Db) {
-  const ids = [...new Set(rows.map((row) => row.entry.project_id).filter((id): id is bigint => id !== null))]
+  const ids = [...new Set(rows.map((row) => factsOf(row).project_id).filter((id): id is bigint => id !== null))]
   const projects = ids.length === 0 ? [] : await db.projects.findMany({ where: { organization_id: BigInt(organizationId), id: { in: ids } }, select: { id: true, name: true } })
   return new Map(projects.map((p) => [p.id.toString(), p.name]))
 }
@@ -104,7 +116,7 @@ export async function selectStoredSigner(tx: Prisma.TransactionClient, organizat
 export async function insertVoucher(
   tx: Prisma.TransactionClient,
   organizationId: string,
-  voucher: { voucher_type: string; voucher_number: string; entry_id: string; party_name: string; party_phone: string | null; service: string | null; company_signer_id: string | null; created_by: string },
+  voucher: { voucher_type: string; voucher_number: string; entry_id: string | null; for_entry_ids?: string[]; party_name: string; party_phone: string | null; service: string | null; company_signer_id: string | null; created_by: string },
   items: { description: string; amount: number }[],
   signatures: { party: string; signer_name: string; image: Buffer; mime_type: string }[]
 ) {
@@ -114,7 +126,7 @@ export async function insertVoucher(
       organization_id: org,
       voucher_type: voucher.voucher_type,
       voucher_number: voucher.voucher_number,
-      entry_id: BigInt(voucher.entry_id),
+      entry_id: voucher.entry_id === null ? null : BigInt(voucher.entry_id),
       party_name: voucher.party_name,
       party_phone: voucher.party_phone,
       service: voucher.service,
@@ -123,6 +135,9 @@ export async function insertVoucher(
     },
     select: { id: true },
   })
+  if (voucher.for_entry_ids && voucher.for_entry_ids.length > 0) {
+    await tx.books_voucher_entries.createMany({ data: voucher.for_entry_ids.map((entryId) => ({ organization_id: org, voucher_id: created.id, entry_id: BigInt(entryId) })) })
+  }
   await tx.books_voucher_items.createMany({
     data: items.map((item, index) => ({ organization_id: org, voucher_id: created.id, position: index + 1, description: item.description, amount: item.amount })),
   })
@@ -132,6 +147,10 @@ export async function insertVoucher(
     })
   }
   return created.id.toString()
+}
+
+export async function cancelVoucherOnly(organizationId: string, id: string, userId: string, reason: string) {
+  await prisma.$executeRaw`UPDATE books_vouchers SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason} WHERE id = ${BigInt(id)} AND organization_id = ${BigInt(organizationId)} AND cancelled_at IS NULL`
 }
 
 export async function selectCompany(organizationId: string) {

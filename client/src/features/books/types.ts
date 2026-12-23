@@ -63,7 +63,8 @@ export type Entry = {
   reversed_at: string | null
   reverse_reason: string | null
   imported: boolean
-  voucher: { id: string; voucher_type: string; voucher_number: string; cancelled: boolean } | null
+  // recorded_money false: a receipt made afterwards for this line (it recorded nothing)
+  voucher: { id: string; voucher_type: string; voucher_number: string; cancelled: boolean; recorded_money: boolean } | null
   lines: EntryLine[]
 }
 
@@ -76,6 +77,8 @@ export type Voucher = {
   voucher_type: 'payment' | 'receipt'
   voucher_number: string
   entry_id: string
+  // false: made for lines already in the books, so cancelling it leaves the money where it is
+  recorded_money: boolean
   entry_date: string
   amount: string
   party_name: string
@@ -200,7 +203,8 @@ export type Locks = { locked_through: string | null; site_accounts_archived: boo
 // What every Books tab is handed: the company's accounts, categories and projects, and a way to load them again
 export type BooksData = { accounts: Account[]; categories: Category[]; projects: Project[]; reload: () => Promise<void> }
 
-export type FeeSettings = { contracting_fee_category_id: string | null; design_fee_category_id: string | null; receipt_voucher_prefix: string; payment_voucher_prefix: string }
+export type FeeSettings = { contracting_fee_category_id: string | null; design_fee_category_id: string | null; receipt_voucher_prefix: string; payment_voucher_prefix: string; default_signer_id?: string | null }
+export type CompanyDetails = { name: string | null; address: string | null; phone: string | null; mobile: string | null; website: string | null; vat_number: string | null; footer: string | null; bank_details: string | null }
 
 export type FeeLine = { entry_id: string; entry_date: string; description: string; base_amount: string; fee_percent: string; fee_amount: string }
 

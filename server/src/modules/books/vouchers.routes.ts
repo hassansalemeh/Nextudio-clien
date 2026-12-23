@@ -6,8 +6,8 @@ import { Role } from '../../shared'
 import { MAX_RECEIPT_FILE_BYTES, RECEIPT_UPLOAD_TYPES } from '../site-accounts/site-accounts.files'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
-import { idParams, reverseBody, voucherBody, voucherPartyParams, vouchersQuery } from './books.schemas'
-import { attachPhoto, cancelVoucher, createVoucher, listVouchers, loadPhoto, loadSignature, loadVoucher, readPaper, voucherPdf, voucherShare } from './vouchers.service'
+import { idParams, reverseBody, voucherBody, voucherForEntriesBody, voucherPartyParams, vouchersQuery } from './books.schemas'
+import { attachPhoto, cancelVoucher, createVoucher, createVoucherForEntries, listVouchers, loadPhoto, loadSignature, loadVoucher, readPaper, voucherPdf, voucherShare } from './vouchers.service'
 
 // A photo or PDF arrives as the raw request body, not as JSON (the same way Site Accounts takes a receipt file)
 const paperFileBody = express.raw({ type: RECEIPT_UPLOAD_TYPES, limit: MAX_RECEIPT_FILE_BYTES })
@@ -44,6 +44,15 @@ export function registerBooksVoucherRoutes(app: Express) {
       res.status(201).json(await createVoucher(organizationIdOf(req), req.body, req.user!.id))
     } catch (err) {
       sendBooksError(res, err, 'Failed to save the voucher')
+    }
+  })
+
+  // "Make receipt" for lines already in the books: records no money
+  app.post('/api/books/vouchers/for-entries', allow(Role.Admin), booksEnabled, validate({ body: voucherForEntriesBody }), async (req, res) => {
+    try {
+      res.status(201).json(await createVoucherForEntries(organizationIdOf(req), req.body, req.user!.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to make the receipt')
     }
   })
 

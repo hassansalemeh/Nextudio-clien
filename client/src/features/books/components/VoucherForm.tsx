@@ -7,10 +7,10 @@ import { localDateString } from '../../../shared/lib/timeUtils'
 import { fetchSigners } from '../../signatures-and-stamps/document-signers-api'
 import type { DocumentSigner } from '../../signatures-and-stamps/document-signers-api'
 import { photoForReader } from '../../site-accounts/photoForReader'
-import { booksPost, booksUpload } from '../api'
+import { booksGet, booksPost, booksUpload } from '../api'
 import styles from '../Books.module.css'
 import { money } from '../format'
-import type { BooksData, Voucher } from '../types'
+import type { BooksData, FeeSettings, Voucher } from '../types'
 import PostingLines from './PostingLines'
 import SignaturePad from './SignaturePad'
 
@@ -45,6 +45,8 @@ function VoucherForm({ data, onSaved }: { data: BooksData; onSaved: (voucher: Vo
 
   useEffect(() => {
     fetchSigners().then((list) => setSigners(list.filter((signer) => signer.is_active && signer.data_uri))).catch(() => undefined)
+    // the company signature saved once in settings is filled in by itself
+    booksGet<FeeSettings>('/settings').then((settings) => settings.default_signer_id && setSignerId((current) => current || settings.default_signer_id!)).catch(() => undefined)
   }, [])
 
   const direction = type === 'payment' ? 'out' : 'in'

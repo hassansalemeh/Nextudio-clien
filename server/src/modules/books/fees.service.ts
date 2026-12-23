@@ -3,7 +3,7 @@ import { lockForNumberingTx, prisma, retryOnUniqueViolation } from '../../db'
 import { HttpError } from '../../shared'
 import * as accountsRepository from './accounts.repository'
 import { cents, dateInput, fromCents, roundCents } from './books.shared'
-import type { booksSettingsBody, feeInvoiceBody, feeInvoicePayBody, projectFeeSettingsBody } from './books.schemas'
+import type { booksSettingsBody, companyDetailsBody, feeInvoiceBody, feeInvoicePayBody, projectFeeSettingsBody } from './books.schemas'
 import { clientMoneyAccount } from './accounts.service'
 import { createFeeMoveWithinTransaction } from './entries.service'
 import * as feesRepository from './fees.repository'
@@ -15,6 +15,15 @@ import { postEntry, reverseEntry } from './posting'
 
 const FEE_INVOICE_PREFIX = 'FEE'
 
+export async function loadCompanyDetails(organizationId: string) {
+  return feesRepository.selectCompanyDetails(organizationId)
+}
+
+export async function saveCompanyDetails(organizationId: string, input: z.infer<typeof companyDetailsBody>) {
+  await feesRepository.upsertCompanyDetails(organizationId, input)
+  return feesRepository.selectCompanyDetails(organizationId)
+}
+
 export async function loadSettings(organizationId: string) {
   return feesRepository.selectSettings(organizationId)
 }
@@ -24,6 +33,11 @@ export async function saveSettings(organizationId: string, input: z.infer<typeof
     if (!id) continue
     const category = await accountsRepository.selectCategoryRow(organizationId, id)
     if (!category || category.direction !== 'in' || category.account?.kind !== 'income') throw new HttpError(400, `The ${label} fee category must be a money-in category that posts to an income account`)
+  }
+  if (input.default_signer_id) {
+    const signer = await prisma.document_signers.findFirst({ where: { organization_id: BigInt(organizationId), id: BigInt(input.default_signer_id) }, select: { is_active: true, image: true } })
+    if (!signer || !signer.is_active) throw new HttpError(400, 'That stored signature does not exist or is switched off')
+    if (!signer.image) throw new HttpError(400, 'That signer has no signature image saved in Signatures & Stamps')
   }
   await feesRepository.upsertSettings(organizationId, input)
   return feesRepository.selectSettings(organizationId)

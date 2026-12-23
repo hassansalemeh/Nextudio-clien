@@ -1,9 +1,12 @@
 import { escapeHtml } from '../documents/documents.layout'
+import type { CompanyDetails } from './fees.repository'
 import type { Voucher } from './vouchers.repository'
 
 // The printed voucher: one A4 page, plain HTML that Chromium turns into a PDF.
-export function voucherHtml(data: { voucher: Voucher; companyName: string; otherPartySignature: string | null; companySignature: string | null }): string {
-  const { voucher } = data
+// The company block and the footer are the company's details from Books settings, as on the invoice.
+export function voucherHtml(data: { voucher: Voucher; companyName: string; company?: CompanyDetails; otherPartySignature: string | null; companySignature: string | null }): string {
+  const { voucher, company } = data
+  const contact = [company?.address, [company?.phone, company?.mobile].filter(Boolean).join('  |  '), company?.website].filter((line): line is string => Boolean(line))
   const payment = voucher.voucher_type === 'payment'
   const row = (label: string, value: string | null) => (value ? `<tr><td class="label">${escapeHtml(label)}</td><td>${escapeHtml(value)}</td></tr>` : '')
   const signature = (title: string, name: string | null, image: string | null) => `
@@ -18,6 +21,8 @@ export function voucherHtml(data: { voucher: Voucher; companyName: string; other
   h1 { font-size: 24px; font-weight: 300; letter-spacing: 0.5px; text-transform: uppercase; margin: 0; }
   .top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #222; padding-bottom: 10px; }
   .company { font-size: 16px; font-weight: bold; }
+  .contact { color: #555; font-size: 11px; white-space: pre-line; margin: 2px 0 8px; }
+  .footer { margin-top: 40px; padding-top: 8px; border-top: 1px solid #ddd; color: #777; font-size: 11px; text-align: center; white-space: pre-line; }
   .number { font-size: 14px; text-align: right; }
   .cancelled { color: #b00020; font-weight: bold; border: 2px solid #b00020; padding: 4px 10px; display: inline-block; margin-top: 10px; }
   table { border-collapse: collapse; width: 100%; }
@@ -36,7 +41,7 @@ export function voucherHtml(data: { voucher: Voucher; companyName: string; other
   .role { color: #777; font-size: 11px; }
 </style></head><body>
   <div class="top">
-    <div><div class="company">${escapeHtml(data.companyName)}</div><h1>${payment ? 'Payment voucher' : 'Receipt voucher'}</h1></div>
+    <div><div class="company">${escapeHtml(data.companyName)}</div>${contact.length > 0 ? `<div class="contact">${escapeHtml(contact.join('\n'))}</div>` : ''}<h1>${payment ? 'Payment voucher' : 'Receipt voucher'}</h1></div>
     <div class="number"><b>${escapeHtml(voucher.voucher_number)}</b><br>${escapeHtml(voucher.entry_date)}</div>
   </div>
   ${voucher.cancelled ? `<div class="cancelled">CANCELLED${voucher.cancel_reason ? `: ${escapeHtml(voucher.cancel_reason)}` : ''}</div>` : ''}
@@ -56,5 +61,6 @@ export function voucherHtml(data: { voucher: Voucher; companyName: string; other
     ${signature(payment ? 'Received by' : 'Paid by', voucher.other_party_signed_by, data.otherPartySignature)}
     ${signature(`For ${data.companyName}`, voucher.company_signed_by, data.companySignature)}
   </div>
+  ${company?.footer ? `<div class="footer">${escapeHtml(company.footer)}</div>` : ''}
 </body></html>`
 }

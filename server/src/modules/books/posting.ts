@@ -188,5 +188,8 @@ export async function reverseEntry(tx: Prisma.TransactionClient, organizationId:
   if (original.voucher && original.voucher.cancelled_at === null) {
     await tx.$executeRaw`UPDATE books_vouchers SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason} WHERE id = ${original.voucher.id}`
   }
+  // a receipt made for this line afterwards is void with it
+  await tx.$executeRaw`UPDATE books_vouchers SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason}
+    WHERE cancelled_at IS NULL AND id IN (SELECT voucher_id FROM books_voucher_entries WHERE entry_id = ${original.id})`
   return reversal.id.toString()
 }

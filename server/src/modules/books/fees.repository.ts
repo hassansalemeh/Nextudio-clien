@@ -11,15 +11,33 @@ export async function selectSettings(organizationId: string, db: Db = prisma) {
     design_fee_category_id: row?.design_fee_category_id?.toString() ?? null,
     receipt_voucher_prefix: row?.receipt_voucher_prefix ?? 'RV',
     payment_voucher_prefix: row?.payment_voucher_prefix ?? 'PV',
+    default_signer_id: row?.default_signer_id?.toString() ?? null,
   }
 }
 
-export async function upsertSettings(organizationId: string, input: { contracting_fee_category_id: string | null; design_fee_category_id: string | null; receipt_voucher_prefix?: string; payment_voucher_prefix?: string }, db: Db = prisma) {
+const COMPANY_FIELDS = ['name', 'address', 'phone', 'mobile', 'website', 'vat_number', 'footer', 'bank_details'] as const
+export type CompanyDetails = Record<(typeof COMPANY_FIELDS)[number], string | null>
+
+// What is printed on every document. The name falls back to the company's name in the app.
+export async function selectCompanyDetails(organizationId: string, db: Db = prisma): Promise<CompanyDetails> {
+  const org = BigInt(organizationId)
+  const row = await db.books_company_details.findUnique({ where: { organization_id: org } })
+  const organization = row?.name ? null : await db.organizations.findUnique({ where: { id: org }, select: { name: true } })
+  return { name: row?.name ?? organization?.name ?? null, address: row?.address ?? null, phone: row?.phone ?? null, mobile: row?.mobile ?? null, website: row?.website ?? null, vat_number: row?.vat_number ?? null, footer: row?.footer ?? null, bank_details: row?.bank_details ?? null }
+}
+
+export async function upsertCompanyDetails(organizationId: string, input: CompanyDetails, db: Db = prisma) {
+  const data = { ...Object.fromEntries(COMPANY_FIELDS.map((field) => [field, input[field]])), updated_at: new Date() }
+  await db.books_company_details.upsert({ where: { organization_id: BigInt(organizationId) }, create: { organization_id: BigInt(organizationId), ...data }, update: data })
+}
+
+export async function upsertSettings(organizationId: string, input: { contracting_fee_category_id: string | null; design_fee_category_id: string | null; receipt_voucher_prefix?: string; payment_voucher_prefix?: string; default_signer_id?: string | null }, db: Db = prisma) {
   const data = {
     contracting_fee_category_id: input.contracting_fee_category_id ? BigInt(input.contracting_fee_category_id) : null,
     design_fee_category_id: input.design_fee_category_id ? BigInt(input.design_fee_category_id) : null,
     ...(input.receipt_voucher_prefix ? { receipt_voucher_prefix: input.receipt_voucher_prefix } : {}),
     ...(input.payment_voucher_prefix ? { payment_voucher_prefix: input.payment_voucher_prefix } : {}),
+    ...(input.default_signer_id !== undefined ? { default_signer_id: input.default_signer_id ? BigInt(input.default_signer_id) : null } : {}),
     updated_at: new Date(),
   }
   await db.books_settings.upsert({ where: { organization_id: BigInt(organizationId) }, create: { organization_id: BigInt(organizationId), ...data }, update: data })

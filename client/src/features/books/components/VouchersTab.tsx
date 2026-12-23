@@ -52,9 +52,10 @@ function VouchersTab({ data }: { data: BooksData }) {
 
   async function cancel(reason: string) {
     if (!cancelling) return
+    const recorded = cancelling.recorded_money
     await booksPost(`/vouchers/${cancelling.id}/cancel`, { reason }, 'Could not cancel the voucher.')
     setCancelling(null)
-    toast.success('Voucher cancelled and its entry reversed.')
+    toast.success(recorded ? 'Voucher cancelled and its entry reversed.' : 'Receipt cancelled. The money stays in the books.')
     await refresh()
   }
 
@@ -106,7 +107,7 @@ function VouchersTab({ data }: { data: BooksData }) {
       {cancelling && (
         <CancelWithReasonDialog
           title={`Cancel ${cancelling.voucher_number}`}
-          message={`${cancelling.party_name} · ${money(cancelling.amount)}. Cancelling the voucher also reverses its entry in the books.`}
+          message={`${cancelling.party_name} · ${money(cancelling.amount)}. ${cancelling.recorded_money ? 'Cancelling the voucher also reverses its entry in the books.' : 'This one was made for money already in the books: only the paper is cancelled, the money stays.'}`}
           onConfirm={cancel}
           onClose={() => setCancelling(null)}
         />

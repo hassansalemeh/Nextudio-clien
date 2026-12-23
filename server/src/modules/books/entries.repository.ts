@@ -6,6 +6,8 @@ const ENTRY_INCLUDE = {
   category: { select: { name: true } },
   open_item: { select: { external_ref: true } },
   voucher: { select: { id: true, voucher_type: true, voucher_number: true, cancelled_at: true } },
+  // a receipt made later for this line (it recorded no money)
+  voucher_links: { where: { voucher: { cancelled_at: null } }, select: { voucher: { select: { id: true, voucher_type: true, voucher_number: true } } }, take: 1 },
   correction: { select: { id: true, undone_at: true } },
   lines: { include: { account: { select: { code: true, name: true, kind: true } } }, orderBy: { id: 'asc' } },
 } satisfies Prisma.books_entriesInclude
@@ -72,8 +74,10 @@ function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
     imported: row.import_batch_id !== null,
     created_at: row.created_at,
     voucher: row.voucher
-      ? { id: row.voucher.id.toString(), voucher_type: row.voucher.voucher_type, voucher_number: row.voucher.voucher_number, cancelled: row.voucher.cancelled_at !== null }
-      : null,
+      ? { id: row.voucher.id.toString(), voucher_type: row.voucher.voucher_type, voucher_number: row.voucher.voucher_number, cancelled: row.voucher.cancelled_at !== null, recorded_money: true }
+      : row.voucher_links[0]
+        ? { id: row.voucher_links[0].voucher.id.toString(), voucher_type: row.voucher_links[0].voucher.voucher_type, voucher_number: row.voucher_links[0].voucher.voucher_number, cancelled: false, recorded_money: false }
+        : null,
     lines: row.lines.map((line) => ({
       id: line.id.toString(),
       account_id: line.account_id.toString(),

@@ -161,9 +161,23 @@ const voucherPrefix = (label: string) => z.string({ error: `${label} is required
 export const booksSettingsBody = z.object({
   receipt_voucher_prefix: voucherPrefix('Receipt prefix').optional(),
   payment_voucher_prefix: voucherPrefix('Payment voucher prefix').optional(),
+  // the stored signature put on every receipt and voucher for the company (null: none)
+  default_signer_id: idString('Stored signature').nullable().optional(),
   // both must be sent (empty = none chosen), so a body that forgot them never clears the fee categories
   contracting_fee_category_id: idString('Contracting fee category').nullable(),
   design_fee_category_id: idString('Design fee category').nullable(),
+})
+// The company's details as printed on every document: every field must be sent (empty = none)
+const companyText = (label: string, max: number) => z.string({ error: `${label} is required` }).trim().max(max, `${label} is too long`).transform((value) => (value === '' ? null : value)).nullable()
+export const companyDetailsBody = z.object({
+  name: companyText('Name', 200),
+  address: companyText('Address', 600),
+  phone: companyText('Phone', 60),
+  mobile: companyText('Mobile', 60),
+  website: companyText('Website', 200),
+  vat_number: companyText('VAT number', 60),
+  footer: companyText('Footer', 600),
+  bank_details: companyText('Bank details', 1000),
 })
 export const projectFeeSettingsBody = z.object({
   fee_percent: z.number().finite().min(0, 'The fee rate must be between 0 and 100').max(100, 'The fee rate must be between 0 and 100'),
@@ -220,6 +234,20 @@ export const voucherBody = z.object({
     .min(1, 'Add at least one item')
     .max(50, 'A voucher holds at most 50 items'),
   other_party_signature: signature("The other party's signature"),
+  other_party_signer_name: optionalText('Signed by', { max: 200 }),
+  company_signature: signature("The company's signature").nullable().optional().default(null),
+  company_signer_name: optionalText('Signed for the company by', { max: 200 }),
+  company_signer_id: optionalIdString('Stored signature'),
+})
+
+// "Make receipt": a receipt (money in) or a payment voucher (money out) for lines that are already in the books.
+// It records no money. Several lines make a combined receipt. The other party may sign on the pad, or on the paper.
+export const voucherForEntriesBody = z.object({
+  entry_ids: z.array(idString('Line'), { error: 'Choose at least one line' }).min(1, 'Choose at least one line').max(50, 'A receipt holds at most 50 lines'),
+  party_name: optionalText('Name', { max: 200 }),
+  party_phone: optionalText('Phone', { max: 40 }),
+  service: optionalText('What it is for', { max: 300 }),
+  other_party_signature: signature("The other party's signature").nullable().optional().default(null),
   other_party_signer_name: optionalText('Signed by', { max: 200 }),
   company_signature: signature("The company's signature").nullable().optional().default(null),
   company_signer_name: optionalText('Signed for the company by', { max: 200 }),

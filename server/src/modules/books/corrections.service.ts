@@ -38,7 +38,7 @@ async function loadForCorrection(tx: Prisma.TransactionClient, organizationId: s
   if (locked.length === 0) throw new HttpError(404, 'Entry not found')
   return tx.books_entries.findUniqueOrThrow({
     where: { id: BigInt(entryId) },
-    include: { lines: { include: { account: { select: { kind: true } } }, orderBy: { id: 'asc' } }, voucher: { select: { cancelled_at: true, voucher_number: true } }, category: true, corrected_by: true },
+    include: { lines: { include: { account: { select: { kind: true } } }, orderBy: { id: 'asc' } }, voucher: { select: { cancelled_at: true, voucher_number: true } }, voucher_links: { where: { voucher: { cancelled_at: null } }, select: { voucher: { select: { voucher_number: true } } }, take: 1 }, category: true, corrected_by: true },
   })
 }
 type Loaded = Awaited<ReturnType<typeof loadForCorrection>>
@@ -89,6 +89,7 @@ function assertCorrectable(entry: Loaded) {
   if (entry.kind !== 'money_in' && entry.kind !== 'money_out') throw new HttpError(400, 'Only money in and money out lines can be corrected. Reverse a transfer and enter it again')
   if (entry.reversal_of_id !== null || entry.reversed_at !== null) throw new HttpError(400, 'This line is reversed and cannot be corrected')
   if (entry.voucher && entry.voucher.cancelled_at === null) throw new HttpError(400, `This line has the signed voucher ${entry.voucher.voucher_number}. Cancel the voucher and enter it again`)
+  if (entry.voucher_links[0]) throw new HttpError(400, `Receipt ${entry.voucher_links[0].voucher.voucher_number} was made for this line. Cancel the receipt first, then correct the line`)
 }
 
 export async function correctEntry(organizationId: string, entryId: string, input: Correction, userId: string) {

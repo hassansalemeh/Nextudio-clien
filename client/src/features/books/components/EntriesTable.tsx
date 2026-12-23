@@ -11,6 +11,7 @@ import type { Locks } from '../types'
 import CorrectDialog from './CorrectDialog'
 import CorrectionEntryDialog from './CorrectionEntryDialog'
 import PostingLines from './PostingLines'
+import ReceiptDialog from './ReceiptDialog'
 
 // data: when given, money in and money out lines of the open period can be corrected from the list
 type Props = { entries: Entry[]; onChanged: () => void; showKind?: boolean; emptyMessage?: string; data?: BooksData }
@@ -23,12 +24,18 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
   const [reversing, setReversing] = useState<Entry | null>(null)
   const [correcting, setCorrecting] = useState<Entry | null>(null)
   const [fixing, setFixing] = useState<Entry | null>(null)
+  // "Make receipt": a paper for lines already in the books; several money-in lines picked make a combined receipt
+  const [receiptFor, setReceiptFor] = useState<Entry[] | null>(null)
+  const [picked, setPicked] = useState<string[]>([])
   // a line in a locked period never changes: it gets a correction entry in the open month instead
   const locks = useLoadData(() => (data ? booksGet<Locks>('/locks') : Promise.resolve(null)), [Boolean(data)], 'Could not load the locks.')
   const isLocked = (date: string) => locks.data !== null && locks.data !== undefined && ((locks.data.locked_through !== null && date <= locks.data.locked_through) || locks.data.months.some((m) => m.month === date.slice(0, 7)))
 
   if (entries.length === 0) return <EmptyState message={emptyMessage} />
 
+  const canHavePaper = (entry: Entry) => Boolean(data) && entry.reversed_at === null && entry.reversal_of_id === null && !entry.voucher && (entry.kind === 'money_in' || entry.kind === 'money_out')
+  const pickedEntries = entries.filter((entry) => picked.includes(entry.id) && canHavePaper(entry))
+  const pick = (id: string) => setPicked((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]))
   const toggle = (id: string) => setOpen((current) => (current.includes(id) ? current.filter((x) => x !== id) : [...current, id]))
 
   async function reverse(reason: string) {
@@ -41,6 +48,12 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
 
   return (
     <>
+      {pickedEntries.length > 1 && (
+        <div className="form-actions">
+          <button type="button" className="btn-primary" onClick={() => setReceiptFor(pickedEntries)}>Combined receipt for {pickedEntries.length} lines</button>
+          <button type="button" className="btn-ghost" onClick={() => setPicked([])}>Clear</button>
+        </div>
+      )}
       <table className="data-table">
         <thead>
           <tr>
@@ -70,6 +83,7 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
                     {entry.reversed_at && <span className="status-badge status-rejected" title={entry.reverse_reason ?? ''}>Reversed</span>}
                     {entry.reversal_of_id && <span className="status-badge status-draft">Reversal</span>}
                     {entry.imported && <span className="status-badge">Imported</span>}
+                    {entry.voucher && !entry.voucher.cancelled && <span className="status-badge status-approved" title={entry.voucher.recorded_money ? 'Saved with its signed voucher' : 'A receipt was made for this line; it recorded nothing again'}>{entry.voucher.voucher_number}</span>}
                     {entry.corrects_entry_id && <span className="status-badge status-draft" title="Corrects a line of a locked month; that line itself is unchanged.">Correction entry</span>}
                     {entry.edited && <span className="status-badge status-draft" title="This line was corrected. The line first entered is kept; see Month close.">Edited</span>}
                   </td>
@@ -79,6 +93,12 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
                     <button type="button" className="btn-sm btn-ghost" aria-expanded={open.includes(entry.id)} onClick={() => toggle(entry.id)}>
                       {open.includes(entry.id) ? 'Hide posting' : 'Posting'}
                     </button>
+                    {canHavePaper(entry) && <button type="button" className="btn-sm btn-ghost" onClick={() => setReceiptFor([entry])}>{entry.kind === 'money_in' ? 'Make receipt' : 'Payment voucher'}</button>}
+                    {canHavePaper(entry) && entry.kind === 'money_in' && (
+                      <label className="btn-sm btn-ghost" title="Pick several lines of the same project and account for one combined receipt">
+                        <input type="checkbox" checked={picked.includes(entry.id)} onChange={() => pick(entry.id)} /> Combine
+                      </label>
+                    )}
                     {data && !dead && !isLocked(entry.entry_date) && !entry.voucher && (entry.kind === 'money_in' || entry.kind === 'money_out') && <button type="button" className="btn-sm btn-ghost" onClick={() => setCorrecting(entry)}>Correct</button>}
                     {data && !dead && isLocked(entry.entry_date) && entry.kind !== 'opening' && <button type="button" className="btn-sm btn-ghost" onClick={() => setFixing(entry)}>Correction entry</button>}
                     {!dead && !entry.voucher && !isLocked(entry.entry_date) && <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setReversing(entry)}>Reverse</button>}
@@ -94,6 +114,7 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
           })}
         </tbody>
       </table>
+      {receiptFor && <ReceiptDialog entries={receiptFor} onClose={() => setReceiptFor(null)} onSaved={() => { setReceiptFor(null); setPicked([]); onChanged() }} />}
       {fixing && <CorrectionEntryDialog entry={fixing} onClose={() => setFixing(null)} onSaved={() => { setFixing(null); onChanged() }} />}
       {correcting && data && <CorrectDialog entry={correcting} data={data} onClose={() => setCorrecting(null)} onSaved={() => { setCorrecting(null); onChanged() }} />}
       {reversing && (

@@ -234,7 +234,9 @@ create table books_vouchers (
     organization_id   bigint not null references organizations(id) on delete restrict,
     voucher_type      text not null check (voucher_type in ('payment', 'receipt')),
     voucher_number    text not null check (trim(voucher_number) <> ''),
-    entry_id          bigint not null,
+    -- the entry this voucher recorded when it was saved. Empty for a receipt made for money already in the books:
+    -- that one posts nothing and points at its lines through books_voucher_entries.
+    entry_id          bigint,
     party_name        text not null check (trim(party_name) <> ''),
     party_phone       text,
     service           text,
@@ -252,6 +254,19 @@ create table books_vouchers (
 create unique index books_vouchers_entry_key on books_vouchers(entry_id);
 create unique index books_vouchers_number_key on books_vouchers(organization_id, voucher_type, lower(trim(voucher_number)));
 alter table books_vouchers enable row level security;
+
+-- A receipt (or payment voucher) made for lines that are already in the books: it never records the money again.
+-- One line, or several money-in lines of the same project and account for a combined receipt.
+create table books_voucher_entries (
+    voucher_id      bigint not null,
+    entry_id        bigint not null,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    primary key (voucher_id, entry_id),
+    constraint books_voucher_entries_voucher_same_org foreign key (organization_id, voucher_id) references books_vouchers(organization_id, id) on delete restrict,
+    constraint books_voucher_entries_entry_same_org foreign key (organization_id, entry_id) references books_entries(organization_id, id) on delete restrict
+);
+create index books_voucher_entries_entry_idx on books_voucher_entries(entry_id);
+alter table books_voucher_entries enable row level security;
 
 create table books_voucher_items (
     id              bigint generated always as identity primary key,
@@ -388,7 +403,10 @@ create table books_settings (
     -- receipt vouchers and payment vouchers are numbered apart: PREFIX-0001
     receipt_voucher_prefix      text not null default 'RV' check (receipt_voucher_prefix ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$'),
     payment_voucher_prefix      text not null default 'PV' check (payment_voucher_prefix ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$'),
+    -- the company's signature, saved once in Signatures & Stamps and put on every receipt and voucher
+    default_signer_id           bigint,
     updated_at                  timestamptz not null default now(),
+    constraint books_settings_signer_fk foreign key (organization_id, default_signer_id) references document_signers(organization_id, id) on delete restrict,
     constraint books_settings_contracting_fk foreign key (organization_id, contracting_fee_category_id) references books_categories(organization_id, id) on delete restrict,
     constraint books_settings_design_fk foreign key (organization_id, design_fee_category_id) references books_categories(organization_id, id) on delete restrict
 );

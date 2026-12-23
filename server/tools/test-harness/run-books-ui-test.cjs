@@ -263,6 +263,26 @@ async function main() {
       await page.waitForSelector('h2:has-text("Client money held for all projects")')
     })
 
+    await step('company details and the company signature are saved once; a receipt is made for a line already in the books', async () => {
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+      await h.db.query('insert into document_signers (organization_id, display_name, mime_type, image) values ($1, $2, $3, $4)', [A.orgId, 'Example Signer', 'image/png', png])
+      await page.goto(`${h.baseUrl}/books/settings`)
+      await page.waitForSelector('[data-company-details] button:has-text("Save company details"):not([disabled])')
+      await page.locator('[data-company-details] label', { hasText: 'Website' }).locator('input').fill('www.example.test')
+      await page.click('button:has-text("Save company details")')
+      await toast(page, 'Company details saved.')
+      await page.locator('[data-company-details] label', { hasText: 'Company signature' }).locator('select').selectOption({ label: 'Example Signer' })
+      await toast(page, 'Company signature saved.')
+      const before = (await h.db.query('select count(*)::int as n from books_entries')).rows[0].n
+      await page.goto(`${h.baseUrl}/books/money-in`)
+      await page.locator('button:has-text("Make receipt")').first().click()
+      await page.locator('.modal label', { hasText: 'Received from' }).locator('input').fill('Example Payer')
+      await page.click('.modal button:has-text("Make the receipt")')
+      await toast(page, 'made. Nothing was recorded again.')
+      const after = (await h.db.query('select count(*)::int as n from books_entries')).rows[0].n
+      if (after !== before) throw new Error(`the receipt recorded money again: ${before} -> ${after} entries`)
+    })
+
     await step('the accounts tab shows opening, in, out and closing, and one statement', async () => {
       await page.goto(`${h.baseUrl}/books/accounts`)
       await page.waitForSelector('[data-document="account-balances"] th:has-text("Closing")')
