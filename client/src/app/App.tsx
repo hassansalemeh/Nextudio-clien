@@ -29,6 +29,7 @@ import SignaturesAndStampsPage from '../features/signatures-and-stamps/pages/Sig
 import SiteVisitsPage from '../features/site-visits/pages/SiteVisitsPage'
 import SiteAccountsPage from '../features/site-accounts/pages/SiteAccountsPage'
 import { circleNavigate } from '../features/site-accounts/circleTransition'
+import AssistantPage from '../features/assistant/pages/AssistantPage'
 import AssignWorkPage from '../features/work-assignments/pages/AssignWorkPage'
 import TimeTrackingPage from '../features/time-tracking/pages/TimeTrackingPage'
 
@@ -102,11 +103,17 @@ function App() {
     return <SiteAccountsPage />
   }
 
-  function openSiteAccounts(event: React.MouseEvent<HTMLButtonElement>) {
+  // The Assistant is a full-screen space too (like a chat app), for admins only
+  if (!isEmployee && location.pathname.startsWith('/assistant')) {
+    return <AssistantPage />
+  }
+
+  // Opens a full-screen space (Site Accounts, Assistant) with the circle transition
+  function openSpace(event: React.MouseEvent<HTMLButtonElement>, to: string) {
     // opened with the keyboard there is no click position: use the middle of the button
     const box = event.currentTarget.getBoundingClientRect()
     const origin = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-    circleNavigate(navigate, '/site-accounts', origin, 'open')
+    circleNavigate(navigate, to, origin, 'open')
   }
 
   return (
@@ -170,7 +177,11 @@ function App() {
           })}
         </nav>
         <div className="sidebar-footer">
-          {hasSiteAccounts && <button type="button" className="sidebar-space-link" onClick={openSiteAccounts}>
+                    {!isEmployee && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/assistant')}>
+            <span>Assistant</span>
+            <span aria-hidden="true">→</span>
+          </button>}
+          {hasSiteAccounts && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/site-accounts')}>
             <span>Site Accounts</span>
             <span aria-hidden="true">→</span>
           </button>}
