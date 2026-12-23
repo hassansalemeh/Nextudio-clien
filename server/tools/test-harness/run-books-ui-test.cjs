@@ -3,7 +3,8 @@
 // Serves the real built client from the in-memory server and drives it with a real headless browser: logs in as an
 // invented admin, opens every Books tab, records money in, confirms a suggested fee, saves a voucher signed on the
 // two pads, uploads a statement, pays a salary and reads the reports. Fails on any browser error. A company with
-// Books switched off must not see the Books menu entry.
+// Books switched off must not see the Books button. Books is a full-screen space of its own (like Site Accounts):
+// it opens from a button in the sidebar footer, has no sidebar, keeps one address per tab, and goes back to Control.
 //
 // Usage (from the repo root), after `npm run build` in client/:
 //   node server/tools/test-harness/run-books-ui-test.cjs
@@ -82,9 +83,29 @@ async function main() {
     const page = await openPage()
     await login(page, A)
 
-    await step('the menu shows Books for a company that has it on', async () => {
-      await page.click('.nav-link:has-text("Books")')
+    const TABS = 'nav[aria-label="Books sections"]'
+    await step('Books opens from its own button in the sidebar footer, as a full-screen space without the sidebar', async () => {
+      if ((await page.locator('.nav-link:has-text("Books")').count()) !== 0) throw new Error('Books is still a link of the menu')
+      await page.click('.sidebar-footer .sidebar-space-link:has-text("Books")')
       await page.waitForSelector("text=The company's own money")
+      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Overview")`)
+      if ((await page.locator('.app-sidebar').count()) !== 0) throw new Error('the sidebar is still drawn inside Books')
+      if (!page.url().endsWith('/books')) throw new Error(`the address is ${page.url()}`)
+    })
+
+    await step('each tab keeps its address through a refresh and the browser\'s Back, and "Back to Control" closes the space', async () => {
+      await page.click(`${TABS} a:has-text("Money out")`)
+      await page.waitForSelector('text=Record money out')
+      await page.click(`${TABS} a:has-text("Transfers")`)
+      await page.waitForSelector('text=Transfer between accounts')
+      if (!page.url().endsWith('/books/transfers')) throw new Error(`the address is ${page.url()}`)
+      await page.reload()
+      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Transfers")`)
+      await page.goBack()
+      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Money out")`)
+      await page.click('button:has-text("Back to Control")')
+      await page.waitForSelector('.app-sidebar .sidebar-nav')
+      if (!page.url().endsWith('/dashboard')) throw new Error(`Back to Control went to ${page.url()}`)
     })
 
     await step('money in: the form shows the posting before saving, then records it', async () => {
@@ -371,9 +392,51 @@ async function main() {
       await page.waitForSelector(`[data-lock-log] td:has-text("Reopened ${pastMonth(1).month}")`)
     })
 
+    await step('on a phone the tabs are one row that scrolls sideways, stays on screen, and reaches every tab', async () => {
+      await page.setViewportSize({ width: 390, height: 780 })
+      await page.goto(`${h.baseUrl}/books/settings`)
+      const nav = page.locator(TABS)
+      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Accounts & categories")`)
+      await page.waitForSelector('text=Example bank')
+      const shape = await nav.evaluate((el) => ({ rows: new Set([...el.children].map((a) => a.offsetTop)).size, scrolls: el.scrollWidth > el.clientWidth, position: getComputedStyle(el).position }))
+      if (shape.rows !== 1 || !shape.scrolls || shape.position !== 'sticky') throw new Error(`the tabs on a phone: ${JSON.stringify(shape)}`)
+      const inView = async () => {
+        const box = await page.locator(`${TABS} a[aria-current="page"]`).boundingBox()
+        return box !== null && box.x >= 0 && box.x + box.width <= 390
+      }
+      if (!(await inView())) throw new Error('the chosen tab is not brought into view')
+      // far down a long page the tabs are still at the top of the screen
+      const scrolled = await nav.evaluate((el) => {
+        el.parentElement.scrollTo(0, 500)
+        return el.parentElement.scrollTop
+      })
+      const top = (await nav.boundingBox()).y
+      if (scrolled < 100 || Math.abs(top) > 2) throw new Error(`after scrolling ${scrolled}px the tabs are at ${top}px`)
+      await page.click(`${TABS} a:has-text("Overview")`)
+      await page.waitForSelector("text=The company's own money")
+      await page.click(`${TABS} a:has-text("Month close")`)
+      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Month close")`)
+      await page.waitForSelector('[data-lock-log]')
+      if (!(await inView())) throw new Error('the last tab is not in view after it was chosen')
+      if (!(await page.locator('button:has-text("Back")').isVisible())) throw new Error('no Back button on a phone')
+      await page.setViewportSize({ width: 1280, height: 900 })
+    })
+
+    // a company with both spaces: Books above Site Accounts, and both open the same way
+    const both = await h.seedCompany('Example Studio D', { siteAccounts: true })
+    const bothPage = await openPage()
+    await login(bothPage, both)
+    await step('with both spaces on, the Books button is above Site Accounts, and Site Accounts still opens', async () => {
+      const buttons = (await bothPage.locator('.sidebar-footer .sidebar-space-link').allInnerTexts()).map((text) => text.replace(/\s+/g, ' ').trim())
+      if (buttons.length !== 2 || !buttons[0].startsWith('Books') || !buttons[1].startsWith('Site Accounts')) throw new Error(`the space buttons are: ${buttons.join(' | ')}`)
+      await bothPage.click('.sidebar-footer .sidebar-space-link:has-text("Site Accounts")')
+      await bothPage.waitForSelector('text=Construction sites and their expenses')
+      if (!bothPage.url().includes('/site-accounts')) throw new Error(`the address is ${bothPage.url()}`)
+    })
+
     const offPage = await openPage()
     await login(offPage, C)
-    record('a company with Books off has no Books menu entry', (await offPage.locator('.nav-link:has-text("Books")').count()) === 0)
+    record('a company with Books off has no Books button and no Books link', (await offPage.locator('.sidebar-space-link:has-text("Books")').count()) === 0 && (await offPage.locator('.nav-link:has-text("Books")').count()) === 0)
 
     record('the browser reported no errors', errors.length === 0, errors.slice(0, 3).join(' | '))
     await browser.close()

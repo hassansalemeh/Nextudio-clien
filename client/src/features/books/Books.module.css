@@ -218,3 +218,146 @@
     display: none;
   }
 }
+
+/* ---- Books is a space of its own: full screen, without the app's sidebar (like Site Accounts). The bar on top
+   holds its name, the way back to Control and the tabs; the pages below keep the app's own look. ---- */
+.space {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+.topbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem clamp(1rem, 4vw, 2.5rem) 0.7rem;
+  background: #17302b;
+  color: #eef3f0;
+}
+
+.brand {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.brandName {
+  font-size: 1.15rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.brandNote {
+  color: rgba(238, 243, 240, 0.6);
+  font-size: 0.8rem;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 0.95rem;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.back:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.back:focus-visible,
+.spaceTab:focus-visible {
+  outline: 2px solid #9fd3c4;
+  outline-offset: 2px;
+}
+
+.spaceTabs {
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  padding: 0 clamp(1rem, 4vw, 2.5rem) 0.75rem;
+  background: #17302b;
+}
+
+.spaceTab {
+  padding: 0.4rem 0.8rem;
+  border-radius: 999px;
+  color: rgba(238, 243, 240, 0.78);
+  font-size: 0.9rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.spaceTab:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.spaceTabActive,
+.spaceTabActive:hover {
+  background: #eef3f0;
+  color: #17302b;
+  font-weight: 600;
+}
+
+.body {
+  flex: 1 0 auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: var(--space-5) clamp(1rem, 4vw, 2.5rem) var(--space-7);
+}
+
+@media (max-width: 720px) {
+  .brandNote,
+  .wideOnly {
+    display: none;
+  }
+
+  .back {
+    min-height: 2.75rem;
+  }
+
+  /* on a phone the tabs are one row that scrolls sideways and stays at the top of the screen */
+  .spaceTabs {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .spaceTabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .spaceTab {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.5rem;
+  }
+}

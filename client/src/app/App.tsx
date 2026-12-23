@@ -99,22 +99,24 @@ function App() {
   // It is switched on per company: for everyone else neither the button nor the space exists (and the
   // server refuses its API regardless).
   const hasSiteAccounts = !isEmployee && user.siteAccountsEnabled
-  // Books (the accounting module) is switched on per company too. Once its history is imported, Site Accounts is
-  // archived: still reachable to read, from a quieter link, and the server refuses every change to it.
+  // Books (the accounting module) is switched on per company too, and is a full-screen space of its own in the
+  // same way. Once its history is imported, Site Accounts is archived: still reachable to read, from a quieter
+  // link, and the server refuses every change to it.
   const hasBooks = !isEmployee && user.booksEnabled === true
   const siteAccountsArchived = hasSiteAccounts && user.siteAccountsArchived === true
-  const navSections = hasBooks
-    ? sections.map((section) => (section.title === 'Money' ? { ...section, links: [{ to: '/books', label: 'Books' }, ...section.links] } : section))
-    : sections
   if (hasSiteAccounts && location.pathname.startsWith('/site-accounts')) {
     return <SiteAccountsPage />
   }
+  if (hasBooks && location.pathname.startsWith('/books')) {
+    return <BooksPage />
+  }
 
-  function openSiteAccounts(event: React.MouseEvent<HTMLButtonElement>) {
+  // Opens a full-screen space (Books, Site Accounts) with the circle transition, from the button that was clicked
+  function openSpace(event: React.MouseEvent<HTMLButtonElement>, to: string) {
     // opened with the keyboard there is no click position: use the middle of the button
     const box = event.currentTarget.getBoundingClientRect()
     const origin = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-    circleNavigate(navigate, '/site-accounts', origin, 'open')
+    circleNavigate(navigate, to, origin, 'open')
   }
 
   return (
@@ -141,7 +143,7 @@ function App() {
           </button>
         </div>
         <nav className="sidebar-nav" aria-label="Main navigation">
-          {navSections.map((section) => {
+          {sections.map((section) => {
             const collapsed = collapsedSections.includes(section.title)
             const activeSection = section.links.some((link) =>
               link.to === '/' ? location.pathname === '/' : location.pathname === link.to || location.pathname.startsWith(link.to + '/')
@@ -178,7 +180,11 @@ function App() {
           })}
         </nav>
         <div className="sidebar-footer">
-          {hasSiteAccounts && <button type="button" className="sidebar-space-link" onClick={openSiteAccounts}>
+          {hasBooks && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/books')}>
+            <span>Books</span>
+            <span aria-hidden="true">→</span>
+          </button>}
+          {hasSiteAccounts && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/site-accounts')}>
             <span>{siteAccountsArchived ? 'Site Accounts (archived)' : 'Site Accounts'}</span>
             <span aria-hidden="true">→</span>
           </button>}
@@ -223,8 +229,6 @@ function App() {
           <Route path="/payments" element={<PaymentsPage />} />
           <Route path="/financial-summary" element={<ProjectFinancialSummaryPage />} />
           <Route path="/signatures" element={<SignaturesAndStampsPage />} />
-          {hasBooks && <Route path="/books" element={<BooksPage />} />}
-          {hasBooks && <Route path="/books/:tab" element={<BooksPage />} />}
         </Routes>}
       </main>
     </div>

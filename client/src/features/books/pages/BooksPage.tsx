@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
-import { NavLink, useParams } from 'react-router-dom'
-import PageHeader from '../../../shared/components/PageHeader'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import PageLoader from '../../../shared/components/PageLoader'
 import { apiGet } from '../../../shared/api/client'
 import { getErrorMessage } from '../../../shared/lib/apiError'
+import { circleNavigate } from '../../site-accounts/circleTransition'
 import { booksGet } from '../api'
 import styles from '../Books.module.css'
 import type { Account, BooksData, Category, Project } from '../types'
@@ -43,9 +43,13 @@ const TABS = [
   { key: 'month-close', label: 'Month close' },
 ]
 
-// Books: the company's accounting. One page, one tab per job.
+// Books: the company's accounting. A full-screen space of its own (drawn without the app's sidebar, like Site
+// Accounts), with one tab per job. Each tab keeps its own address, /books/<tab>, so Back and refresh work.
 function BooksPage() {
-  const { tab = 'overview' } = useParams()
+  const navigate = useNavigate()
+  const tab = useLocation().pathname.split('/')[2] || 'overview'
+  const spaceRef = useRef<HTMLDivElement>(null)
+  const tabsRef = useRef<HTMLElement>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [categories, setCategories] = useState<Category[]>([])
   const [projects, setProjects] = useState<Project[]>([])
@@ -73,17 +77,40 @@ function BooksPage() {
       .catch((err) => setError(getErrorMessage(err, 'Could not load projects.')))
   }, [reload])
 
+  // a new tab starts at its top, and on a phone (where the tabs are one row that scrolls sideways) the chosen tab
+  // is brought into view
+  useEffect(() => {
+    spaceRef.current?.scrollTo({ top: 0 })
+    tabsRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' })
+  }, [tab])
+
+  function goBack(event: React.MouseEvent<HTMLButtonElement>) {
+    // opened with the keyboard there is no click position: use the middle of the button
+    const box = event.currentTarget.getBoundingClientRect()
+    const origin = event.clientX || event.clientY ? { x: event.clientX, y: event.clientY } : { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    circleNavigate(navigate, '/dashboard', origin, 'close')
+  }
+
   const data: BooksData = { accounts, categories, projects, reload }
   const needsSetup = !loading && accounts.filter((account) => account.kind === 'money').length === 0
 
   return (
-    <>
-      <PageHeader title="Books" description="The company's accounts: money in and out, vouchers, statements, reports and the month close." />
-      <nav className={styles.tabs} aria-label="Books sections">
+    <div className={styles.space} ref={spaceRef}>
+      <header className={styles.topbar}>
+        <div className={styles.brand}>
+          <span className={styles.brandName}>Books</span>
+          <span className={styles.brandNote}>The company&apos;s accounts: money in and out, vouchers, statements, reports and the month close</span>
+        </div>
+        <button type="button" className={styles.back} onClick={goBack}>
+          <span aria-hidden="true">←</span> Back<span className={styles.wideOnly}>&nbsp;to Control</span>
+        </button>
+      </header>
+      <nav className={styles.spaceTabs} aria-label="Books sections" ref={tabsRef}>
         {TABS.map((item) => (
-          <NavLink key={item.key} to={`/books/${item.key}`} className={() => styles.tab + (tab === item.key ? ' ' + styles.tabActive : '')}>{item.label}</NavLink>
+          <Link key={item.key} to={`/books/${item.key}`} aria-current={tab === item.key ? 'page' : undefined} className={styles.spaceTab + (tab === item.key ? ' ' + styles.spaceTabActive : '')}>{item.label}</Link>
         ))}
       </nav>
+      <main className={styles.body}>
       {error && <p className="error-message">{error}</p>}
       {needsSetup && tab !== 'settings' && (
         <p className={styles.notice}>Start in <NavLink to="/books/settings">Accounts &amp; categories</NavLink>: add the money accounts (safe, Whish, banks, card) with their codes, the income and cost accounts, and the categories.</p>
@@ -109,7 +136,8 @@ function BooksPage() {
           {tab === 'month-close' && <MonthCloseTab />}
         </>
       )}
-    </>
+      </main>
+    </div>
   )
 }
 

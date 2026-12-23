@@ -131,7 +131,7 @@ GET       /api/books/reports/projects?from=&to=        GET /api/books/reports/pr
 GET       /api/books/locks               POST /api/books/locks/:month   DELETE /api/books/locks/:month
 ```
 
-Pages (one "Books" menu entry, tabs as in the demo): Overview · Money in · Money out · Transfers · Vouchers · Statements · To collect · Suppliers · Employees · Reports (account statement, P&L, trial balance, projects) · Accounts & categories · Month close.
+Pages (one "Books" entry, since section 19 a full-screen space of its own; tabs as in the demo): Overview · Money in · Money out · Transfers · Vouchers · Statements · To collect · Suppliers · Employees · Reports (account statement, P&L, trial balance, projects) · Accounts & categories · Month close.
 
 ## 7. New dependencies
 
@@ -615,3 +615,14 @@ Four decisions, applied as the admin gave them. As everywhere in this document, 
 - The official project named on the cards of two customers (18.5).
 - The `ASK` lines of the client map (18.4).
 - The three checks that were already "to look at" (section 14.6, Q-2), and the per-customer amounts.
+
+## 19. Books is a full-screen space (24 Dec 2026)
+
+Books is no longer a page inside Control. Like Site Accounts, it is a space of its own.
+
+- **Getting there.** The "Books" link is gone from the Money section of the sidebar. A "Books →" button sits in the sidebar footer, above Site Accounts, only for a company with Books on. It opens `/books` with the same circle transition as Site Accounts.
+- **Drawing it.** `App.tsx` returns the Books page on its own, without the sidebar, when the address starts with `/books` (right after the same early return for Site Accounts). The two buttons share one helper, `openSpace(event, to)`.
+- **Inside.** A bar on top with the name "Books", a "← Back to Control" button that closes the space with the circle transition (to the dashboard, as Site Accounts does), and the tabs. Every tab keeps its address, `/books/<tab>`, so refresh and the browser's Back work; the page reads the tab from the address. The pages under the bar keep the app's own look.
+- **On a phone** the tabs are one row that scrolls sideways and stays at the top of the screen; the chosen tab is brought into view, and a new tab starts at its top.
+- **Unchanged.** The server, every tab, and the changes to the existing Invoices and Estimates pages, which stay in Control. Links from Books to a page of Control (an invoice, for example) leave the space as any link does.
+- **Test.** `run-books-ui-test.cjs`: the button and its place above Site Accounts, no sidebar inside, the address of a tab through refresh and Back, "Back to Control", the phone tabs, and no button for a company with Books off.
