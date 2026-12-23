@@ -101,7 +101,7 @@ function MonthCloseTab() {
               const history = through !== null && lastDay <= through
               const locked = lockedMonths.has(month)
               return (
-                <tr key={month}>
+                <tr key={month} className={history || locked ? styles.lockedRow : undefined}>
                   <td data-label="Month">{month}</td>
                   <td data-label="Status">
                     {history ? <span className="status-badge">Locked history</span> : locked ? <span className="status-badge status-paid">Locked</span> : <span className="status-badge status-draft">Open</span>}

@@ -1,35 +1,36 @@
+/* Sub-filters inside a page (the reports, the two views of the Dashboard): pill buttons, the chosen one filled */
 .tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.35rem;
-  margin: 0 0 var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  padding-bottom: 0.5rem;
+  gap: 8px;
+  margin: 0 0 16px;
 }
 
 .tab {
-  padding: 0.4rem 0.8rem;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--color-text-muted);
-  font: inherit;
-  font-size: 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--books-line);
+  border-radius: 20px;
+  background: transparent;
+  color: var(--books-ink);
+  font: 600 13px/1.2 var(--books-text);
   cursor: pointer;
   text-decoration: none;
 }
 
 .tab:hover {
-  background: var(--color-surface-subtle);
-  color: var(--color-text);
+  background: var(--books-highlight);
+  color: var(--books-ink);
 }
 
 .tabActive,
 .tabActive:hover {
-  background: var(--color-accent-soft);
-  border-color: var(--color-border);
-  color: var(--color-text);
-  font-weight: 600;
+  background: var(--books-ink);
+  border-color: var(--books-ink);
+  color: var(--books-on-ink);
 }
 
 .posting {
@@ -108,8 +109,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.2rem;
-  font-size: 0.8rem;
-  color: var(--color-text-muted);
 }
 
 .inlineActions {
@@ -120,17 +119,16 @@
 }
 
 .notice {
-  padding: 0.7rem 0.9rem;
-  margin: 0 0 var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-accent-soft);
-  font-size: 0.9rem;
+  padding: 12px 16px;
+  margin: 0 0 14px;
+  border-radius: 12px;
+  background: var(--books-highlight);
+  font-size: 14px;
 }
 
 .totalRow td {
   font-weight: 700;
-  border-top: 2px solid var(--color-border-strong);
+  border-top: 2px solid var(--books-ink);
 }
 
 .groupRow td {
@@ -193,14 +191,15 @@
   border-radius: 0 3px 3px 0;
 }
 
+/* charts: money in is ink, money out is grey */
 .barIn,
 .keyIn {
-  background: var(--color-accent);
+  background: var(--books-ink);
 }
 
 .barOut,
 .keyOut {
-  background: var(--color-chart-secondary);
+  background: var(--books-chart-out);
 }
 
 .keyIn,
@@ -219,145 +218,427 @@
   }
 }
 
-/* ---- Books is a space of its own: full screen, without the app's sidebar (like Site Accounts). The bar on top
-   holds its name, the way back to Control and the tabs; the pages below keep the app's own look. ---- */
+/* ---- Books is a space of its own: full screen, without the app's sidebar (like Site Accounts), with its own
+   sidebar on the left and the look of the admin's demo: its own colours (light and dark, by the computer's
+   setting), two typefaces and its own sizes for cards, tables, buttons and fields.
+
+   Scope: every rule below starts from the space, so the rest of Control keeps its look. `body:has(.space)` is
+   used instead of `.space` alone so that the confirm dialog and the messages, which are drawn outside the space,
+   match it while Books is open. Printed documents are made on the server and are not touched. ---- */
+:global(body):has(.space) {
+  color-scheme: light dark;
+  --books-bg: light-dark(#f4f4f4, #121212);
+  --books-panel: light-dark(#ffffff, #1c1c1c);
+  --books-sidebar: light-dark(#ffffff, #181818);
+  --books-ink: light-dark(#111111, #ededed);
+  /* text on an ink background: white on the light theme; on the dark theme ink is light, so the text is dark */
+  --books-on-ink: light-dark(#ffffff, #121212);
+  --books-muted: light-dark(#6b6b6b, #a3a3a3);
+  --books-line: light-dark(#e4e4e4, #2e2e2e);
+  --books-highlight: light-dark(#ececec, #262626);
+  --books-locked: light-dark(#f7f7f7, #161616);
+  --books-negative: #b3261e;
+  --books-chart-out: #a8a8a8;
+  --books-focus: #8a8a8a;
+  --books-heading: 'Space Grotesk', 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --books-text: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  /* Control's own variables: its shared pieces (cards, tables, buttons, dialogs) take the Books colours here */
+  --color-bg: var(--books-bg);
+  --color-surface: var(--books-panel);
+  --color-surface-subtle: var(--books-highlight);
+  --color-border: var(--books-line);
+  --color-border-strong: light-dark(#c4c4c4, #4a4a4a);
+  --color-text: var(--books-ink);
+  --color-text-muted: var(--books-muted);
+  --color-accent: var(--books-ink);
+  --color-accent-hover: light-dark(#333333, #ffffff);
+  --color-accent-soft: var(--books-highlight);
+  --color-on-accent: var(--books-on-ink);
+  --color-danger: var(--books-negative);
+  --color-danger-hover: light-dark(#8f1e18, #d0463d);
+  --color-danger-soft: light-dark(#f8e7e5, #3a1b19);
+  --color-chart-secondary: var(--books-chart-out);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  font-family: var(--books-text);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
 .space {
   position: fixed;
   inset: 0;
   z-index: 50;
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
   overflow-x: hidden;
   overflow-y: auto;
-  background: var(--color-bg);
-  color: var(--color-text);
+  background: var(--books-bg);
+  color: var(--books-ink);
 }
 
-.topbar {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.9rem clamp(1rem, 4vw, 2.5rem) 0.7rem;
-  background: #17302b;
-  color: #eef3f0;
-}
-
-.brand {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
-}
-
-.brandName {
-  font-size: 1.15rem;
-  font-weight: 650;
-  letter-spacing: 0.01em;
-}
-
-.brandNote {
-  color: rgba(238, 243, 240, 0.6);
-  font-size: 0.8rem;
+.sidebar {
+  position: sticky;
+  top: 0;
+  flex: 0 0 230px;
+  box-sizing: border-box;
+  width: 230px;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  padding: 20px 14px;
+  background: var(--books-sidebar);
+  border-right: 1px solid var(--books-line);
 }
 
 .back {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.55rem 0.95rem;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 999px;
-  color: inherit;
-  font: inherit;
-  font-size: 0.9rem;
-  font-weight: 600;
+  gap: 6px;
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 0 12px;
+  margin: 0 0 16px;
+  background: transparent;
+  border: 1px solid var(--books-line);
+  border-radius: 8px;
+  color: var(--books-ink);
+  font: 600 13px/1.2 var(--books-text);
   white-space: nowrap;
   cursor: pointer;
 }
 
 .back:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--books-highlight);
 }
 
-.back:focus-visible,
-.spaceTab:focus-visible {
-  outline: 2px solid #9fd3c4;
-  outline-offset: 2px;
+.brand {
+  margin: 0 0 14px;
+  padding: 0 12px;
+  font: 700 26px/1.15 var(--books-heading);
+  letter-spacing: -0.02em;
 }
 
-.spaceTabs {
-  flex-shrink: 0;
+.nav {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem;
-  padding: 0 clamp(1rem, 4vw, 2.5rem) 0.75rem;
-  background: #17302b;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.spaceTab {
-  padding: 0.4rem 0.8rem;
-  border-radius: 999px;
-  color: rgba(238, 243, 240, 0.78);
-  font-size: 0.9rem;
+.navItem {
+  display: block;
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--books-ink);
+  font-size: 15px;
   text-decoration: none;
-  white-space: nowrap;
 }
 
-.spaceTab:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+.navItem:hover {
+  background: var(--books-highlight);
+  color: var(--books-ink);
 }
 
-.spaceTabActive,
-.spaceTabActive:hover {
-  background: #eef3f0;
-  color: #17302b;
+.navItemActive,
+.navItemActive:hover {
+  background: var(--books-ink);
+  color: var(--books-on-ink);
   font-weight: 600;
 }
 
+/* Control gives every <main> a narrow centred column: the Books page takes the whole width beside the sidebar */
 .body {
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
   box-sizing: border-box;
-  width: 100%;
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: var(--space-5) clamp(1rem, 4vw, 2.5rem) var(--space-7);
+  margin: 0;
+  padding: 22px max(3vw, 16px) 40px;
+  background: var(--books-bg);
 }
 
-@media (max-width: 720px) {
-  .brandNote,
-  .wideOnly {
-    display: none;
+/* under 800px the sidebar is a wrapping row at the top of the page: the way back and the name, then the sections */
+@media (max-width: 799.98px) {
+  .space {
+    display: block;
   }
 
-  .back {
-    min-height: 2.75rem;
-  }
-
-  /* on a phone the tabs are one row that scrolls sideways and stays at the top of the screen */
-  .spaceTabs {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-top: 0.5rem;
-    padding-bottom: 0.5rem;
-    scrollbar-width: none;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .spaceTabs::-webkit-scrollbar {
-    display: none;
-  }
-
-  .spaceTab {
-    flex: 0 0 auto;
-    display: inline-flex;
+  .sidebar {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    min-height: 2.5rem;
+    gap: 8px 12px;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    padding: 12px 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--books-line);
   }
+
+  .back,
+  .brand {
+    margin: 0;
+  }
+
+  .brand {
+    padding: 0;
+    font-size: 22px;
+  }
+
+  .nav {
+    flex: 1 0 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
+
+/* -- keyboard focus -- */
+:global(body):has(.space) :focus-visible,
+:global(body):has(.space) :is(input, select, textarea):focus {
+  outline: 3px solid var(--books-focus);
+  outline-offset: 2px;
+}
+
+/* -- type -- */
+.body h1 {
+  margin: 0 0 16px;
+  font: 700 clamp(28px, 3.4vw, 40px) / 1.1 var(--books-heading);
+  letter-spacing: -0.02em;
+}
+
+:global(body):has(.space) h2 {
+  margin: 0 0 12px;
+  font: 700 20px/1.25 var(--books-heading);
+  letter-spacing: -0.01em;
+}
+
+:global(body):has(.space) h3 {
+  margin: 16px 0 8px;
+  font: 500 16px/1.3 var(--books-heading);
+}
+
+:global(body):has(.space) :global(.stat-note) {
+  font-size: 13px;
+}
+
+:global(body):has(.space) :global(.empty-state),
+:global(body):has(.space) :global(.error-message) {
+  font-size: 14px;
+}
+
+/* -- cards -- */
+:global(body):has(.space) :global(.card) {
+  margin-bottom: 14px;
+  padding: 18px;
+  background: var(--books-panel);
+  border: 0;
+  border-radius: 12px;
+}
+
+/* -- KPI tiles -- */
+.kpiSection {
+  margin: 0 0 22px;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin: 0 0 14px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) > div {
+  padding: 16px;
+  background: var(--books-panel);
+  border: 0;
+  border-radius: 12px;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) dt {
+  color: var(--books-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) dd {
+  margin: 4px 0 0;
+  font: 700 clamp(22px, 2.4vw, 30px) / 1.15 var(--books-heading);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) dd span {
+  margin-top: 6px;
+  color: var(--books-muted);
+  font: 400 13px/1.4 var(--books-text);
+  letter-spacing: normal;
+}
+
+/* the main tile of a page is inverted: ink background */
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain {
+  background: var(--books-ink);
+  color: var(--books-on-ink);
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain dt,
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain dd span {
+  color: inherit;
+  opacity: 0.72;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain a {
+  color: inherit;
+}
+
+/* a negative amount on the ink tile: the red of the page would not be readable on the dark ink */
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain :global(.negative) {
+  color: light-dark(#ff9d94, #b3261e);
+}
+
+/* -- tables -- */
+:global(body):has(.space) :global(.data-table) {
+  font-size: 14px;
+}
+
+:global(body):has(.space) :global(.data-table) th {
+  background: none;
+  color: var(--books-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* on a phone Control lays each row out as a small card with its own spacing: the cell sizes apply above that */
+@media (min-width: 761px) {
+  :global(body):has(.space) :global(.data-table) th,
+  :global(body):has(.space) :global(.data-table) td {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--books-line);
+  }
+}
+
+:global(body):has(.space) :global(.data-table) tbody tr.lockedRow,
+:global(body):has(.space) :global(.data-table) tbody tr.lockedRow td {
+  background: var(--books-locked);
+}
+
+/* -- buttons -- */
+:global(body):has(.space) :global(.btn-primary),
+:global(body):has(.space) :global(.modal-actions) :global(.btn-sm) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 8px;
+  font: 600 15px/1.2 var(--books-text);
+  text-decoration: none;
+}
+
+:global(body):has(.space) :global(.btn-primary) {
+  background: var(--books-ink);
+  border: 1px solid var(--books-ink);
+  color: var(--books-on-ink);
+}
+
+:global(body):has(.space) :global(.btn-primary):hover:not(:disabled) {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+  color: var(--books-on-ink);
+}
+
+:global(body):has(.space) :global(.btn-primary):disabled {
+  opacity: 0.55;
+}
+
+:global(body):has(.space) :global(.btn-sm) {
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: 600 13px/1.2 var(--books-text);
+}
+
+/* several small buttons in one table cell wrap onto more lines: keep them apart */
+:global(body):has(.space) :global(.data-table) td > :global(.btn-sm) {
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+:global(body):has(.space) :global(.modal-actions) {
+  margin-top: 14px;
+}
+
+/* secondary: transparent with a line border */
+:global(body):has(.space) :global(.btn-ghost) {
+  background: transparent;
+  border-color: var(--books-line);
+  color: var(--books-ink);
+}
+
+:global(body):has(.space) :global(.btn-ghost):hover:not(:disabled) {
+  background: var(--books-highlight);
+  border-color: var(--books-line);
+}
+
+:global(body):has(.space) :global(.btn-ghost)[aria-pressed='true'] {
+  background: var(--books-ink);
+  border-color: var(--books-ink);
+  color: var(--books-on-ink);
+}
+
+/* -- fields -- */
+:global(body):has(.space) input:not([type='checkbox'], [type='radio'], [type='file'], [type='range']),
+:global(body):has(.space) select,
+:global(body):has(.space) textarea {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--books-bg);
+  border: 1px solid var(--books-line);
+  border-radius: 8px;
+  color: var(--books-ink);
+  font: 400 15px/1.3 var(--books-text);
+}
+
+:global(body):has(.space) input[type='number'] {
+  font-variant-numeric: tabular-nums;
+}
+
+:global(body):has(.space) textarea {
+  min-height: 88px;
+}
+
+:global(body):has(.space) input:is([type='checkbox'], [type='radio']) {
+  accent-color: var(--books-ink);
+}
+
+:global(body):has(.space) :global(.form-field),
+:global(body):has(.space) .toolbar label {
+  color: var(--books-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* -- status pills -- */
+:global(body):has(.space) :global(.status-badge) {
+  padding: 2px 8px;
+  background: var(--books-highlight);
+  border: 0;
+  border-radius: 10px;
+  color: var(--books-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:global(body):has(.space) :global(.status-rejected),
+:global(body):has(.space) :global(.status-unpaid) {
+  color: light-dark(#b3261e, #f0857c);
 }

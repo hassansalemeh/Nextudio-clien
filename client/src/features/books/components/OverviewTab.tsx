@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import PageLoader from '../../../shared/components/PageLoader'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { booksGet } from '../api'
+import styles from '../Books.module.css'
 import { isNegative, money, MONEY_TYPE_LABELS } from '../format'
 import type { Overview } from '../types'
 
@@ -15,7 +16,7 @@ function OverviewTab() {
   return (
     <>
       <dl className="dashboard-metrics">
-        <div><dt>The company's own money</dt><dd className={negative(data.company_money)}>{money(data.company_money)}<span>Safe, Whish, banks and cards, without client money</span></dd></div>
+        <div className={styles.kpiMain}><dt>The company's own money</dt><dd className={negative(data.company_money)}>{money(data.company_money)}<span>Safe, Whish, banks and cards, without client money</span></dd></div>
         <div><dt>Client money held</dt><dd className={negative(data.client_money_held)}>{money(data.client_money_held)}<span>For site work, not the company's. Never added to the company's money</span></dd></div>
         <div><dt>Still to collect</dt><dd>{money(data.to_collect)}<span><Link to="/books/to-collect">Invoices to collect</Link></span></dd></div>
       </dl>
@@ -45,7 +46,7 @@ function OverviewTab() {
                   <td data-label="Balance" className={'num ' + (negative(account.balance) ?? '')}>{money(account.balance)}</td>
                 </tr>
               ))}
-              <tr><td></td><td><strong>Total</strong></td><td></td><td className={'num ' + (negative(group.total) ?? '')}><strong>{money(group.total)}</strong></td></tr>
+              <tr className={styles.totalRow}><td></td><td><strong>Total</strong></td><td></td><td className={'num ' + (negative(group.total) ?? '')}><strong>{money(group.total)}</strong></td></tr>
             </tbody>
           </table>
         </div>

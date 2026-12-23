@@ -10,6 +10,7 @@ import { apiPut } from '../../../shared/api/client'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, booksPost } from '../api'
+import styles from '../Books.module.css'
 import { money } from '../format'
 import type { BooksData, ToCollect } from '../types'
 
@@ -81,7 +82,7 @@ function ToCollectTab({ data }: { data: BooksData }) {
   return (
     <>
       <dl className="dashboard-metrics">
-        <div><dt>Still to collect</dt><dd>{money(collect.data.total_to_collect)}<span>Fees and retentions{Number(collect.data.retention_to_collect) > 0 ? ` (retentions ${money(collect.data.retention_to_collect)})` : ''}</span></dd></div>
+        <div className={styles.kpiMain}><dt>Still to collect</dt><dd>{money(collect.data.total_to_collect)}<span>Fees and retentions{Number(collect.data.retention_to_collect) > 0 ? ` (retentions ${money(collect.data.retention_to_collect)})` : ''}</span></dd></div>
         <div><dt>Site-works contracts</dt><dd>{money(collect.data.site_works_to_collect)}<span>Client money for site works, counted apart</span></dd></div>
         <div><dt>Open invoices</dt><dd>{collect.data.invoices.filter((i) => i.open).length + collect.data.open_items.filter((i) => i.open).length}<span>With something left to collect</span></dd></div>
       </dl>

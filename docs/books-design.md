@@ -616,13 +616,68 @@ Four decisions, applied as the admin gave them. As everywhere in this document, 
 - The `ASK` lines of the client map (18.4).
 - The three checks that were already "to look at" (section 14.6, Q-2), and the per-customer amounts.
 
-## 19. Books is a full-screen space (24 Dec 2026)
+## 19. Books is a full-screen space (23 Dec 2026)
 
 Books is no longer a page inside Control. Like Site Accounts, it is a space of its own.
 
 - **Getting there.** The "Books" link is gone from the Money section of the sidebar. A "Books →" button sits in the sidebar footer, above Site Accounts, only for a company with Books on. It opens `/books` with the same circle transition as Site Accounts.
 - **Drawing it.** `App.tsx` returns the Books page on its own, without the sidebar, when the address starts with `/books` (right after the same early return for Site Accounts). The two buttons share one helper, `openSpace(event, to)`.
-- **Inside.** A bar on top with the name "Books", a "← Back to Control" button that closes the space with the circle transition (to the dashboard, as Site Accounts does), and the tabs. Every tab keeps its address, `/books/<tab>`, so refresh and the browser's Back work; the page reads the tab from the address. The pages under the bar keep the app's own look.
-- **On a phone** the tabs are one row that scrolls sideways and stays at the top of the screen; the chosen tab is brought into view, and a new tab starts at its top.
+- **Inside.** The name "Books", a "← Back to Control" button that closes the space with the circle transition (to the dashboard, as Site Accounts does), and the sections. Every section keeps its address, `/books/<tab>`, so refresh and the browser's Back work; the page reads the tab from the address. The first version had these in a bar on top with the app's own look; section 20 replaces that with a left sidebar and the look of the admin's demo.
 - **Unchanged.** The server, every tab, and the changes to the existing Invoices and Estimates pages, which stay in Control. Links from Books to a page of Control (an invoice, for example) leave the space as any link does.
-- **Test.** `run-books-ui-test.cjs`: the button and its place above Site Accounts, no sidebar inside, the address of a tab through refresh and Back, "Back to Control", the phone tabs, and no button for a company with Books off.
+- **Test.** `run-books-ui-test.cjs`: the button and its place above Site Accounts, no sidebar inside, the address of a tab through refresh and Back, "Back to Control", the sections on a phone, and no button for a company with Books off.
+
+## 20. The look of the Books space (23 Dec 2026)
+
+The Books space is restyled to look like the admin's demo. Only the Books space changes: everything is in `client/src/features/books` (`Books.module.css` and the pages), the rest of Control keeps its look, and the printed documents (made on the server) are not touched.
+
+### 20.1 Layout
+
+- **Left sidebar** inside Books, in place of the tabs on top: 230px, sticky, the full height of the screen, scrolling by itself if it is taller. On top "← Back to Control" (same circle transition), then the name "Books", then the sections.
+- **Under 800px** the sidebar becomes a row at the top of the page that wraps onto as many lines as it needs. Nothing is hidden.
+- **Main area** beside it, with the name of the section as its title.
+
+### 20.2 The sections, and the tab behind each
+
+| Section | Address | The tab it was |
+|---|---|---|
+| Dashboard | `/books/dashboard` (also `/books`) | Dashboard |
+| Money in | `/books/money-in` | Money in |
+| Money out | `/books/money-out` | Money out |
+| Transfers | `/books/transfers` | Transfers |
+| Receipts | `/books/vouchers` | Vouchers (receipt vouchers and payment vouchers) |
+| Statements | `/books/statements` | Statements |
+| Projects | `/books/fees` | Fees (fee rate, fees charged and the fee invoice, per project) |
+| Customers | `/books/customers` | Customers |
+| Estimates | `/books/estimates` | new: see below |
+| Invoices | `/books/to-collect` | To collect |
+| Suppliers | `/books/suppliers` | Suppliers |
+| Employees | `/books/employees` | Employees |
+| Partners | `/books/partners` | Partners |
+| Accounts | `/books/accounts` | Accounts |
+| Reports | `/books/reports` | Reports |
+| Month close | `/books/month-close` | Month close |
+| Settings | `/books/settings` | Accounts & categories |
+
+Addresses are unchanged; only the names shown changed. Two things did not fit the 17 names:
+
+- **Overview** has no section of its own. It is kept as a second view of the Dashboard: two pills under the title, "The year" (`/books/dashboard`) and "Today" (`/books/overview`: the balances today and what is waiting). The Dashboard stays the chosen section on both, and `/books` now opens "The year".
+- **Estimates** had no Books tab, because estimates are written in Control (section 19). The section is a plain list of the open estimates, read from the existing estimates module; opening one, or "New estimate", goes to Control's own pages. Nothing of the estimate editor is duplicated.
+
+### 20.3 Colours, type and components
+
+- **Colours** are set once, as variables on the space, with CSS `light-dark()`, so Books follows the computer's light or dark setting: page, panel, sidebar, ink, muted, lines, highlight, locked rows, and one red for negatives. The bars of the dashboard are ink for money in and grey for money out. The values are the admin's and live only in `Books.module.css`.
+- **How the shared pieces follow.** Books pages are built from Control's shared pieces (cards, tables, buttons, fields, dialogs), which read Control's colour variables. Inside the space those variables are pointed at the Books colours, and the sizes are set by rules that all start from the space (`body:has(.space) …`). That form, and not `.space …` alone, is used so that the confirm dialog and the messages, which are drawn outside the space, match it while Books is open. When Books closes, none of it applies.
+- **Type.** Inter for text, Space Grotesk for titles and the big numbers. Both are served by the app itself from the `@fontsource/inter` and `@fontsource/space-grotesk` packages (new client dependencies): no request goes to a font service, and the files are only fetched when Books is opened.
+- **Components.** Cards without a border; KPI tiles in a grid, the main tile of a page inverted (ink background); tables with a line under each row, a bold total row under a 2px ink line, locked rows on their own background, negatives in red; ink buttons, with a secondary (transparent, line border) and a small size; fields on the page background; pills for the sub-filters inside a page (the reports, the two Dashboard views) and for statuses; a 3px grey outline for keyboard focus.
+
+### 20.4 Decisions made without the admin
+
+64. **Text on ink.** The demo's text on an ink background is white. On the dark theme ink is light, so white text would not be readable there: it is the dark page colour instead.
+65. **The red for negatives** is the admin's single value on both themes. On the dark theme it is dim against the dark panels (below the usual contrast for small text). It is one variable (`--books-negative`), easy to change. The two places where it could not be read at all use a lighter red: a negative amount on the inverted tile, and the red status pills on the dark theme.
+66. **Which tile is the main one:** "Now" on the Dashboard, "The company's own money" on Today, "Still to collect" on Invoices.
+67. **Weights:** titles (h1, h2) in Space Grotesk 700, h3 in 500.
+68. **On a phone, tables** keep Control's layout (each row as a small card), with the Books colours.
+
+### 20.5 Test
+
+`run-books-ui-test.cjs` now also checks: the sidebar (230px, sticky, full height, the way back and the name on top, the 17 sections in order); the page title; the colours on the light and the dark setting; cards without a border; the inverted main tile; that the two typefaces load and that the browser asked no other address than the app's; the two views of the Dashboard; the Estimates section; that Control's own font and colours are back once Books is closed; and, under 800px, the sidebar as a wrapping row with every section on the screen (799px is the row, 800px the sidebar).

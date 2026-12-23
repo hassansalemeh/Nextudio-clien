@@ -3,6 +3,7 @@ import CancelWithReasonDialog from '../../../shared/components/CancelWithReasonD
 import EmptyState from '../../../shared/components/EmptyState'
 import { useToast } from '../../../shared/components/Toast'
 import { booksPost } from '../api'
+import styles from '../Books.module.css'
 import { KIND_LABELS, money, rowsFromLines } from '../format'
 import type { BooksData, Entry } from '../types'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
@@ -70,7 +71,7 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
             const dead = entry.reversed_at !== null || entry.reversal_of_id !== null
             return (
               <Fragment key={entry.id}>
-                <tr className={dead ? 'row-cancelled' : undefined}>
+                <tr className={[dead && 'row-cancelled', isLocked(entry.entry_date) && styles.lockedRow].filter(Boolean).join(' ') || undefined}>
                   <td data-label="Date">{entry.entry_date}</td>
                   {showKind && <td data-label="Type">{KIND_LABELS[entry.kind]}</td>}
                   <td data-label="Description">

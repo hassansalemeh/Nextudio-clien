@@ -1,10 +1,12 @@
 // Books (FEAT-08), the screens: zero production connection (see books-harness.cjs).
 //
 // Serves the real built client from the in-memory server and drives it with a real headless browser: logs in as an
-// invented admin, opens every Books tab, records money in, confirms a suggested fee, saves a voucher signed on the
-// two pads, uploads a statement, pays a salary and reads the reports. Fails on any browser error. A company with
+// invented admin, opens every Books section, records money in, confirms a suggested fee, saves a voucher signed on
+// the two pads, uploads a statement, pays a salary and reads the reports. Fails on any browser error. A company with
 // Books switched off must not see the Books button. Books is a full-screen space of its own (like Site Accounts):
-// it opens from a button in the sidebar footer, has no sidebar, keeps one address per tab, and goes back to Control.
+// it opens from a button in the sidebar footer, is drawn without the app's sidebar, has its own sidebar of sections
+// (one address each), its own look (colours light and dark, two typefaces served by the app itself), and goes back
+// to Control, whose look it leaves alone.
 //
 // Usage (from the repo root), after `npm run build` in client/:
 //   node server/tools/test-harness/run-books-ui-test.cjs
@@ -81,16 +83,75 @@ async function main() {
     }
 
     const page = await openPage()
+    // every address the browser asks for: the Books typefaces must come from the app itself
+    const asked = new Set()
+    page.on('request', (request) => asked.add(new URL(request.url()).origin))
     await login(page, A)
 
     const TABS = 'nav[aria-label="Books sections"]'
     await step('Books opens from its own button in the sidebar footer, as a full-screen space without the sidebar', async () => {
       if ((await page.locator('.nav-link:has-text("Books")').count()) !== 0) throw new Error('Books is still a link of the menu')
       await page.click('.sidebar-footer .sidebar-space-link:has-text("Books")')
-      await page.waitForSelector("text=The company's own money")
-      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Overview")`)
+      await page.waitForSelector('h2:has-text("The company\'s money")')
+      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Dashboard")`)
       if ((await page.locator('.app-sidebar').count()) !== 0) throw new Error('the sidebar is still drawn inside Books')
       if (!page.url().endsWith('/books')) throw new Error(`the address is ${page.url()}`)
+    })
+
+    const SECTIONS = ['Dashboard', 'Money in', 'Money out', 'Transfers', 'Receipts', 'Statements', 'Projects', 'Customers', 'Estimates', 'Invoices', 'Suppliers', 'Employees', 'Partners', 'Accounts', 'Reports', 'Month close', 'Settings']
+    await step('Books has its own left sidebar: the way back, the name, then the 17 sections in order', async () => {
+      const labels = await page.locator(`${TABS} a`).allTextContents()
+      if (labels.join('|') !== SECTIONS.join('|')) throw new Error(`the sections are ${labels.join(', ')}`)
+      const bar = await page.locator(TABS).evaluate((nav) => {
+        const side = nav.parentElement
+        const box = side.getBoundingClientRect()
+        const style = getComputedStyle(side)
+        return { tag: side.tagName, left: box.left, width: box.width, height: box.height, screen: window.innerHeight, position: style.position, line: style.borderRightWidth, first: side.children[0].textContent.trim(), second: side.children[1].textContent.trim() }
+      })
+      if (bar.tag !== 'ASIDE' || bar.left !== 0 || bar.width !== 230 || bar.height !== bar.screen || bar.position !== 'sticky' || bar.line !== '1px') throw new Error(`the sidebar: ${JSON.stringify(bar)}`)
+      if (!bar.first.includes('Back to Control') || bar.second !== 'Books') throw new Error(`the top of the sidebar: ${bar.first} / ${bar.second}`)
+      if ((await page.locator('main h1').textContent()) !== 'Dashboard') throw new Error('the page has no title')
+    })
+
+    const look = () => page.evaluate(() => {
+      const css = (selector, property) => getComputedStyle(document.querySelector(selector))[property]
+      return {
+        page: css('main', 'backgroundColor'), side: css('aside', 'backgroundColor'), card: css('main .card', 'backgroundColor'), cardBorder: css('main .card', 'borderTopWidth'), cardRadius: css('main .card', 'borderTopLeftRadius'),
+        chosen: css('aside a[aria-current="page"]', 'backgroundColor'), chosenText: css('aside a[aria-current="page"]', 'color'), text: css('main', 'fontFamily'), size: css('main', 'fontSize'), title: css('main h1', 'fontFamily'),
+        tile: css('main .dashboard-metrics > div', 'backgroundColor'),
+      }
+    })
+    await step('the Books look: its colours, cards without a border, and its two typefaces served by the app itself', async () => {
+      await page.evaluate(() => document.fonts.ready)
+      const light = await look()
+      const want = { page: 'rgb(244, 244, 244)', side: 'rgb(255, 255, 255)', card: 'rgb(255, 255, 255)', cardBorder: '0px', cardRadius: '12px', chosen: 'rgb(17, 17, 17)', chosenText: 'rgb(255, 255, 255)', size: '15px', tile: 'rgb(255, 255, 255)' }
+      for (const [key, value] of Object.entries(want)) if (light[key] !== value) throw new Error(`${key} is ${light[key]}, not ${value}`)
+      if (!light.text.startsWith('Inter') || !light.title.includes('Space Grotesk')) throw new Error(`the typefaces are ${light.text} / ${light.title}`)
+      const loaded = await page.evaluate(() => [document.fonts.check('400 15px Inter'), document.fonts.check('700 30px "Space Grotesk"')])
+      if (!loaded.every(Boolean)) throw new Error(`the typefaces did not load: ${loaded}`)
+      const outside = [...asked].filter((origin) => origin !== new URL(h.baseUrl).origin)
+      if (outside.length > 0) throw new Error(`the page asked ${outside.join(', ')}`)
+      // the main tile of the page is inverted
+      const main = await page.locator('main .dashboard-metrics > div', { hasText: 'Now' }).first().evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color])
+      if (main[0] !== 'rgb(17, 17, 17)' || main[1] !== 'rgb(255, 255, 255)') throw new Error(`the main tile is ${main}`)
+    })
+
+    await step('with the computer set to dark, Books is dark', async () => {
+      await page.emulateMedia({ colorScheme: 'dark' })
+      const dark = await look()
+      await page.emulateMedia({ colorScheme: 'light' })
+      const want = { page: 'rgb(18, 18, 18)', side: 'rgb(24, 24, 24)', card: 'rgb(28, 28, 28)', chosen: 'rgb(237, 237, 237)', chosenText: 'rgb(18, 18, 18)' }
+      for (const [key, value] of Object.entries(want)) if (dark[key] !== value) throw new Error(`${key} is ${dark[key]}, not ${value}`)
+    })
+
+    await step('the Dashboard has two views, the year and today, and stays the chosen section on both', async () => {
+      await page.click('main a:has-text("Today")')
+      await page.waitForSelector("text=The company's own money")
+      if (!page.url().endsWith('/books/overview')) throw new Error(`the address is ${page.url()}`)
+      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Dashboard")`)
+      await page.click('main a:has-text("The year")')
+      await page.waitForSelector('h2:has-text("The company\'s money")')
+      if (!page.url().endsWith('/books/dashboard')) throw new Error(`the address is ${page.url()}`)
     })
 
     await step('each tab keeps its address through a refresh and the browser\'s Back, and "Back to Control" closes the space', async () => {
@@ -106,6 +167,11 @@ async function main() {
       await page.click('button:has-text("Back to Control")')
       await page.waitForSelector('.app-sidebar .sidebar-nav')
       if (!page.url().endsWith('/dashboard')) throw new Error(`Back to Control went to ${page.url()}`)
+    })
+
+    await step('Control keeps its own look once Books is closed', async () => {
+      const control = await page.evaluate(() => ({ font: getComputedStyle(document.body).fontFamily, accent: getComputedStyle(document.documentElement).getPropertyValue('--color-accent').trim(), body: getComputedStyle(document.body).getPropertyValue('--color-accent').trim() }))
+      if (control.font.includes('Inter') || control.accent !== '#315f57' || control.body !== '#315f57') throw new Error(`Control now looks like ${JSON.stringify(control)}`)
     })
 
     await step('money in: the form shows the posting before saving, then records it', async () => {
@@ -371,7 +437,7 @@ async function main() {
       await page.waitForSelector('[data-document="account-statement"]')
     })
 
-    for (const [tab, text] of [['overview', 'Client money held'], ['money-out', 'Record money out'], ['transfers', 'Transfer between accounts'], ['to-collect', 'Still to collect'], ['customers', 'Only with something still to pay'], ['suppliers', 'Add a supplier'], ['partners', 'Combined statement'], ['settings', 'Chart of accounts'], ['month-close', 'Start date']]) {
+    for (const [tab, text] of [['overview', 'Client money held'], ['estimates', 'Estimates are written in Control'], ['money-out', 'Record money out'], ['transfers', 'Transfer between accounts'], ['to-collect', 'Still to collect'], ['customers', 'Only with something still to pay'], ['suppliers', 'Add a supplier'], ['partners', 'Combined statement'], ['settings', 'Chart of accounts'], ['month-close', 'Start date']]) {
       await step(`the ${tab} tab opens`, async () => {
         await page.goto(`${h.baseUrl}/books/${tab}`)
         await page.waitForSelector(`text=${text}`, { timeout: 15000 })
@@ -392,33 +458,33 @@ async function main() {
       await page.waitForSelector(`[data-lock-log] td:has-text("Reopened ${pastMonth(1).month}")`)
     })
 
-    await step('on a phone the tabs are one row that scrolls sideways, stays on screen, and reaches every tab', async () => {
+    await step('under 800px the sidebar is a wrapping row at the top: nothing hidden, nothing off the screen, every section reached', async () => {
       await page.setViewportSize({ width: 390, height: 780 })
       await page.goto(`${h.baseUrl}/books/settings`)
       const nav = page.locator(TABS)
-      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Accounts & categories")`)
+      await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Settings")`)
       await page.waitForSelector('text=Example bank')
-      const shape = await nav.evaluate((el) => ({ rows: new Set([...el.children].map((a) => a.offsetTop)).size, scrolls: el.scrollWidth > el.clientWidth, position: getComputedStyle(el).position }))
-      if (shape.rows !== 1 || !shape.scrolls || shape.position !== 'sticky') throw new Error(`the tabs on a phone: ${JSON.stringify(shape)}`)
-      const inView = async () => {
-        const box = await page.locator(`${TABS} a[aria-current="page"]`).boundingBox()
-        return box !== null && box.x >= 0 && box.x + box.width <= 390
-      }
-      if (!(await inView())) throw new Error('the chosen tab is not brought into view')
-      // far down a long page the tabs are still at the top of the screen
-      const scrolled = await nav.evaluate((el) => {
-        el.parentElement.scrollTo(0, 500)
-        return el.parentElement.scrollTop
+      const shape = await nav.evaluate((el) => {
+        const side = el.parentElement
+        const links = [...el.children].map((a) => a.getBoundingClientRect())
+        return {
+          count: links.length, rows: new Set(links.map((box) => Math.round(box.top))).size, inside: links.every((box) => box.width > 0 && box.left >= 0 && box.right <= window.innerWidth),
+          position: getComputedStyle(side).position, top: side.getBoundingClientRect().top, wide: side.getBoundingClientRect().width === window.innerWidth, sideways: document.querySelector('main').parentElement.scrollWidth > window.innerWidth,
+          above: side.getBoundingClientRect().bottom <= document.querySelector('main').getBoundingClientRect().top + 1,
+        }
       })
-      const top = (await nav.boundingBox()).y
-      if (scrolled < 100 || Math.abs(top) > 2) throw new Error(`after scrolling ${scrolled}px the tabs are at ${top}px`)
-      await page.click(`${TABS} a:has-text("Overview")`)
-      await page.waitForSelector("text=The company's own money")
+      if (shape.count !== 17 || shape.rows < 2 || !shape.inside || shape.position !== 'static' || shape.top !== 0 || !shape.wide || shape.sideways || !shape.above) throw new Error(`the sidebar on a phone: ${JSON.stringify(shape)}`)
+      await page.click(`${TABS} a:has-text("Dashboard")`)
+      await page.waitForSelector('h2:has-text("The company\'s money")')
       await page.click(`${TABS} a:has-text("Month close")`)
       await page.waitForSelector(`${TABS} a[aria-current="page"]:has-text("Month close")`)
       await page.waitForSelector('[data-lock-log]')
-      if (!(await inView())) throw new Error('the last tab is not in view after it was chosen')
-      if (!(await page.locator('button:has-text("Back")').isVisible())) throw new Error('no Back button on a phone')
+      if (!(await page.locator('button:has-text("Back to Control")').isVisible())) throw new Error('no way back on a phone')
+      // 799px is still the row, 800px is the sidebar again
+      await page.setViewportSize({ width: 799, height: 780 })
+      if ((await nav.evaluate((el) => getComputedStyle(el.parentElement).position)) !== 'static') throw new Error('at 799px the sidebar is not a row')
+      await page.setViewportSize({ width: 800, height: 780 })
+      if ((await nav.evaluate((el) => getComputedStyle(el.parentElement).position)) !== 'sticky') throw new Error('at 800px the sidebar is not at the side')
       await page.setViewportSize({ width: 1280, height: 900 })
     })
 

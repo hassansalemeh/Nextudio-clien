@@ -5,6 +5,7 @@ import { useToast } from '../../../shared/components/Toast'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { booksGet, booksPost } from '../api'
+import styles from '../Books.module.css'
 import { money } from '../format'
 import type { BooksData, Entry, PaymentToPost } from '../types'
 import EntriesTable from './EntriesTable'
@@ -83,7 +84,7 @@ function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksDat
             <thead><tr><th>Date</th><th>Project</th><th>Reason</th><th className="num">Amount</th><th></th></tr></thead>
             <tbody>
               {(toPost.data ?? []).map((payment) => (
-                <tr key={payment.id}>
+                <tr key={payment.id} className={payment.locked ? styles.lockedRow : undefined}>
                   <td data-label="Date">{payment.payment_date}</td>
                   <td data-label="Project">{payment.project_name}<div className="stat-note">{payment.client_name}</div></td>
                   <td data-label="Reason">{payment.reason}{payment.invoice_number && <div className="stat-note">Invoice {payment.invoice_number}</div>}</td>

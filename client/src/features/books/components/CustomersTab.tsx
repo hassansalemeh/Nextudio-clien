@@ -81,7 +81,7 @@ function CustomersTab() {
                 </td>
               </tr>
             ))}
-            <tr><td></td><td><strong>Total ({rows.length})</strong></td><td></td><td className="num"><strong>{money(String(total((row) => row.invoiced)))}</strong></td><td className="num"><strong>{money(String(total((row) => row.paid)))}</strong></td><td className="num"><strong>{money(String(total((row) => row.to_pay)))}</strong></td><td></td></tr>
+            <tr className={styles.totalRow}><td></td><td><strong>Total ({rows.length})</strong></td><td></td><td className="num"><strong>{money(String(total((row) => row.invoiced)))}</strong></td><td className="num"><strong>{money(String(total((row) => row.paid)))}</strong></td><td className="num"><strong>{money(String(total((row) => row.to_pay)))}</strong></td><td></td></tr>
           </tbody>
         </table>
       )}

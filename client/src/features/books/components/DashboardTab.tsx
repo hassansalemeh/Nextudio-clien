@@ -62,16 +62,16 @@ function DashboardTab({ data }: { data: BooksData }) {
       </div>
       {waiting ? <p className="empty-state">Choose the project.</p> : board.loading && !d ? <PageLoader label="Loading the dashboard..." /> : !d ? <p className="error-message">{board.error}</p> : (
         <>
-          <div className="card">
+          <section className={styles.kpiSection}>
             <h2>{scope === 'company' ? "The company's money" : scope === 'projects' ? 'Client money held for all projects' : 'Client money held for this project'}, {d.from} to {d.to}</h2>
             <dl className="dashboard-metrics">
               <div><dt>Opening</dt><dd className={negative(d.opening)}>{money(d.opening)}<span>On {d.from}</span></dd></div>
               <div><dt>Money in</dt><dd>{money(d.money_in)}<span>Since the opening</span></dd></div>
               <div><dt>Money out</dt><dd>{money(d.money_out)}<span>Since the opening</span></dd></div>
-              <div><dt>Now</dt><dd className={negative(d.now)}>{money(d.now)}<span>On {d.to}</span></dd></div>
+              <div className={styles.kpiMain}><dt>Now</dt><dd className={negative(d.now)}>{money(d.now)}<span>On {d.to}</span></dd></div>
             </dl>
             {scope === 'company' && <p className="stat-note">Money in is what came into the company's own accounts, plus the fees charged on site costs. Transfers between accounts and earned fees moved are neither money in nor money out. Income and costs are just below.</p>}
-          </div>
+          </section>
 
           {d.client_money && (
             <div className="card">
@@ -83,7 +83,7 @@ function DashboardTab({ data }: { data: BooksData }) {
                   <tr><td>&minus; Paid out for the site</td><td className="num">{money(d.client_money.paid_out)}</td></tr>
                   <tr><td>&minus; Moved to the company (fees, payments to the company)</td><td className="num">{money(d.client_money.moved_to_company)}</td></tr>
                   <tr><td>+ Put back</td><td className="num">{money(d.client_money.put_back)}</td></tr>
-                  <tr><td><strong>= Today</strong></td><td className={'num ' + (negative(d.client_money.today) ?? '')}><strong>{money(d.client_money.today)}</strong></td></tr>
+                  <tr className={styles.totalRow}><td><strong>= Today</strong></td><td className={'num ' + (negative(d.client_money.today) ?? '')}><strong>{money(d.client_money.today)}</strong></td></tr>
                 </tbody>
               </table>
               <p className="stat-note">Client money is never added to the company's own money: it has its own figures here.</p>
@@ -91,7 +91,7 @@ function DashboardTab({ data }: { data: BooksData }) {
           )}
 
           {d.glance && (
-            <div className="card">
+            <section className={styles.kpiSection}>
               <h2>{d.year} at a glance</h2>
               <dl className="dashboard-metrics">
                 <div><dt>Income</dt><dd>{money(d.glance.income)}<span>Fees and other income</span></dd></div>
@@ -99,7 +99,7 @@ function DashboardTab({ data }: { data: BooksData }) {
                 <div><dt>Result after partners</dt><dd className={negative(d.glance.result_after_partners)}>{money(d.glance.result_after_partners)}<span>{money(d.glance.result_before_partners)} before, {money(d.glance.paid_to_partners)} paid to partners</span></dd></div>
                 <div><dt>Still to collect</dt><dd>{money(d.glance.to_collect)}<span>Open invoices</span></dd></div>
               </dl>
-            </div>
+            </section>
           )}
 
           <div className="card">
