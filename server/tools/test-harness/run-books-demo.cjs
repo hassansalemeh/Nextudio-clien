@@ -5,13 +5,16 @@
 // until Ctrl+C. Everything is gone when it stops: nothing is written to disk, and nothing here reads server/.env or
 // opens a real database connection.
 //
-// What still waits for the admin's answer (a line of the project map that says ASK or PENDING, two invoices that
-// share a number) is loaded here so that it can be looked at, and listed when the script starts. The real import
-// refuses to run with any of it.
+// What still waits for the admin's answer (a line of the project map or of the client map that says ASK or
+// PENDING, two invoices that share a number without a decision, a project on the cards of two customers) is loaded
+// here so that it can be looked at, and listed when the script starts. The real import refuses to run with any of
+// it.
 //
 // The admin's files are read from a folder OUTSIDE the repository (by default "books-import" next to the repo
 // folder) and are never copied anywhere. The project map (project-map.csv) is used for every name it has settled;
-// names it has not settled yet go to one stand-in project called "Unmapped", in memory only.
+// names it has not settled yet go to one stand-in project called "Unmapped", in memory only. When they are in the
+// folder, the client map (client-map.csv), the admin's decisions on shared invoice numbers (invoice-numbers.csv) and
+// the workbook ("...final.xlsx", for the project types) are used too.
 //
 // Usage (from the repo root):
 //   node server/tools/test-harness/run-books-demo.cjs [--files <folder>] [--export <file.xlsx>]
@@ -73,12 +76,18 @@ async function main() {
   if (!args['--export'] && exports.length !== 1) throw new Error(`Expected one "...export....xlsx" file in ${folder}, found ${exports.length}: name it with --export`)
   const exportFile = path.resolve(args['--export'] ?? path.join(folder, exports[0]))
   const mapFile = path.resolve(args['--project-map'] ?? path.join(folder, 'project-map.csv'))
+  const clientMapFile = path.join(folder, 'client-map.csv')
+  const numbersFile = path.join(folder, 'invoice-numbers.csv')
+  const workbooks = fs.readdirSync(folder).filter((name) => /\.xlsx$/i.test(name) && !/export/i.test(name) && !name.startsWith('~$'))
+  const workbookFile = workbooks.length === 1 ? path.join(folder, workbooks[0]) : null
   for (const file of [folder, exportFile, mapFile]) if (inside(REPO_ROOT, file)) throw new Error(`${file} is inside the repository: the admin's files must stay outside it`)
 
   const h = await startBooksHarness('books-demo', { port: PORT })
   const { runImport } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'run.js'))
   const { readWorkbook, parseExport } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'workbook.js'))
   const { parseProjectMap } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'projectMap.js'))
+  const { parseClientMap } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'clientMap.js'))
+  const { parseInvoiceNumbers } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'invoices.js'))
 
   const company = await h.seedCompany('Demo company')
   const book = await readWorkbook(exportFile)
@@ -89,9 +98,12 @@ async function main() {
   }
   const hasMap = fs.existsSync(mapFile)
   const projectMap = hasMap ? parseProjectMap(fs.readFileSync(mapFile, 'utf8')) : { rows: [], problems: [] }
+  const clientMap = fs.existsSync(clientMapFile) ? parseClientMap(fs.readFileSync(clientMapFile, 'utf8')) : undefined
+  const invoiceNumbers = fs.existsSync(numbersFile) ? parseInvoiceNumbers(fs.readFileSync(numbersFile, 'utf8')) : undefined
+  const workbook = workbookFile ? await readWorkbook(workbookFile) : undefined
   const lockedThrough = args['--locked-through'] ?? lockDate(book)
   h.log(`loading the export into the in-memory database (locked through ${lockedThrough})...`)
-  const result = await runImport(book, { organizationId: company.orgId, lockedThrough, label: 'demo', apply: true, createMissingProjects: true, projectMap, unmappedProject: UNMAPPED, allowPending: true })
+  const result = await runImport(book, { organizationId: company.orgId, lockedThrough, label: 'demo', apply: true, createMissingProjects: true, projectMap, clientMap, invoiceNumbers, workbook, unmappedProject: UNMAPPED, allowPending: true })
 
   for (const check of result.checks) if (!check.ok) h.log(`${check.required ? 'FAIL' : 'look'}: ${check.check}: ${check.workbook} / ${check.books}`)
   if (!result.applied) {
@@ -104,12 +116,14 @@ async function main() {
   console.log('')
   console.log(`Loaded ${counts.entries} entries on ${counts.accounts} accounts, ${counts.invoices ?? 0} invoices, ${counts.customers ?? 0} customers, ${counts.projects_added} projects. Every required check passed.`)
   // what still waits for the admin: loaded here so that it can be looked at, refused by the real import
-  const pending = [...projectMap.problems, ...result.notes.filter((note) => note.startsWith('PENDING'))]
+  const pending = [...projectMap.problems, ...(clientMap ? clientMap.problems : []), ...(invoiceNumbers ? invoiceNumbers.problems : []), ...result.notes.filter((note) => note.startsWith('PENDING'))]
   if (pending.length > 0) {
     console.log(`\nStill waiting for the admin (${pending.length}). The real import refuses to run until these are settled:`)
     for (const item of pending) console.log(`  - ${item}`)
     console.log('')
   }
+  for (const note of result.notes.filter((entry) => /admin's decision|project types|without a type|still have no type/.test(entry))) console.log(`  note: ${note}`)
+  if (!clientMap) console.log(`No client map at ${clientMapFile}: clients were matched by exact name only.`)
   if (!hasMap) console.log(`No project map at ${mapFile}: every project name went to "${UNMAPPED}".`)
   else if (projectMap.problems.length > 0) console.log(`The project map still has ${projectMap.problems.length} open line(s): ${unmapped.rows[0].lines} entries are on the stand-in project "${UNMAPPED}" for now.`)
   else if (unmapped.rows[0].lines > 0) console.log(`${unmapped.rows[0].lines} entries name a project the map does not have: they are on the stand-in project "${UNMAPPED}".`)

@@ -322,6 +322,26 @@ async function main() {
       if (!totals.includes('$22.00') || !totals.includes('$222.00')) throw new Error(`the totals do not show the VAT and the total: ${totals.slice(0, 200)}`)
     })
 
+    // (the printed invoice is a PDF made from the document data: run-books-decisions-test checks it never has the previous number)
+    await step('an invoice is found by its previous number, on the Invoices list and in Books, and its page shows it', async () => {
+      const client = (await h.db.query("select id from clients where name = 'Example Client One' and organization_id = $1", [A.orgId])).rows[0]
+      await h.seedInvoice(A.orgId, String(client.id), null, 'EX_INV_30_007', 120)
+      const renumbered = await h.seedInvoice(A.orgId, String(client.id), null, 'EX_INV_30_008', 80)
+      await h.db.query("update invoices set previous_number = 'EX-OLD-0007' where id = $1", [renumbered])
+      await page.goto(`${h.baseUrl}/invoices`)
+      await page.waitForSelector('text=EX_INV_30_007', { timeout: 15000 })
+      await page.fill('input[aria-label="Search the invoices"]', 'old-0007')
+      await page.waitForFunction(() => document.querySelectorAll('table.data-table tbody tr').length === 1, null, { timeout: 10000 })
+      const row = (await page.locator('table.data-table tbody tr').innerText()).replace(/\s+/g, ' ')
+      if (!row.includes('EX_INV_30_008') || !row.includes('Previous number: EX-OLD-0007')) throw new Error(`the search by previous number found: ${row.slice(0, 160)}`)
+      await page.goto(`${h.baseUrl}/books/to-collect`)
+      await page.waitForSelector('text=EX_INV_30_007', { timeout: 15000 })
+      await page.fill('input[aria-label="Search the invoices"]', 'OLD-0007')
+      await page.waitForFunction(() => !document.body.innerText.includes('EX_INV_30_007') && document.body.innerText.includes('Previous number: EX-OLD-0007'), null, { timeout: 10000 })
+      await page.goto(`${h.baseUrl}/invoices/${renumbered}`)
+      await page.waitForSelector('text=Previous number:', { timeout: 15000 })
+    })
+
     await step('the accounts tab shows opening, in, out and closing, and one statement', async () => {
       await page.goto(`${h.baseUrl}/books/accounts`)
       await page.waitForSelector('[data-document="account-balances"] th:has-text("Closing")')

@@ -20,7 +20,7 @@ export const mapKey = (value: string) => value.trim().replace(/\s+/g, ' ').toLow
 const waitsFor = (row: ProjectMapRow) => /\b(ASK|PENDING)\b/.exec(row.note)?.[1]
 
 // a small CSV reader: commas, quotes ("" inside quotes), line breaks inside quotes
-function csvRecords(text: string): string[][] {
+export function csvRecords(text: string): string[][] {
   const records: string[][] = []
   let record: string[] = []
   let field = ''

@@ -27,10 +27,10 @@ type Row = { number: number; text: (column: string) => string; cents: (column: s
 
 // The rows under the heading row that holds every wanted column. A heading matches a wanted column when it starts
 // with it ("closing" finds "closing Dec 18 ..."), so a date inside a heading can change without a code change.
-function table(sheets: Sheets, name: string, columns: string[], problems: string[], optional: string[] = []): Row[] {
+function table(sheets: Sheets, name: string, columns: string[], problems: string[], optional: string[] = [], book = 'the export'): Row[] {
   const sheet = sheets.find((entry) => entry.sheet === name)
   if (!sheet) {
-    problems.push(`the export has no sheet "${name}"`)
+    problems.push(`${book} has no sheet "${name}"`)
     return []
   }
   const find = (header: string[], column: string) => {
@@ -105,6 +105,14 @@ export type ExportData = {
   invoices: { row: number; number: string; waveNo: string; kind: 'normal' | 'retention' | 'site_works'; date: string; client: string; project: string; total: number; paid: number; writtenOff: number; open: number; note: string }[]
   waveInvoices: { number: string; waveNo: string; date: string; due: string; billTo: string; email: string; subject: string; subtotal: number; discount: number; vat: number; total: number; notes: string }[]
   waveLines: { number: string; waveNo: string; line: number; service: string; description: string; quantity: number; price: number; cents: number; vat: boolean }[]
+}
+
+// The "Projects overview" sheet of the admin's workbook (not the export): the type each project has there. Only the
+// two columns "Project" and "Type" are read.
+export function parseProjectOverview(sheets: Sheets): { rows: { row: number; project: string; type: string }[]; problems: string[] } {
+  const problems: string[] = []
+  const rows = table(sheets, 'Projects overview', ['project', 'type'], problems, [], 'the workbook').map((row) => ({ row: row.number, project: row.text('project'), type: row.text('type') }))
+  return { rows: rows.filter((row) => row.project !== ''), problems }
 }
 
 const INVOICE_KINDS = [

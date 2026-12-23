@@ -18,6 +18,7 @@ function InvoicesPage() {
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [find, setFind] = useState('')
 
   useEffect(() => {
     fetchInvoices()
@@ -25,6 +26,10 @@ function InvoicesPage() {
       .catch((err) => setError(getErrorMessage(err, 'Could not load invoices.')))
       .finally(() => setLoading(false))
   }, [])
+
+  // found by its number, the number it had before, its client or its project
+  const wanted = find.trim().toLowerCase()
+  const shown = wanted === '' ? invoices : invoices.filter((invoice) => [invoice.invoice_number, invoice.previous_number, invoice.client_name, invoice.project_name].some((value) => (value ?? '').toLowerCase().includes(wanted)))
 
   return (
     <>
@@ -47,6 +52,14 @@ function InvoicesPage() {
             onAction={() => navigate('/invoices/new')}
           />
         ) : (
+          <>
+          <p>
+            <label>
+              Search{' '}
+              <input type="search" value={find} placeholder="Number, previous number, client or project" aria-label="Search the invoices" onChange={(event) => setFind(event.target.value)} />
+            </label>
+          </p>
+          {shown.length === 0 && <p className="empty-state">No invoice matches this search.</p>}
           <table className="data-table">
             <thead>
               <tr>
@@ -61,10 +74,11 @@ function InvoicesPage() {
               </tr>
             </thead>
             <tbody>
-              {invoices.map((invoice) => (
+              {shown.map((invoice) => (
                 <tr key={invoice.id} className="clickable-row" onClick={() => navigate(`/invoices/${invoice.id}`)}>
                   <td data-label="Invoice">
                     <Link to={`/invoices/${invoice.id}`} onClick={(event) => event.stopPropagation()}>{invoice.invoice_number}</Link>
+                    {invoice.previous_number && <div className="stat-note">Previous number: {invoice.previous_number}</div>}
                   </td>
                   <td data-label="Type">
                     <span className={`status-badge ${invoice.invoice_type === 'client_funds' ? 'status-draft' : 'status-approved'}`}>
@@ -83,6 +97,7 @@ function InvoicesPage() {
               ))}
             </tbody>
           </table>
+          </>
         )}
       </div>
     </>

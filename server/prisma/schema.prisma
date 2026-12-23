@@ -371,6 +371,7 @@ model invoices {
   is_retention                                           Boolean                 @default(false)
   paid_before                                            Decimal                 @default(0) @db.Decimal(14, 2)
   written_off                                            Decimal                 @default(0) @db.Decimal(14, 2)
+  previous_number                                        String?
   contract_terms                                         String?
   client_representative_name                             String?
   client_representative_title                            String?

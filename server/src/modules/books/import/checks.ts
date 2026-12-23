@@ -81,8 +81,9 @@ export async function computeChecks(db: Db, organizationId: string, plan: Plan, 
   return rows
 }
 
-// The customers of the export: each one is a client of the app with its code. The amounts per customer are shown
-// to look at: the export works them out from its own invoices list, by the name each invoice was billed to.
+// The customers of the export: each one is a client of the app with its code. A customer is found by its code (the
+// app may spell the client's name differently), else by its name. The amounts per customer are shown to look at:
+// the export works them out from its own invoices list, by the name each invoice was billed to.
 export async function customerChecks(db: Db, organizationId: string, data: ExportData, invoiceNumbers: string[]): Promise<CheckRow[]> {
   if (!data.customers) return []
   const org = BigInt(organizationId)
@@ -94,12 +95,15 @@ export async function customerChecks(db: Db, organizationId: string, data: Expor
     WHERE c.organization_id = ${org}
     GROUP BY c.id, c.name, d.code`
   const wanted = data.customers.filter((row) => row.name !== '' && row.code !== '')
-  const codeOf = new Map(rows.map((row) => [key(row.name), row.code ?? '']))
-  const wrongCode = wanted.filter((row) => codeOf.get(key(row.name)) !== row.code).map((row) => `Customers row ${row.row}: ${codeOf.has(key(row.name)) ? 'the app has another code for this client' : 'not a client of the app'}`)
+  const byCode = new Map(rows.filter((row) => row.code).map((row) => [row.code as string, row]))
+  const byName = new Map(rows.map((row) => [key(row.name), row]))
+  const wrongCode = wanted.filter((row) => !byCode.has(row.code)).map((row) => `Customers row ${row.row}: ${byName.has(key(row.name)) ? 'the app has another code for this client' : 'no client of the app has this code'}`)
   const named = data.customers.filter((row) => row.name !== '')
+  const clientOf = (row: (typeof named)[number]) => (row.code !== '' ? byCode.get(row.code) : undefined) ?? byName.get(key(row.name))
+  const figures = (figure: 'invoiced' | 'open') => new Map(named.map((row) => [key(row.name), cents(clientOf(row)?.[figure] ?? 0)]))
   return [
     { check: 'customers with their code', workbook: `${wanted.length} agree`, books: `${wanted.length - wrongCode.length} agree`, ok: wrongCode.length === 0, required: true, differences: wrongCode },
-    listCheck('invoiced per customer', false, named.map((row) => ({ name: row.name, cents: row.invoiced })), new Map(rows.map((row) => [key(row.name), cents(row.invoiced ?? 0)]))),
-    listCheck('still to pay per customer', false, named.map((row) => ({ name: row.name, cents: row.open })), new Map(rows.map((row) => [key(row.name), cents(row.open ?? 0)]))),
+    listCheck('invoiced per customer', false, named.map((row) => ({ name: row.name, cents: row.invoiced })), figures('invoiced')),
+    listCheck('still to pay per customer', false, named.map((row) => ({ name: row.name, cents: row.open })), figures('open')),
   ]
 }

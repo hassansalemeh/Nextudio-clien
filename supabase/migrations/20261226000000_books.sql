@@ -35,6 +35,10 @@ alter table invoices
     add column is_retention boolean not null default false,
     add column paid_before  numeric(14,2) not null default 0 check (paid_before >= 0),
     add column written_off  numeric(14,2) not null default 0 check (written_off >= 0);
+-- The number an invoice had before it was given its present one (two invoices once shared a number, and one of
+-- them got the next free number). Kept so the invoice is still found by the number its client knows; it is shown
+-- on the invoice page and never printed on the invoice.
+alter table invoices add column previous_number text;
 alter table estimates drop constraint if exists estimates_status_check;
 alter table estimates add constraint estimates_status_check check (status in ('draft', 'pending', 'accepted', 'approved', 'rejected'));
 

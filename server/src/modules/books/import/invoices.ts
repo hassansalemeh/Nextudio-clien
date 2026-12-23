@@ -1,6 +1,7 @@
 import { Prisma } from '../../../generated/prisma/client'
 import { dateInput } from '../books.shared'
 import type { CheckRow } from './checks'
+import { csvRecords } from './projectMap'
 import { type ExportData, key, usd } from './workbook'
 
 // The invoices of the export, loaded into the app's own invoices table (never a second table):
@@ -9,12 +10,89 @@ import { type ExportData, key, usd } from './workbook'
 // Nothing is posted: the money of these invoices is already in the imported ledger. What was paid is kept on the
 // invoice as "paid before the app", so open = total - paid before - written off, exactly the export's own figure.
 // An invoice whose number the company already has is left as it is.
+//
+// Two invoices of the export under one number: the import never chooses by itself which one keeps it. The admin's
+// decision comes from the invoice numbers file (see parseInvoiceNumbers); the invoice that does not keep the number
+// gets the next free number of the same series, worked out when the import runs, and keeps its previous number.
 
 type Tx = Prisma.TransactionClient
 type ExportInvoice = ExportData['invoices'][number]
 
 const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
 const round2 = (value: number) => (Math.sign(value) * Math.round(Math.abs(value) * 100 + 1e-7)) / 100
+
+// The invoice numbers file: a CSV kept with the admin's files, OUTSIDE the repository.
+// Columns: invoice_no, wave_no, action, previous_number, note
+// - invoice_no and wave_no name one invoice of the export's "Invoices" sheet (its "no" and "Wave no" columns).
+// - action: keep (this invoice keeps the number) or renumber (it gets the next free number of the series).
+// - previous_number: what a renumbered invoice keeps as its previous number (the shared number when left empty).
+export type InvoiceNumberRow = { line: number; number: string; waveNo: string; action: string; previous: string; note: string }
+export type InvoiceNumberDecisions = { rows: InvoiceNumberRow[]; problems: string[] }
+
+const NUMBER_COLUMNS = ['invoice_no', 'wave_no', 'action', 'previous_number', 'note']
+
+export function parseInvoiceNumbers(text: string): InvoiceNumberDecisions {
+  const records = csvRecords(text)
+  const head = (records[0] ?? []).map((cell) => cell.trim().toLowerCase())
+  const missing = NUMBER_COLUMNS.filter((column) => !head.includes(column))
+  if (missing.length > 0) return { rows: [], problems: [`the invoice numbers file needs the columns ${NUMBER_COLUMNS.join(', ')} (missing: ${missing.join(', ')})`] }
+  const cell = (cells: string[], column: string) => (cells[head.indexOf(column)] ?? '').trim()
+  const rows = records.slice(1).map((cells, index) => ({ line: index + 2, number: cell(cells, 'invoice_no'), waveNo: cell(cells, 'wave_no'), action: cell(cells, 'action').toLowerCase(), previous: cell(cells, 'previous_number'), note: cell(cells, 'note') }))
+  const problems: string[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const label = `invoice numbers line ${row.line} ("${row.number}")`
+    const waiting = /\b(ASK|PENDING)\b/.exec(row.note)?.[1]
+    if (waiting) problems.push(`${label} still says ${waiting}: it waits for the admin's answer (then clear the note)`)
+    else if (row.number === '') problems.push(`${label} has no invoice number`)
+    else if (row.action !== 'keep' && row.action !== 'renumber') problems.push(`${label}: the action must be keep or renumber`)
+    if (seen.has(`${key(row.number)}|${key(row.waveNo)}`)) problems.push(`${label}: this invoice is on two lines`)
+    seen.add(`${key(row.number)}|${key(row.waveNo)}`)
+  }
+  return { rows, problems }
+}
+
+// The next free number after the highest one of the same series (the number without the counter at its end),
+// with as many digits. `taken` holds the numbers already used, lower-cased. null when the number has no counter.
+export function nextFreeNumber(number: string, taken: Set<string>): string | null {
+  const match = /^(.*?)(\d+)$/.exec(number.trim())
+  if (!match) return null
+  const [, prefix, digits] = match
+  let highest = 0
+  for (const used of taken) {
+    if (!used.startsWith(prefix.toLowerCase())) continue
+    const counter = used.slice(prefix.length)
+    if (/^\d+$/.test(counter)) highest = Math.max(highest, Number(counter))
+  }
+  return `${prefix}${String(highest + 1).padStart(digits.length, '0')}`
+}
+
+// The indexes of the invoices that share their number with another invoice of the export, number by number
+function sharedNumbers(invoices: ExportInvoice[]) {
+  const groups = new Map<string, number[]>()
+  invoices.forEach((invoice, index) => groups.set(key(invoice.number), [...(groups.get(key(invoice.number)) ?? []), index]))
+  return [...groups.values()].filter((indexes) => indexes.length > 1)
+}
+
+// The number each invoice of the export has in the app, read back from the app: its own, the new number of an
+// invoice that was renumbered (found by its Wave number and its previous number), or "(2)" where the demo loaded
+// two invoices under one number.
+export async function loadedInvoiceNumbers(db: Tx, organizationId: string, data: ExportData): Promise<string[]> {
+  const numbers = invoiceNumbers(data.invoices)
+  const groups = sharedNumbers(data.invoices).filter((indexes) => new Set(indexes.map((index) => key(data.invoices[index].waveNo))).size === indexes.length)
+  if (groups.length === 0) return numbers
+  const rows = await db.invoices.findMany({
+    where: { organization_id: BigInt(organizationId), OR: [{ invoice_number: { in: groups.map((indexes) => data.invoices[indexes[0]].number) } }, { previous_number: { not: null } }] },
+    select: { invoice_number: true, previous_number: true, customer_ref: true },
+  })
+  for (const index of groups.flat()) {
+    const invoice = data.invoices[index]
+    const mine = rows.filter((row) => (row.customer_ref ?? '') === invoice.waveNo)
+    const found = mine.find((row) => row.previous_number !== null) ?? mine.find((row) => key(row.invoice_number) === key(invoice.number))
+    if (found) numbers[index] = found.invoice_number
+  }
+  return numbers
+}
 
 // The number each invoice is loaded under: its own, and "(2)", "(3)"... for a number the export uses twice
 export function invoiceNumbers(invoices: ExportInvoice[]) {
@@ -40,7 +118,16 @@ export async function loadInvoices(
   tx: Tx,
   organizationId: string,
   data: ExportData,
-  options: { lockedThrough: string; createMissing: boolean; allowPending?: boolean },
+  options: {
+    lockedThrough: string
+    createMissing: boolean
+    allowPending?: boolean
+    // the admin's decision for every number two invoices share
+    decisions?: InvoiceNumberDecisions
+    // with a client map: the app's client of a name of the export, and no other way to find or add a client
+    clientIdOf?: (name: string) => bigint | undefined
+    strictClients?: boolean
+  },
   projectIds: Map<string, string | null>,
   problems: string[],
   notes: string[]
@@ -48,12 +135,27 @@ export async function loadInvoices(
   if (data.invoices.length === 0) return 0
   const org = BigInt(organizationId)
   const numbers = invoiceNumbers(data.invoices)
-  const repeated = numbers.filter((number, index) => number !== data.invoices[index].number).length
-  // Two different invoices under one number: which of them gets a new number is the admin's decision, and the import
-  // never renumbers an invoice by itself. Only the demo on a throw-away database loads them, with "(2)".
-  const shared = [...new Set(numbers.map((number, index) => (number !== data.invoices[index].number ? data.invoices[index].number : null)).filter((number): number is string => number !== null))]
-  if (repeated > 0 && !options.allowPending) problems.push(`${shared.length} invoice number(s) are used by two different invoices in the export (${shared.join(', ')}): PENDING the admin's decision on which one gets a new number. The import does not renumber either`)
-  else if (repeated > 0) notes.push(`PENDING: ${repeated} invoice(s) share a number with another one in the export (${shared.join(', ')}): here they are loaded with "(2)" after the number; the real import waits for the admin's decision`)
+  // Two different invoices under one number: which of them gets a new number is the admin's decision (the invoice
+  // numbers file). Without a complete answer nothing is renumbered: the real import stops, and only the demo on a
+  // throw-away database loads them, with "(2)".
+  if (options.decisions && !options.allowPending) problems.push(...options.decisions.problems)
+  const renumbered = new Map<number, string>()
+  const undecided: string[] = []
+  for (const indexes of sharedNumbers(data.invoices)) {
+    const number = data.invoices[indexes[0]].number
+    const told = indexes.map((index) => (options.decisions?.rows ?? []).filter((row) => key(row.number) === key(number) && key(row.waveNo) === key(data.invoices[index].waveNo) && !/\b(ASK|PENDING)\b/.test(row.note)))
+    const answered = told.every((rows) => rows.length === 1) && new Set(indexes.map((index) => key(data.invoices[index].waveNo))).size === indexes.length && told.filter((rows) => rows[0]?.action === 'keep').length === 1 && told.every((rows) => rows[0]?.action === 'keep' || rows[0]?.action === 'renumber')
+    if (!answered) {
+      undecided.push(number)
+      continue
+    }
+    indexes.forEach((index, at) => {
+      if (told[at][0].action === 'keep') numbers[index] = number
+      else renumbered.set(index, told[at][0].previous || number)
+    })
+  }
+  if (undecided.length > 0 && !options.allowPending) problems.push(`${undecided.length} invoice number(s) are used by two different invoices in the export (${undecided.join(', ')}): PENDING the admin's decision on which one gets a new number (the invoice numbers file has no complete answer). The import does not renumber either by itself`)
+  else if (undecided.length > 0) notes.push(`PENDING: ${undecided.length} invoice number(s) are shared by two invoices of the export (${undecided.join(', ')}): here the second is loaded with "(2)" after the number; the real import waits for the admin's decision`)
 
   const existing = new Set((await tx.invoices.findMany({ where: { organization_id: org, invoice_number: { in: numbers } }, select: { invoice_number: true } })).map((row) => row.invoice_number))
   const clients = await tx.clients.findMany({ where: { organization_id: org }, select: { id: true, name: true } })
@@ -63,27 +165,28 @@ export async function loadInvoices(
   let summarized = 0
   let datesGuessed = 0
   const missingClients = new Set<string>()
-  for (const [index, invoice] of data.invoices.entries()) {
-    const number = numbers[index]
-    if (existing.has(number)) continue
+  const create = async (index: number, number: string, previous: string | null) => {
+    const invoice = data.invoices[index]
     const { wave, lines } = waveOf(data, invoice)
 
     const projectId = invoice.project ? (projectIds.get(invoice.project) ?? null) : null
     const project = projectId === null ? undefined : projects.find((row) => row.id.toString() === projectId)
     if (invoice.kind === 'site_works' && !project) {
       problems.push(`Invoices row ${invoice.row}: a site-works invoice needs a project of the app`)
-      continue
+      return
     }
-    // the client: by name, else the project's own client, else added only when asked
-    let clientId = clients.find((row) => key(row.name) === key(invoice.client))?.id ?? project?.client_id
-    if (clientId === undefined && options.createMissing && invoice.client !== '') {
+    // the client: through the client map when there is one; else by name, else the project's own client, else
+    // added only when asked
+    let clientId = invoice.client === '' ? project?.client_id : options.clientIdOf?.(invoice.client)
+    if (clientId === undefined && !options.strictClients) clientId = clients.find((row) => key(row.name) === key(invoice.client))?.id ?? project?.client_id
+    if (clientId === undefined && !options.strictClients && options.createMissing && invoice.client !== '') {
       const created = await tx.clients.create({ data: { organization_id: org, name: invoice.client }, select: { id: true, name: true } })
       clients.push(created)
       clientId = created.id
     }
     if (clientId === undefined) {
       missingClients.add(invoice.client)
-      continue
+      return
     }
 
     // the date: the invoice's own, else its Wave row's, else the first day of the year it names, else the lock date
@@ -110,6 +213,7 @@ export async function loadInvoices(
       data: {
         organization_id: org,
         invoice_number: number,
+        previous_number: previous,
         client_id: clientId,
         project_id: projectId === null ? null : BigInt(projectId),
         invoice_type: invoice.kind === 'site_works' ? 'client_funds' : 'professional_services',
@@ -140,10 +244,36 @@ export async function loadInvoices(
     })
     loaded++
   }
+  for (const index of data.invoices.keys()) if (!renumbered.has(index) && !existing.has(numbers[index])) await create(index, numbers[index], null)
 
-  if (missingClients.size > 0) {
+  // the invoices that do not keep their number, last: the next free number is worked out from every number the
+  // company has by now, and from every number of the export
+  let alreadyRenumbered = 0
+  if (renumbered.size > 0) {
+    const taken = new Set([...(await tx.invoices.findMany({ where: { organization_id: org }, select: { invoice_number: true } })).map((row) => row.invoice_number), ...data.invoices.map((invoice) => invoice.number)].map(key))
+    for (const [index, previous] of renumbered) {
+      const invoice = data.invoices[index]
+      if (await tx.invoices.findFirst({ where: { organization_id: org, previous_number: previous, customer_ref: invoice.waveNo || null }, select: { id: true } })) {
+        alreadyRenumbered++
+        continue
+      }
+      const next = nextFreeNumber(invoice.number, taken)
+      if (next === null) {
+        problems.push(`Invoices row ${invoice.row}: the number has no counter at its end, so the next free number cannot be worked out`)
+        continue
+      }
+      taken.add(key(next))
+      await create(index, next, previous)
+      notes.push(`by the admin's decision the invoice ${previous} (Invoices row ${invoice.row}) is loaded as ${next}, the next free number; its previous number is kept on it`)
+    }
+  }
+
+  if (missingClients.size > 0 && options.strictClients) {
+    problems.push(`${missingClients.size} client name(s) of the export's invoices are not in the client map: ${[...missingClients].map((name) => `"${name}"`).join(', ')}. Add a line for each`)
+  } else if (missingClients.size > 0) {
     problems.push(`${missingClients.size} client(s) of the export's invoices are not in the app: ${[...missingClients].map((name) => `"${name}"`).join(', ')}. Add them, or run with --create-missing-projects`)
   }
+  if (alreadyRenumbered > 0) notes.push(`${alreadyRenumbered} renumbered invoice(s) were already in the app and were left as they are`)
   if (existing.size > 0) notes.push(`${existing.size} invoice(s) of the export were already in the app under the same number and were left as they are`)
   if (summarized > 0) notes.push(`${summarized} invoice(s) have no lines in the export, or lines that do not add up to the invoice: each was loaded with one line for its total`)
   if (datesGuessed > 0) notes.push(`${datesGuessed} invoice(s) have no full date in the export: the first day of the year they name, or the lock date, was used`)
@@ -154,7 +284,7 @@ export async function loadInvoices(
 // facts alone (total - paid before - written off), so a payment recorded later never makes this differ.
 export async function invoiceChecks(db: Tx, organizationId: string, data: ExportData): Promise<CheckRow[]> {
   if (data.invoices.length === 0) return []
-  const numbers = invoiceNumbers(data.invoices)
+  const numbers = await loadedInvoiceNumbers(db, organizationId, data)
   const rows = await db.invoices.findMany({
     where: { organization_id: BigInt(organizationId), invoice_number: { in: numbers } },
     select: { invoice_number: true, total: true, paid_before: true, written_off: true },

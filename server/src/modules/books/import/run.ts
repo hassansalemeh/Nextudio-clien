@@ -3,10 +3,11 @@ import { prisma } from '../../../db'
 import { dateInput, dateOnly, fromCents } from '../books.shared'
 import { postEntry } from '../posting'
 import { type CheckRow, computeChecks, customerChecks } from './checks'
-import { invoiceChecks, invoiceNumbers, loadInvoices } from './invoices'
+import { type ClientMap, settledClients } from './clientMap'
+import { invoiceChecks, type InvoiceNumberDecisions, loadedInvoiceNumbers, loadInvoices } from './invoices'
 import { buildPlan, type Plan } from './plan'
 import { mapKey, type ProjectMap, settledNames } from './projectMap'
-import { type ExportData, key, parseExport, type Sheets } from './workbook'
+import { type ExportData, key, parseExport, parseProjectOverview, type Sheets } from './workbook'
 
 // Loads the export of the admin's demo into Books, once per company: the chart of accounts, the categories, the
 // suppliers, the partners, the fee rates, the company details and every posting of its "General ledger" sheet.
@@ -42,8 +43,16 @@ export type ImportOptions = {
   // ONLY for a demo on a throw-away database: names the map has not settled go to one project of this name
   unmappedProject?: string
   // ONLY for a demo on a throw-away database: load what still waits for the admin's decision (two invoices that
-  // share a number). The real import refuses, and decides nothing by itself.
+  // share a number, a project on the cards of two customers, an open line of the client map). The real import
+  // refuses, and decides nothing by itself.
   allowPending?: boolean
+  // the client map (see clientMap.ts): every client name goes through it, so that a client the app already has
+  // under another spelling is never added twice. Any open question in it stops the import.
+  clientMap?: ClientMap
+  // the admin's decision for every number two invoices of the export share (see invoices.ts)
+  invoiceNumbers?: InvoiceNumberDecisions
+  // the admin's workbook (not the export): only its "Projects overview" sheet is read, for the project types
+  workbook?: Sheets
 }
 
 export type ImportResult = {
@@ -53,7 +62,7 @@ export type ImportResult = {
   problems: string[]
   notes: string[]
   checks: CheckRow[]
-  counts: { postings: number; entries: number; accounts: number; categories: number; suppliers_added: number; projects_added: number; projects_renamed?: number; partners: number; fee_rates: number; invoices?: number; customers?: number; customers_added?: number }
+  counts: { postings: number; entries: number; accounts: number; categories: number; suppliers_added: number; projects_added: number; projects_renamed?: number; partners: number; fee_rates: number; invoices?: number; customers?: number; customers_added?: number; project_types?: number }
 }
 
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
@@ -76,6 +85,13 @@ const PROJECT_TYPES: Record<string, 'design' | 'contracting' | 'design_build' | 
   'design & build': 'design_build',
   'design and build': 'design_build',
   'design + contracting': 'design_build',
+  'project management': 'project_management',
+}
+// the workbook's "Projects overview" is read more strictly: only these four types, written exactly so
+const WORKBOOK_TYPES: Record<string, 'design' | 'contracting' | 'design_build' | 'project_management'> = {
+  design: 'design',
+  contracting: 'contracting',
+  'design & build': 'design_build',
   'project management': 'project_management',
 }
 
@@ -121,6 +137,22 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
 
   // ---- customers: the app's clients, each with its own code. A customer who is also a supplier keeps one card of
   // each: nothing here reads or changes the suppliers. What the app already says about a client is never changed. ----
+  // With the client map every client name of the export means one customer card, and a card is one client of the
+  // app: the client the map names, else a client of exactly the card's name, else (action create) a new one.
+  const lenient = options.allowPending === true
+  const strictClients = options.clientMap !== undefined && !lenient && data.customers !== null
+  const settledMap = options.clientMap ? settledClients(options.clientMap) : null
+  // everything that still waits for the admin, in whichever file, is said at once and before anything is loaded
+  if (options.projectMap && !(options.unmappedProject !== undefined && options.unmappedProject !== '')) problems.push(...options.projectMap.problems)
+  if (options.invoiceNumbers && !lenient) problems.push(...options.invoiceNumbers.problems)
+  if (strictClients) {
+    problems.push(...options.clientMap!.problems)
+    const cardNames = new Set(data.customers!.map((row) => mapKey(row.name)))
+    for (const row of options.clientMap!.rows) if (row.official !== '' && !cardNames.has(mapKey(row.official))) problems.push(`client map line ${row.line}: "${row.official}" is not a name of the export's "Customers" sheet`)
+  }
+  if (problems.length > 0) stop()
+  // the app's client of each customer card
+  const cardClient = new Map<string, bigint>()
   if (data.customers) {
     const codes = new Map<string, string>()
     const seenNames = new Set<string>()
@@ -137,10 +169,25 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
     let known = 0
     let added = 0
     const notAdded: string[] = []
+    const usedBy = new Map<string, string>()
     for (const row of data.customers) {
-      let card = cards.find((client) => key(client.name) === key(row.name))
-      if (!card && !options.createMissingProjects) {
+      const live = settledMap?.liveOf.get(mapKey(row.name))
+      let card = live === undefined ? undefined : cards.find((client) => mapKey(client.name) === mapKey(live))
+      if (live !== undefined && !card && strictClients) {
+        problems.push(`the client map says the customer "${row.name}" is in the app as "${live}", but the app has no such client`)
+        continue
+      }
+      if (strictClients && !settledMap!.cardOf.has(mapKey(row.name))) {
+        problems.push(`the customer "${row.name}" of the export is not in the client map: add a line for it`)
+        continue
+      }
+      if (!card) card = cards.find((client) => key(client.name) === key(row.name))
+      if (!card && !(strictClients ? settledMap!.toCreate.has(mapKey(row.name)) : options.createMissingProjects)) {
         notAdded.push(row.name)
+        continue
+      }
+      if (card && usedBy.has(card.id.toString())) {
+        problems.push(`the customers "${usedBy.get(card.id.toString())}" and "${row.name}" would be the same client of the app ("${card.name}"): a client has one customer code`)
         continue
       }
       if (!card) {
@@ -153,34 +200,66 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
         if (fill.contact_name !== card.contact_name || fill.email !== card.email || fill.phone !== card.phone || fill.address !== card.address) await tx.clients.updateMany({ where: { organization_id: org, id: card.id }, data: fill })
       }
       known++
+      usedBy.set(card.id.toString(), row.name)
+      cardClient.set(mapKey(row.name), card.id)
       const details = await tx.books_customer_details.findUnique({ where: { client_id: card.id } })
       if (!details) await tx.books_customer_details.create({ data: { client_id: card.id, organization_id: org, code: row.code || null } })
       else if (!details.code && row.code !== '') await tx.books_customer_details.update({ where: { client_id: card.id }, data: { code: row.code } })
     }
     result.counts.customers = known
     result.counts.customers_added = added
-    if (notAdded.length > 0) problems.push(`${notAdded.length} customer(s) of the export are not clients of the app: ${notAdded.map((name) => `"${name}"`).join(', ')}. Add them on the Clients page, or run with --create-missing-projects`)
+    if (notAdded.length > 0 && strictClients) problems.push(`${notAdded.length} customer(s) of the client map have no client in the app: ${notAdded.map((name) => `"${name}"`).join(', ')}. Name the app's client in live_app_client, or set the action create`)
+    else if (notAdded.length > 0) problems.push(`${notAdded.length} customer(s) of the export are not clients of the app: ${notAdded.map((name) => `"${name}"`).join(', ')}. Add them on the Clients page, or run with --create-missing-projects`)
   }
-  // the client of a project is the customer whose card names the project, when exactly one does
+  // the app's client of a client name of the export: the client of its customer card
+  const clientIdOf = (name: string): bigint | undefined => cardClient.get(mapKey(settledMap?.cardOf.get(mapKey(name)) ?? name))
+  // the client of a project is the customer whose card names the project, when exactly one does. A project on the
+  // cards of two customers waits for the admin (answered in the client map with a project_client line): the real
+  // import refuses, and chooses neither.
   const cardsOf = new Map<string, string[]>()
-  for (const row of data.customers ?? []) for (const project of row.projects) cardsOf.set(key(project), [...(cardsOf.get(key(project)) ?? []), row.name])
-  const shared = [...cardsOf.entries()].filter(([, names]) => names.length > 1)
-  if (shared.length > 0) result.notes.push(`${shared.length} project(s) are named on the cards of two customers: their client is taken from "Projects and clients" instead`)
+  const spelled = new Map<string, string>()
+  for (const row of data.customers ?? []) {
+    for (const project of row.projects) {
+      cardsOf.set(key(project), [...(cardsOf.get(key(project)) ?? []), row.name])
+      spelled.set(key(project), project)
+    }
+  }
+  for (const [project, names] of cardsOf) {
+    if (names.length < 2 || settledMap?.projectClient.has(mapKey(project))) continue
+    const cards = names.map((name) => `${data.customers!.find((row) => row.name === name)?.code ?? ''} "${name}"`.trim()).join(' and ')
+    const waiting = `PENDING: the project "${spelled.get(project)}" is named on the cards of two customers (${cards}), and the admin has not said which one is its client`
+    if (lenient) result.notes.push(`${waiting}; here its client is taken from "Projects and clients"`)
+    else problems.push(`${waiting}. Answer in the client map with a line: name_in_files = the project, official_name = the customer, action = project_client`)
+  }
   const clientOf = new Map<string, string>([
     ...data.invoices.filter((invoice) => invoice.project !== '' && invoice.client !== '').map((invoice) => [key(invoice.project), invoice.client] as const),
     ...data.projects.map((row) => [key(row.project), row.client] as const),
     ...plan.accounts.filter((account) => account.project && account.client).map((account) => [key(account.project!), account.client!] as const),
     ...[...cardsOf.entries()].filter(([, names]) => names.length === 1).map(([project, names]) => [project, names[0]] as const),
+    ...[...(settledMap?.projectClient ?? [])].map(([project, card]) => [project, card] as const),
   ])
   const wanted = [...new Set([...plan.accounts.map((account) => account.project), ...plan.entries.map((entry) => entry.project), ...data.invoices.map((invoice) => invoice.project)].filter((name): name is string => name !== null && name !== ''))]
   const missingProjects: string[] = []
-  const addProject = async (name: string, clientName: string) => {
-    let client = clients.find((row) => key(row.name) === key(clientName))
-    if (!client) {
-      client = await tx.clients.create({ data: { organization_id: org, name: clientName }, select: { id: true, name: true } })
-      clients.push(client)
+  // the app's project of each official (or, without a project map, each mapped) name
+  const officialIds = new Map<string, bigint>()
+  const addProject = async (name: string, clientName: string | undefined) => {
+    let clientId = clientName === undefined ? undefined : clientIdOf(clientName)
+    if (clientId === undefined && strictClients && clientName !== undefined) {
+      problems.push(`the client "${clientName}" of the project "${name}" is not in the client map: add a line for it`)
+      return null
     }
-    const added = await tx.projects.create({ data: { organization_id: org, client_id: client.id, name }, select: { id: true, name: true } })
+    if (clientId === undefined) {
+      // without a client map: a client of that name, added when missing. A project the export gives no client
+      // gets a client of its own name.
+      let client = clients.find((row) => key(row.name) === key(clientName ?? name))
+      if (!client) {
+        client = await tx.clients.create({ data: { organization_id: org, name: clientName ?? name }, select: { id: true, name: true } })
+        clients.push(client)
+        if (clientName === undefined) result.notes.push(`the project "${name}" has no client in the export: a client of the same name was added with it`)
+      }
+      clientId = client.id
+    }
+    const added = await tx.projects.create({ data: { organization_id: org, client_id: clientId, name }, select: { id: true, name: true } })
     projects.push(added)
     result.counts.projects_added++
     return added
@@ -211,13 +290,17 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
         problems.push(`the project map says "${name}" is in the app as "${live}", but the app has no such project`)
         return null
       }
-      if (!found) found = await addProject(name, clientOf.get(key(name)) || clientOf.get(key(from)) || name)
-      else if (found.name !== name && options.renameProjects) {
+      if (!found) {
+        const added = await addProject(name, clientOf.get(key(name)) || clientOf.get(key(from)) || undefined)
+        if (!added) return null
+        found = added
+      } else if (found.name !== name && options.renameProjects) {
         await tx.projects.updateMany({ where: { organization_id: org, id: found.id }, data: { name } })
         found.name = name
         result.counts.projects_renamed = (result.counts.projects_renamed ?? 0) + 1
       } else if (found.name !== name) result.notes.push(`the app's project "${found.name}" keeps its name; run with --rename-projects to name it "${name}"`)
       resolved.set(name, found)
+      officialIds.set(mapKey(name), found.id)
       return found
     }
     for (const name of wanted) {
@@ -244,9 +327,10 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
       continue
     }
     let found = projects.find((project) => key(project.name) === key(mapped))
-    if (!found && options.createMissingProjects) found = await addProject(mapped, clientOf.get(key(name)) || mapped)
+    if (!found && options.createMissingProjects) found = (await addProject(mapped, clientOf.get(key(name)) || undefined)) ?? undefined
     if (found) projectIds.set(name, found.id.toString())
     else missingProjects.push(name)
+    if (found) officialIds.set(mapKey(mapped), found.id)
   }
   if (missingProjects.length > 0) {
     problems.push(
@@ -383,8 +467,14 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
     })
   }
   // ---- the type (and fee rate) of the projects that say one: the projects added in the demo ----
+  // a project by a name of the files: through the project map when there is one, else by its name in the app
+  const officialOf = options.projectMap ? settledNames(options.projectMap) : new Map<string, string>()
+  const projectOf = (name: string) => {
+    const id = officialIds.get(mapKey(officialOf.get(mapKey(name)) ?? name))
+    return id === undefined ? projects.find((entry) => mapKey(entry.name) === mapKey(name)) : projects.find((entry) => entry.id === id)
+  }
   for (const row of data.projectTypes) {
-    const project = projects.find((entry) => key(entry.name) === key(row.project))
+    const project = projectOf(row.project)
     if (!project) continue
     const type = PROJECT_TYPES[key(row.type)]
     if (row.type !== '' && !type) {
@@ -399,6 +489,47 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
       create: { organization_id: org, project_id: project.id, project_type: type, fees_count_as: type === 'design' ? 'design' : 'contracting' },
       update: { project_type: type },
     })
+  }
+  // ---- the type of every other project: from the "Projects overview" sheet of the admin's workbook, and only a
+  // type that is exactly one of the four. A project that already has a type keeps it; anything else stays empty
+  // and is listed. ----
+  if (options.workbook) {
+    const overview = parseProjectOverview(options.workbook)
+    problems.push(...overview.problems)
+    const other: string[] = []
+    const notProjects: string[] = []
+    let typed = 0
+    let kept = 0
+    for (const row of overview.rows) {
+      const project = projectOf(row.project)
+      const type = WORKBOOK_TYPES[mapKey(row.type)]
+      if (!project) {
+        if (row.type !== '') notProjects.push(`"${row.project}" (${row.type})`)
+        continue
+      }
+      if (!type) {
+        other.push(`"${row.project}": ${row.type === '' ? 'no type' : `"${row.type}"`}`)
+        continue
+      }
+      const where = { organization_id_project_id: { organization_id: org, project_id: project.id } }
+      const current = await tx.books_project_settings.findUnique({ where, select: { project_type: true } })
+      if (current?.project_type) {
+        kept++
+        continue
+      }
+      await tx.books_project_settings.upsert({ where, create: { organization_id: org, project_id: project.id, project_type: type, fees_count_as: type === 'design' ? 'design' : 'contracting' }, update: { project_type: type } })
+      typed++
+    }
+    result.counts.project_types = typed
+    const withType = new Set((await tx.books_project_settings.findMany({ where: { organization_id: org, project_type: { not: null } }, select: { project_id: true } })).map((row) => row.project_id.toString()))
+    const without = data.projects.filter((row) => {
+      const project = projectOf(row.project)
+      return project !== undefined && !withType.has(project.id.toString())
+    })
+    result.notes.push(`project types from the workbook's "Projects overview": ${typed} set${kept > 0 ? `, ${kept} project(s) already had a type and kept it` : ''}`)
+    if (other.length > 0) result.notes.push(`left without a type, because the workbook's type is not exactly Design, Contracting, Design & build or Project management: ${other.join(', ')}`)
+    if (notProjects.length > 0) result.notes.push(`rows of "Projects overview" that are not projects: ${notProjects.join(', ')}`)
+    if (without.length > 0) result.notes.push(`${without.length} project(s) still have no type: ${without.map((row) => `"${row.project}"`).join(', ')}`)
   }
 
   // ---- company details, kept as they are when already typed in settings ----
@@ -459,10 +590,10 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
   }
 
   // ---- the invoices: into the app's own invoices, nothing posted ----
-  result.counts.invoices = await loadInvoices(tx, organizationId, data, { lockedThrough: options.lockedThrough, createMissing: options.createMissingProjects === true, allowPending: options.allowPending === true }, projectIds, problems, result.notes)
+  result.counts.invoices = await loadInvoices(tx, organizationId, data, { lockedThrough: options.lockedThrough, createMissing: options.createMissingProjects === true, allowPending: options.allowPending === true, decisions: options.invoiceNumbers, clientIdOf, strictClients }, projectIds, problems, result.notes)
 
   // ---- the books must now say what the export says, or nothing is kept ----
-  result.checks = [...(await computeChecks(tx, organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(tx, organizationId, data)), ...(await customerChecks(tx, organizationId, data, invoiceNumbers(data.invoices)))]
+  result.checks = [...(await computeChecks(tx, organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(tx, organizationId, data)), ...(await customerChecks(tx, organizationId, data, await loadedInvoiceNumbers(tx, organizationId, data)))]
   for (const check of result.checks) {
     if (check.ok) continue
     const lines = [`${check.check}: the export says ${check.workbook}, the books say ${check.books}`, ...(check.differences ?? []).slice(0, 15).map((difference) => `    ${difference}`)]
@@ -487,6 +618,6 @@ export async function runCheck(exportBook: Sheets, options: Pick<ImportOptions, 
   const batch = await prisma.books_import_batches.findFirst({ where: { organization_id: org, label: options.label }, select: { id: true } })
   if (!batch) return { ...result, problems: [`no import named "${options.label}" has been loaded for this company`] }
   const reversed = await prisma.books_entries.count({ where: { organization_id: org, import_batch_id: batch.id, reversed_at: { not: null } } })
-  const checks: CheckRow[] = [{ check: 'imported entries reversed since', workbook: '0', books: String(reversed), ok: reversed === 0, required: true }, ...(await computeChecks(prisma, options.organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(prisma, options.organizationId, data)), ...(await customerChecks(prisma, options.organizationId, data, invoiceNumbers(data.invoices)))]
+  const checks: CheckRow[] = [{ check: 'imported entries reversed since', workbook: '0', books: String(reversed), ok: reversed === 0, required: true }, ...(await computeChecks(prisma, options.organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(prisma, options.organizationId, data)), ...(await customerChecks(prisma, options.organizationId, data, await loadedInvoiceNumbers(prisma, options.organizationId, data)))]
   return { ...result, checks, ok: checks.every((check) => check.ok || !check.required) }
 }

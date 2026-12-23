@@ -30,6 +30,7 @@ const ZERO = new Prisma.Decimal(0)
 const INVOICE_SELECT = {
   id: true,
   invoice_number: true,
+  previous_number: true,
   invoice_type: true,
   vat: true,
   is_retention: true,
@@ -82,6 +83,8 @@ function mapInvoiceRow(row: InvoiceRow, paid: Prisma.Decimal) {
   return {
     id: row.id.toString(),
     invoice_number: row.invoice_number,
+    // the number it had before it was renumbered (found by it, never printed)
+    previous_number: row.previous_number,
     // Enforced by Zod at the write path, not a DB enum - same "any"-level trust the hand-written SQL's
     // untyped pg row gave this field before.
     invoice_type: row.invoice_type as 'client_funds' | 'professional_services',

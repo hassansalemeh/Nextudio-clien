@@ -68,7 +68,7 @@ function EntryForm({ direction, data, onSaved }: Props) {
   // an invoice or a carried-in open invoice this money can pay, for the chosen project
   const payable = direction === 'in' && category?.records_payment && collect
     ? [
-        ...collect.invoices.filter((i) => i.open && i.project_name === project?.name).map((i) => ({ value: `invoice:${i.id}`, label: `${i.invoice_number} (${money(i.to_collect)} to collect)` })),
+        ...collect.invoices.filter((i) => i.open && i.project_name === project?.name).map((i) => ({ value: `invoice:${i.id}`, label: `${i.invoice_number}${i.previous_number ? ` (was ${i.previous_number})` : ''} (${money(i.to_collect)} to collect)` })),
         ...collect.open_items.filter((i) => i.open && (!i.project_id || i.project_id === projectId)).map((i) => ({ value: `open:${i.id}`, label: `${i.external_ref} (${money(i.to_collect)} to collect)` })),
       ]
     : []

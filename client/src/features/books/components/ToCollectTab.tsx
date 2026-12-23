@@ -21,6 +21,7 @@ function ToCollectTab({ data }: { data: BooksData }) {
   const toast = useToast()
   const collect = useLoadData(() => booksGet<ToCollect>('/to-collect'), [], 'Could not load the invoices.')
   const [showPaid, setShowPaid] = useState(false)
+  const [find, setFind] = useState('')
   const [formOpen, setFormOpen] = useState(false)
   const [reference, setReference] = useState('')
   const [description, setDescription] = useState('')
@@ -72,7 +73,9 @@ function ToCollectTab({ data }: { data: BooksData }) {
 
   if (collect.loading && !collect.data) return <PageLoader label="Loading invoices..." />
   if (!collect.data) return <p className="error-message">{collect.error}</p>
-  const invoices = collect.data.invoices.filter((invoice) => showPaid || invoice.open)
+  // an invoice is found by its number, the number it had before, its client or its project
+  const wanted = find.trim().toLowerCase()
+  const invoices = collect.data.invoices.filter((invoice) => (showPaid || invoice.open) && (wanted === '' || [invoice.invoice_number, invoice.previous_number, invoice.client_name, invoice.project_name].some((value) => (value ?? '').toLowerCase().includes(wanted))))
   const openItems = collect.data.open_items.filter((item) => showPaid || item.open)
 
   return (
@@ -87,13 +90,14 @@ function ToCollectTab({ data }: { data: BooksData }) {
       <div className="card">
         <h2>Invoices</h2>
         <p className="empty-state">To record a payment against one, use Money in and choose the invoice.</p>
+        <p><label>Search <input type="search" value={find} placeholder="Number, previous number, client or project" aria-label="Search the invoices" onChange={(e) => setFind(e.target.value)} /></label></p>
         {invoices.length === 0 ? <EmptyState message="No invoices to collect." /> : (
           <table className="data-table">
             <thead><tr><th>Invoice</th><th>Client</th><th>Date</th><th className="num">Total</th><th className="num">Paid</th><th className="num">Still to collect</th></tr></thead>
             <tbody>
               {invoices.map((invoice) => (
                 <tr key={invoice.id}>
-                  <td data-label="Invoice"><Link to={`/invoices/${invoice.id}`}>{invoice.invoice_number}</Link>{invoice.kind !== 'normal' && <span className="status-badge"> {invoice.kind === 'retention' ? 'Retention' : 'Site works'}</span>}<div className="stat-note">{invoice.title}</div>{invoice.kind !== 'site_works' && <label className="stat-note"><input type="checkbox" aria-label={`Retention ${invoice.invoice_number}`} checked={invoice.kind === 'retention'} onChange={(e) => setRetention(invoice, e.target.checked)} /> Retention</label>}</td>
+                  <td data-label="Invoice"><Link to={`/invoices/${invoice.id}`}>{invoice.invoice_number}</Link>{invoice.kind !== 'normal' && <span className="status-badge"> {invoice.kind === 'retention' ? 'Retention' : 'Site works'}</span>}<div className="stat-note">{invoice.title}</div>{invoice.previous_number && <div className="stat-note">Previous number: {invoice.previous_number}</div>}{invoice.kind !== 'site_works' && <label className="stat-note"><input type="checkbox" aria-label={`Retention ${invoice.invoice_number}`} checked={invoice.kind === 'retention'} onChange={(e) => setRetention(invoice, e.target.checked)} /> Retention</label>}</td>
                   <td data-label="Client">{invoice.client_name}<div className="stat-note">{invoice.project_name}</div></td>
                   <td data-label="Date">{invoice.invoice_date}</td>
                   <td data-label="Total" className="num">{money(invoice.total)}</td>

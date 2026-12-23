@@ -391,7 +391,7 @@ The export already contains the double-entry postings of every 2026 line (sheet 
 
 **As built** (`server/src/modules/books/import/`: `workbook.ts` reads, `plan.ts` decides, `run.ts` loads, `checks.ts` compares; `src/scripts/import-books.ts` and `check-books.ts`):
 
-- `node dist/scripts/import-books.js --org <company> --export <export.xlsx> --locked-through <YYYY-MM-DD> --project-map <project-map.csv> [--rename-projects] [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply | --check]` (the project map is section 15). Without `--apply` it is a dry run inside a transaction that is rolled back.
+- `node dist/scripts/import-books.js --org <company> --export <export.xlsx> --locked-through <YYYY-MM-DD> --project-map <project-map.csv> --client-map <client-map.csv> [--invoice-numbers <invoice-numbers.csv>] [--workbook <workbook.xlsx>] [--rename-projects] [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply | --check]` (the project map is section 15). Without `--apply` it is a dry run inside a transaction that is rolled back.
 - What a control account is for comes from its key on the "Ledger codes" sheet; accounts of the partners are those sharing the class (first digits) of the partners control code; a money-in type or money-out category marked "site" (or the two site categories the import adds when the export lists none) posts to the project's own account.
 - A debit row and a credit row of the ledger make one entry of two lines. Its kind: opening (flagged rows); a fee charged or discounted (client money held against a fee income account); a transfer (both sides money, or read as a transfer by the demo's "2026 book lines" / "DB entries"); a fee taken from site money (a transfer whose company side credits a fee income account); otherwise money in or money out, with the category whose code is the other side. Supplier and employee come from the "who" column by name; any other name is kept as text.
 - Partner lines: "Partner lines" says which money lines are on the partners' statements. A line there for one partner is marked with that partner; a line there for both is left shared. A line that is on the statements without being posted to a partners account is flagged (`books_entries.for_partners`).
@@ -548,10 +548,70 @@ The admin's v2 notes (`answers-and-changes-v2.md`, and "Added in version 2" in t
 55. **The per-customer amounts are not required checks** (see 17.3).
 56. **A project's type does not change what its fees count as** for a project that already exists.
 
-**17.8 Pending, for the admin**
+**17.8 Pending, for the admin** (as it stood with version 2; the current list is 18.9)
 
 - The two project-map lines marked `PENDING` (two projects of the app that are "very likely" two official projects).
 - The split of one bank withdrawal over two projects (v2 notes, answer b): 4 lines of the export, not confirmed by the owner. Balances and report totals are the same either way.
 - Two invoices under one number (v2 notes, "Also worth knowing"): which one gets a new number.
 - One official project is named on the cards of two customers: which card its invoices belong to.
 - The three checks that were already "to look at" (section 14.6, Q-2).
+
+## 18. The admin's decisions of 23 Dec 2026 (after version 2)
+
+Four decisions, applied as the admin gave them. As everywhere in this document, nothing below copies a name, code or amount from the admin's files: the decisions themselves live in files kept with the admin's files, outside the repository.
+
+**18.1 Two invoices under one number.** The admin decided which invoice keeps the number. The other one gets a new number and keeps the old one as its *previous number*.
+
+- The decision is data, not code: `invoice-numbers.csv`, kept with the admin's files (`--invoice-numbers`). Columns: `invoice_no`, `wave_no` (together they name one invoice of the export's "Invoices" sheet), `action` (`keep` or `renumber`), `previous_number` (what the renumbered invoice keeps as its previous number; the shared number when left empty), `note`.
+- The import acts only on a complete answer: every invoice that shares the number has one line, exactly one of them says `keep`, and no line says `ASK` or `PENDING`. Anything less and the real import stops as before; it never renumbers by itself.
+- The new number is worked out when the import runs, never written anywhere beforehand: the series is the shared number without the counter at its end, and the new number is the highest counter of that series (among every invoice the company has by then and every number of the export) plus one, with as many digits.
+- The previous number is kept in the new column `invoices.previous_number`. It is shown on the invoice page ("Previous number"), under the number on the Invoices list and in Books' "To collect", and in the "Pays invoice" list of Money in ("was ..."). The Invoices list and "To collect" have a search box that finds an invoice by its number, its previous number, its client or its project, so a payment that quotes the old number still leads to the invoice. It is never printed: the printed invoice and its PDF do not read the column.
+- The check script finds the renumbered invoice again by its Wave number and its previous number, so "the books equal the export" still holds after the load.
+
+**18.2 Two projects of the app confirmed.** The two `PENDING` lines of the project map that named a project of the app are now plain `rename_live` lines. Nothing in the code changed for this.
+
+**18.3 Project types from the workbook.** The export gives a type only to the projects added in the demo. The other projects get theirs from the "Projects overview" sheet of the admin's workbook (`--workbook`; only the columns "Project" and "Type" are read, and the project name goes through the project map).
+
+- A type is taken only when it is exactly one of the four: Design, Contracting, Design & build, Project management. Anything else leaves the type empty, and the import lists the project with what the sheet says.
+- A project that already has a type (set in the app, or by the export) keeps it.
+- Rows of the sheet that are not projects, and official projects that end up without a type, are listed too.
+- A workbook without the sheet stops the import.
+
+**18.4 Customers and the app's clients: the client map.** Matching a customer to a client by exact name only would add a second client for every customer the app spells differently. The import now goes through `client-map.csv` (`--client-map`, required for a dry run or a load), built the same way as the project map and kept with the admin's files.
+
+| column | meaning |
+|---|---|
+| `name_in_files` | a client name as the export writes it (a customer card, the client of an invoice, the client of a project) |
+| `official_name` | the customer card it means: a name of the export's "Customers" sheet, spelled the same |
+| `live_app_client` | the name this client has in the app today, when it is already there |
+| `action` | `map` (the name means this customer; with `live_app_client`, that client of the app is this customer), `create` (the customer is not in the app), `project_client` (see 18.5) |
+| `confidence` | `high` / `low` |
+| `note` | free text; `ASK` or `PENDING` is a question the admin has not answered yet |
+
+- **How it was filled: no guessing.** The app's clients were read from the newest backup file, ids and names only, without connecting to any database. A customer card with a client of the same name (capitals and extra spaces apart) is `map`. A card with a client that only looks like it is `ASK`, with both spellings. Every other spelling of a client in the export (on an invoice, on a project) is `ASK` with the cards it could be. Every client of the app that no card names is `ASK` too: the admin names its card, or deletes the line to leave the client as it is. A card that no client of the app resembles is `create`.
+- **What the import does with it** (`server/src/modules/books/import/clientMap.ts`): it refuses to start while any line says `ASK` or `PENDING`, has no official name, names a customer that is not on the sheet, gives one client of the app to two customers, or says `create` for a customer that another line gives a client. Every customer card must have a line. A card is then one client of the app: the one the map names (it keeps its name and what the app says about it, and gets the customer's code), else a client of exactly the card's name, else, with `create`, a new one. A client name on an invoice or a project that the map does not have stops the import: no client is found by a guess or added on the side.
+- **Checks.** "customers with their code" (required) now finds a customer by its code, whatever the app calls the client; the per-customer amounts (shown) do the same.
+- Without a client map (tests, and the demo when the file is missing) the import matches by exact name as before.
+
+**18.5 A project on the cards of two customers.** Still waiting for the admin. The real import stops and names the project and both cards. The answer is a line of the client map: `name_in_files` = the project, `official_name` = the customer who is its client, `action` = `project_client`. The line is in the map already, marked `PENDING`.
+
+**18.6 Everything open is said at once.** The open lines of the project map, the client map and the invoice numbers file are reported together, before anything is loaded. `import-books.js` prints them before it reads the export or reaches a database.
+
+**18.7 The demo** (`run-books-demo.cjs`, section 16) uses `client-map.csv`, `invoice-numbers.csv` and the workbook when they are in the files folder. Lines that still wait are left out there (the customer is matched by exact name, the project's client comes from "Projects and clients") and listed when the script starts.
+
+**18.8 Decisions made without the admin**
+
+57. **The series of an invoice number is the number without the counter at its end**, and the next free number is the highest counter of that series plus one, with as many digits. The company's own number pattern is not touched: a new invoice already skips a number that is in use.
+58. **A client of the app that is mapped to a customer keeps its name.** Only the code and the details the app does not have are filled. Changed by renaming the client on the Clients page.
+59. **"Exactly one of the four types" ignores capitals and extra spaces**, like every other exact comparison of the import.
+60. **A customer card that no client of the backup resembles is `create`, not `ASK`.** To be safe from the other side, every client of the app without a card of the same name is asked about, so none can be added twice without the admin having seen it.
+61. **A search box on the app's Invoices page** (for every company): the only way to find an invoice by its previous number there. Nothing else on that page changed.
+62. **`--client-map` is required** for a dry run or a load, like `--project-map`.
+63. This section replaces decision 54 (customers matched by exact name only), and the part of decision 52 that left the choice between two invoices to a change of the export.
+
+**18.9 Pending, for the admin** (this list replaces 17.8)
+
+- The split of one bank withdrawal over two projects (4 lines of the export), not confirmed by the owner: the `PENDING` line of the project map.
+- The official project named on the cards of two customers (18.5).
+- The `ASK` lines of the client map (18.4).
+- The three checks that were already "to look at" (section 14.6, Q-2), and the per-customer amounts.

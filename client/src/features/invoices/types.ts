@@ -12,6 +12,8 @@ export const INVOICE_TYPE_LABELS: Record<string, string> = {
 export type InvoiceListItem = {
   id: string
   invoice_number: string
+  // the number it had before it was renumbered: found by it, never printed
+  previous_number: string | null
   invoice_type: string
   client_name: string
   project_id: string | null
@@ -26,6 +28,7 @@ export type InvoiceListItem = {
 export type InvoiceDetail = {
   id: string
   invoice_number: string
+  previous_number: string | null
   invoice_type: string
   client_name: string
   contact_name: string | null
