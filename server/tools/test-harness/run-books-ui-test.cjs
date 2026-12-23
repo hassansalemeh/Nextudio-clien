@@ -210,7 +210,66 @@ async function main() {
       await page.waitForSelector('td:has-text("Closing balance")')
     })
 
-    for (const [tab, text] of [['overview', 'Client money held'], ['money-out', 'Record money out'], ['transfers', 'Transfer between accounts'], ['to-collect', 'Still to collect'], ['suppliers', 'Add a supplier'], ['settings', 'Chart of accounts'], ['month-close', 'Start date']]) {
+    await step('the extra reports open and a report prints as a PDF', async () => {
+      await page.click('button:has-text("Balance sheet")')
+      await page.waitForSelector('[data-document="balance-sheet"] td:has-text("Balanced")')
+      await page.click('button:has-text("Cash flow")')
+      await page.waitForSelector('[data-document="cash-flow"]')
+      await page.click('button:has-text("General ledger")')
+      await page.waitForSelector('[data-document="general-ledger"] h3')
+      const [pdf] = await Promise.all([page.waitForResponse((r) => r.url().includes('/api/books/documents/general-ledger') && r.url().includes('format=pdf')), page.click('button:has-text("PDF")')])
+      if (pdf.status() !== 200 || !String(pdf.headers()['content-type']).includes('application/pdf')) throw new Error('the PDF answered ' + pdf.status())
+    })
+
+    await step('the money list filters by search and shows its total', async () => {
+      await page.goto(`${h.baseUrl}/books/money-out`)
+      await page.waitForSelector('[data-total]')
+      await page.locator('label', { hasText: 'Search' }).locator('input').fill('no such line anywhere')
+      await page.click('button:has-text("Search")')
+      await page.waitForSelector('text=Nothing matches these filters.')
+      await page.click('button:has-text("Clear")')
+      await page.locator('label', { hasText: 'Account' }).locator('select').last().selectOption({ label: 'All company accounts together' })
+      await page.waitForSelector('[data-total]')
+    })
+
+    await step('a supplier becomes a monthly provider and is paid for the month', async () => {
+      await page.goto(`${h.baseUrl}/books/suppliers`)
+      await field(page, 'Name').locator('input').fill('Example Cleaning Co')
+      await field(page, 'Code').locator('input').fill('4011')
+      await page.click('button:has-text("Add supplier")')
+      await toast(page, 'Supplier added')
+      await page.locator('tr', { hasText: 'Example Cleaning Co' }).locator('button:has-text("Edit")').click()
+      await page.locator('.modal input[type="checkbox"]').check()
+      await page.locator('.modal label', { hasText: 'Monthly amount' }).locator('input').fill('150')
+      await page.locator('.modal label', { hasText: 'Paid under' }).locator('select').selectOption({ label: 'Rent' })
+      await page.click('.modal button:has-text("Save")')
+      await toast(page, 'Supplier saved')
+      await page.waitForSelector('h2:has-text("Monthly service providers")')
+      await page.locator('label', { hasText: 'Paid from' }).locator('select').first().selectOption({ index: 2 })
+      await page.click('button:has-text("Pay this month")')
+      await toast(page, 'Example Cleaning Co paid')
+      await page.locator('tr', { hasText: 'Example Cleaning Co' }).locator('button:has-text("Statement")').click()
+      await page.waitForSelector('[data-document="supplier-statement"] td:has-text("150.00")')
+    })
+
+    await step('the dashboard shows the year, the months and one month by category', async () => {
+      await page.goto(`${h.baseUrl}/books/dashboard`)
+      await page.waitForSelector('text=at a glance')
+      await page.waitForSelector('td:has-text("January")')
+      await page.waitForSelector('h2:has-text("by category")')
+      await page.locator('label', { hasText: 'Show' }).locator('select').selectOption('projects')
+      await page.waitForSelector('h2:has-text("Client money held for all projects")')
+    })
+
+    await step('the accounts tab shows opening, in, out and closing, and one statement', async () => {
+      await page.goto(`${h.baseUrl}/books/accounts`)
+      await page.waitForSelector('[data-document="account-balances"] th:has-text("Closing")')
+      await page.click('button:has-text("Full year")')
+      await page.locator('label', { hasText: 'Account' }).locator('select').selectOption({ label: '1010 · Example bank' })
+      await page.waitForSelector('[data-document="account-statement"]')
+    })
+
+    for (const [tab, text] of [['overview', 'Client money held'], ['money-out', 'Record money out'], ['transfers', 'Transfer between accounts'], ['to-collect', 'Still to collect'], ['suppliers', 'Add a supplier'], ['partners', 'Combined statement'], ['settings', 'Chart of accounts'], ['month-close', 'Start date']]) {
       await step(`the ${tab} tab opens`, async () => {
         await page.goto(`${h.baseUrl}/books/${tab}`)
         await page.waitForSelector(`text=${text}`, { timeout: 15000 })

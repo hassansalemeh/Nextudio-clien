@@ -8,6 +8,9 @@ import { booksGet, booksPost } from '../api'
 import { money } from '../format'
 import type { BooksData, Entry, PaymentToPost } from '../types'
 import EntriesTable from './EntriesTable'
+import EntryFilters, { ListTotal } from './EntryFilters'
+import { filterQuery, NO_FILTERS } from '../listTools'
+import type { Filters } from '../listTools'
 import EntryForm from './EntryForm'
 
 // Money in or money out: the form, then what was recorded. On the money-in side also the payments saved on the
@@ -15,7 +18,9 @@ import EntryForm from './EntryForm'
 function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksData }) {
   const toast = useToast()
   const kind = direction === 'in' ? 'money_in' : 'money_out'
-  const entries = useLoadData(() => booksGet<Entry[]>(`/entries?kind=${kind}&limit=300`), [kind], 'Could not load the entries.')
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  const listPath = `/entries${filterQuery(kind, filters)}`
+  const entries = useLoadData(() => booksGet<Entry[]>(listPath), [listPath], 'Could not load the entries.')
   const toPost = useLoadData(() => (direction === 'in' ? booksGet<PaymentToPost[]>('/payments-to-post') : Promise.resolve([])), [direction], 'Could not load the payments.')
   const [postAccount, setPostAccount] = useState('')
   const [postCategory, setPostCategory] = useState('')
@@ -97,8 +102,10 @@ function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksDat
 
       <div className="card">
         <h2>Recorded</h2>
+        <EntryFilters data={data} filters={filters} onChange={setFilters} direction={direction} />
+        {entries.data && <ListTotal entries={entries.data} />}
         {entries.error && <p className="error-message">{entries.error}</p>}
-        {entries.loading && !entries.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={entries.data ?? []} onChanged={refresh} data={data} />}
+        {entries.loading && !entries.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={entries.data ?? []} onChanged={refresh} data={data} emptyMessage={Object.values(filters).some(Boolean) ? 'Nothing matches these filters.' : undefined} />}
       </div>
     </>
   )

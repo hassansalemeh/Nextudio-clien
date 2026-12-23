@@ -48,6 +48,10 @@ function EntryForm({ direction, data, onSaved }: Props) {
   const place = places.find((a) => a.id === accountId) ?? null
   const project = data.projects.find((p) => p.id === projectId) ?? null
   const wantsProject = category !== null && (category.needs_project || category.to_project_account)
+  // a partners category posts to the partner chosen: each partner has their own account in the chart
+  const partners = data.accounts.filter((account) => account.kind === 'partners' && account.is_active)
+  const partnerCategory = category?.account_kind === 'partners'
+  const partner = partnerCategory && who.startsWith('partner:') ? partners.find((account) => account.id === who.slice(8)) ?? null : null
 
   // what this entry will post, shown before saving
   const value = Number(amount)
@@ -55,6 +59,8 @@ function EntryForm({ direction, data, onSaved }: Props) {
   if (place && category && value > 0) {
     const other = category.to_project_account
       ? { code: 'Project account', name: project ? `Client money: ${project.name}` : 'choose the project' }
+      : partner
+      ? { code: partner.code, name: partner.name }
       : { code: category.account_code ?? '', name: category.account_name ?? '' }
     const placeRow = { code: place.code, name: place.name, amount: value }
     if (direction === 'in') posting.push({ side: 'Dr', ...placeRow }, { side: 'Cr', ...other, amount: value })
@@ -77,6 +83,7 @@ function EntryForm({ direction, data, onSaved }: Props) {
     if (!(value > 0)) return setError('Enter the amount (greater than 0).')
     if (wantsProject && !projectId) return setError('Choose the project.')
     if (!description.trim()) return setError('Enter a description.')
+    if (who.startsWith('partner:') && !partnerCategory) return setError('A partner can only be chosen with a partners category (salaries, commissions, drawings, money from partners).')
     const [whoKind, whoId] = who.split(':')
     if (!(await confirmNotDuplicate(confirm, accountId, value, date))) return
     setSaving(true)
@@ -91,6 +98,7 @@ function EntryForm({ direction, data, onSaved }: Props) {
         external_ref: reference || null,
         supplier_id: whoKind === 'supplier' ? whoId : null,
         employee_id: whoKind === 'employee' ? whoId : null,
+        ...(whoKind === 'partner' ? { partner_account_id: whoId } : {}),
         counterparty_name: !who && whoName.trim() ? whoName : null,
         ...(direction === 'in' ? { invoice_id: payFor.startsWith('invoice:') ? payFor.slice(8) : null, open_item_id: payFor.startsWith('open:') ? payFor.slice(5) : null } : {}),
       })
@@ -125,7 +133,7 @@ function EntryForm({ direction, data, onSaved }: Props) {
         </label>
         <label className="form-field">
           Category
-          <select value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setPayFor('') }}>
+          <select value={categoryId} onChange={(e) => { setCategoryId(e.target.value); setPayFor(''); if (direction === 'in') setWho('') }}>
             <option value="">Select a category</option>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
@@ -150,6 +158,16 @@ function EntryForm({ direction, data, onSaved }: Props) {
               <option value="">Someone else (type the name)</option>
               <optgroup label="Suppliers">{suppliers.map((s) => <option key={s.id} value={`supplier:${s.id}`}>{s.name}</option>)}</optgroup>
               <optgroup label="Employees">{employees.map((e) => <option key={e.id} value={`employee:${e.id}`}>{e.full_name}</option>)}</optgroup>
+              <optgroup label="Partners">{partners.map((p) => <option key={p.id} value={`partner:${p.id}`}>{p.name}</option>)}</optgroup>
+            </select>
+          </label>
+        )}
+        {direction === 'in' && partnerCategory && (
+          <label className="form-field">
+            From partner
+            <select value={who} onChange={(e) => setWho(e.target.value)}>
+              <option value="">Not one partner (the shared account)</option>
+              {partners.map((p) => <option key={p.id} value={`partner:${p.id}`}>{p.name}</option>)}
             </select>
           </label>
         )}

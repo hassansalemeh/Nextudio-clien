@@ -1,0 +1,153 @@
+import { useState } from 'react'
+import PageLoader from '../../../shared/components/PageLoader'
+import { useLoadData } from '../../../shared/hooks/useLoadData'
+import { localDateString } from '../../../shared/lib/timeUtils'
+import { booksGet, query } from '../api'
+import styles from '../Books.module.css'
+import { isNegative, money } from '../format'
+import type { BooksData, Dashboard } from '../types'
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const monthName = (month: string) => `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`
+
+// Two thin bars, money in above money out, each as a share of the largest amount in the table
+function Bars({ moneyIn, moneyOut, max }: { moneyIn: number; moneyOut: number; max: number }) {
+  const width = (value: number) => `${max > 0 ? Math.max(value > 0 ? 1 : 0, (value / max) * 100) : 0}%`
+  return (
+    <div className={styles.bars} aria-hidden="true">
+      <div className={styles.barIn} style={{ width: width(moneyIn) }} />
+      <div className={styles.barOut} style={{ width: width(moneyOut) }} />
+    </div>
+  )
+}
+
+// The year at a glance: the money from the opening to today, in and out month by month, and one month by
+// category. For the company's own money, for all projects' client money, or for one project.
+function DashboardTab({ data }: { data: BooksData }) {
+  const today = localDateString()
+  const [scope, setScope] = useState<'company' | 'projects' | 'project'>('company')
+  const [projectId, setProjectId] = useState('')
+  const [year, setYear] = useState(today.slice(0, 4))
+  const [month, setMonth] = useState('')
+  const waiting = scope === 'project' && !projectId
+  const path = `/dashboard${query({ scope, project_id: scope === 'project' ? projectId : null, year, month })}`
+  const board = useLoadData(() => (waiting ? Promise.resolve(null) : booksGet<Dashboard>(path, 'Could not load the dashboard.')), [path, waiting], 'Could not load the dashboard.')
+  const d = board.data
+  const years = Array.from({ length: 4 }, (_, index) => String(Number(today.slice(0, 4)) - index))
+  const negative = (value: string) => (isNegative(value) ? 'negative' : undefined)
+  const monthMax = d ? Math.max(...d.months.flatMap((m) => [Number(m.in), Number(m.out)]), 0) : 0
+  const categoryMax = d ? Math.max(...d.categories.flatMap((c) => [Number(c.in), Number(c.out)]), 0) : 0
+
+  return (
+    <>
+      <div className={'card ' + styles.toolbar}>
+        <label>
+          Show
+          <select value={scope} onChange={(e) => setScope(e.target.value as typeof scope)}>
+            <option value="company">The company</option>
+            <option value="projects">All projects (client money)</option>
+            <option value="project">One project</option>
+          </select>
+        </label>
+        {scope === 'project' && (
+          <label>
+            Project
+            <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+              <option value="">Select a project</option>
+              {data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+        )}
+        <label>Year<select value={year} onChange={(e) => { setYear(e.target.value); setMonth('') }}>{years.map((y) => <option key={y} value={y}>{y}</option>)}</select></label>
+      </div>
+      {waiting ? <p className="empty-state">Choose the project.</p> : board.loading && !d ? <PageLoader label="Loading the dashboard..." /> : !d ? <p className="error-message">{board.error}</p> : (
+        <>
+          <div className="card">
+            <h2>{scope === 'company' ? "The company's money" : scope === 'projects' ? 'Client money held for all projects' : 'Client money held for this project'}, {d.from} to {d.to}</h2>
+            <dl className="dashboard-metrics">
+              <div><dt>Opening</dt><dd className={negative(d.opening)}>{money(d.opening)}<span>On {d.from}</span></dd></div>
+              <div><dt>Money in</dt><dd>{money(d.money_in)}<span>Since the opening</span></dd></div>
+              <div><dt>Money out</dt><dd>{money(d.money_out)}<span>Since the opening</span></dd></div>
+              <div><dt>Now</dt><dd className={negative(d.now)}>{money(d.now)}<span>On {d.to}</span></dd></div>
+            </dl>
+            {scope === 'company' && <p className="stat-note">Money in and out here include transfers between the company's accounts and client money passing through, so they are not income and costs. Those are just below.</p>}
+          </div>
+
+          {d.glance && (
+            <div className="card">
+              <h2>{d.year} at a glance</h2>
+              <dl className="dashboard-metrics">
+                <div><dt>Income</dt><dd>{money(d.glance.income)}<span>Fees and other income</span></dd></div>
+                <div><dt>Costs</dt><dd>{money(d.glance.costs)}<span>Before partners</span></dd></div>
+                <div><dt>Result after partners</dt><dd className={negative(d.glance.result_after_partners)}>{money(d.glance.result_after_partners)}<span>{money(d.glance.result_before_partners)} before, {money(d.glance.paid_to_partners)} paid to partners</span></dd></div>
+                <div><dt>Still to collect</dt><dd>{money(d.glance.to_collect)}<span>Open invoices</span></dd></div>
+              </dl>
+            </div>
+          )}
+
+          <div className="card">
+            <h2>Money in and out by month</h2>
+            <p className="stat-note"><span className={styles.keyIn} /> Money in <span className={styles.keyOut} /> Money out. Choose a month to see it by category.</p>
+            <table className="data-table">
+              <thead><tr><th>Month</th><th className="num">In</th><th className="num">Out</th><th className={styles.barCell}></th><th></th></tr></thead>
+              <tbody>
+                {d.months.map((m) => (
+                  <tr key={m.month} className={m.month === d.month ? styles.groupRow : undefined}>
+                    <td data-label="Month">{monthName(m.month)}</td>
+                    <td data-label="In" className="num">{money(m.in)}</td>
+                    <td data-label="Out" className="num">{money(m.out)}</td>
+                    <td className={styles.barCell}><Bars moneyIn={Number(m.in)} moneyOut={Number(m.out)} max={monthMax} /></td>
+                    <td data-label="Actions">{m.month !== d.month && <button type="button" className="btn-sm btn-ghost" onClick={() => setMonth(m.month)}>By category</button>}</td>
+                  </tr>
+                ))}
+                <tr className={styles.totalRow}><td>Total</td><td className="num">{money(d.money_in)}</td><td className="num">{money(d.money_out)}</td><td></td><td></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div className="card">
+            <h2>{monthName(d.month)} by category</h2>
+            {d.categories.length === 0 ? <p className="empty-state">Nothing recorded in this month.</p> : (
+              <table className="data-table">
+                <thead><tr><th>Category</th><th className="num">In</th><th className="num">Out</th><th className={styles.barCell}></th></tr></thead>
+                <tbody>
+                  {d.categories.map((c) => (
+                    <tr key={c.label}>
+                      <td data-label="Category">{c.label}</td>
+                      <td data-label="In" className="num">{Number(c.in) > 0 ? money(c.in) : ''}</td>
+                      <td data-label="Out" className="num">{Number(c.out) > 0 ? money(c.out) : ''}</td>
+                      <td className={styles.barCell}><Bars moneyIn={Number(c.in)} moneyOut={Number(c.out)} max={categoryMax} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {d.accounts.length > 0 && (
+            <div className="card">
+              <h2>By account</h2>
+              <table className="data-table">
+                <thead><tr><th>Code</th><th>Account</th><th className="num">Opening</th><th className="num">In</th><th className="num">Out</th><th className="num">Now</th></tr></thead>
+                <tbody>
+                  {d.accounts.map((a) => (
+                    <tr key={a.account_id}>
+                      <td data-label="Code">{a.code}</td>
+                      <td data-label="Account">{a.name}</td>
+                      <td data-label="Opening" className="num">{money(a.opening)}</td>
+                      <td data-label="In" className="num">{money(a.in)}</td>
+                      <td data-label="Out" className="num">{money(a.out)}</td>
+                      <td data-label="Now" className={'num' + (isNegative(a.now) ? ' negative' : '')}>{money(a.now)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+
+export default DashboardTab

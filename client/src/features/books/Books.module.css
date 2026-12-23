@@ -175,3 +175,46 @@
   gap: 0.5rem;
   margin-bottom: 0.4rem;
 }
+
+/* Dashboard: two thin bars per row, money in above money out */
+.barCell {
+  width: 32%;
+  min-width: 120px;
+}
+
+.bars {
+  display: grid;
+  gap: 2px;
+}
+
+.barIn,
+.barOut {
+  height: 7px;
+  border-radius: 0 3px 3px 0;
+}
+
+.barIn,
+.keyIn {
+  background: var(--color-accent);
+}
+
+.barOut,
+.keyOut {
+  background: var(--color-chart-secondary);
+}
+
+.keyIn,
+.keyOut {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 2px;
+  margin-left: 0.5rem;
+  vertical-align: baseline;
+}
+
+@media (max-width: 720px) {
+  .barCell {
+    display: none;
+  }
+}

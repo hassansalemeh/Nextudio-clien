@@ -4,7 +4,7 @@ import { validate } from '../../middleware/validate'
 import { Role } from '../../shared'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
-import { accountStatementQuery, employeesQuery, idParams, openItemBody, paySalaryBody, rangeQuery, reverseBody, supplierBody, trialBalanceQuery } from './books.schemas'
+import { accountStatementQuery, employeesQuery, idParams, openItemBody, paySalaryBody, rangeQuery, reverseBody, supplierBody, suppliersQuery, trialBalanceQuery } from './books.schemas'
 import {
   accountStatement,
   cancelOpenItem,
@@ -94,10 +94,10 @@ export function registerBooksReportRoutes(app: Express) {
 
   // ---- suppliers (the same suppliers as Site Accounts) and employees ----
 
-  app.get('/api/books/suppliers', allow(Role.Admin), booksEnabled, validate({ query: rangeQuery }), async (req, res) => {
+  app.get('/api/books/suppliers', allow(Role.Admin), booksEnabled, validate({ query: suppliersQuery }), async (req, res) => {
     try {
-      const { from, to } = req.query as unknown as Range
-      res.json(await listSuppliers(organizationIdOf(req), { from, to }))
+      const { from, to, project_id } = req.query as unknown as Range & { project_id: string | null }
+      res.json(await listSuppliers(organizationIdOf(req), { from, to }, project_id))
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the suppliers')
     }

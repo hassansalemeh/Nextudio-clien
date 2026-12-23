@@ -7,10 +7,13 @@ import { getErrorMessage } from '../../../shared/lib/apiError'
 import { booksGet } from '../api'
 import styles from '../Books.module.css'
 import type { Account, BooksData, Category, Project } from '../types'
+import AccountsTab from '../components/AccountsTab'
+import DashboardTab from '../components/DashboardTab'
 import FeesTab from '../components/FeesTab'
 import MoneyTab from '../components/MoneyTab'
 import MonthCloseTab from '../components/MonthCloseTab'
 import OverviewTab from '../components/OverviewTab'
+import PartnersTab from '../components/PartnersTab'
 import { EmployeesTab, SuppliersTab } from '../components/PeopleTabs'
 import ReportsTab from '../components/ReportsTab'
 import SettingsTab from '../components/SettingsTab'
@@ -21,13 +24,16 @@ import VouchersTab from '../components/VouchersTab'
 
 const TABS = [
   { key: 'overview', label: 'Overview' },
+  { key: 'dashboard', label: 'Dashboard' },
   { key: 'money-in', label: 'Money in' },
   { key: 'money-out', label: 'Money out' },
   { key: 'transfers', label: 'Transfers' },
+  { key: 'accounts', label: 'Accounts' },
   { key: 'fees', label: 'Fees' },
   { key: 'vouchers', label: 'Vouchers' },
   { key: 'statements', label: 'Statements' },
   { key: 'to-collect', label: 'To collect' },
+  { key: 'partners', label: 'Partners' },
   { key: 'suppliers', label: 'Suppliers' },
   { key: 'employees', label: 'Employees' },
   { key: 'reports', label: 'Reports' },
@@ -83,6 +89,9 @@ function BooksPage() {
       {loading ? <PageLoader label="Loading the books..." /> : (
         <>
           {tab === 'overview' && <OverviewTab />}
+          {tab === 'dashboard' && <DashboardTab data={data} />}
+          {tab === 'accounts' && <AccountsTab data={data} />}
+          {tab === 'partners' && <PartnersTab />}
           {tab === 'money-in' && <MoneyTab key="in" direction="in" data={data} />}
           {tab === 'money-out' && <MoneyTab key="out" direction="out" data={data} />}
           {tab === 'transfers' && <TransfersTab data={data} />}
@@ -90,7 +99,7 @@ function BooksPage() {
           {tab === 'vouchers' && <VouchersTab data={data} />}
           {tab === 'statements' && <StatementsTab data={data} />}
           {tab === 'to-collect' && <ToCollectTab data={data} />}
-          {tab === 'suppliers' && <SuppliersTab />}
+          {tab === 'suppliers' && <SuppliersTab data={data} />}
           {tab === 'employees' && <EmployeesTab data={data} />}
           {tab === 'reports' && <ReportsTab data={data} />}
           {tab === 'settings' && <SettingsTab data={data} />}

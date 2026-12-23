@@ -168,7 +168,7 @@ export async function updateOpenItemCancelled(organizationId: string, id: string
 // ---- suppliers and employees ----
 
 // What Books paid each supplier or employee (live money-out entries), with how many payments and the last date
-export async function selectPaidTotals(organizationId: string, who: 'supplier_id' | 'employee_id', range: Range) {
+export async function selectPaidTotals(organizationId: string, who: 'supplier_id' | 'employee_id', range: Range, projectId: string | null = null) {
   const rows = await prisma.books_entries.groupBy({
     by: [who],
     where: {
@@ -177,6 +177,7 @@ export async function selectPaidTotals(organizationId: string, who: 'supplier_id
       reversal_of_id: null,
       reversed_at: null,
       [who]: { not: null },
+      ...(projectId ? { project_id: BigInt(projectId) } : {}),
       entry_date: { ...(range.from ? { gte: dateInput(range.from) } : {}), ...(range.to ? { lte: dateInput(range.to) } : {}) },
     },
     _sum: { amount: true },

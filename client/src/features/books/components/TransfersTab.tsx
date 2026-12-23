@@ -11,6 +11,9 @@ import { confirmNotDuplicate } from '../duplicates'
 import { money } from '../format'
 import type { BooksData, Entry } from '../types'
 import EntriesTable from './EntriesTable'
+import EntryFilters, { ListTotal } from './EntryFilters'
+import { filterQuery, NO_FILTERS } from '../listTools'
+import type { Filters } from '../listTools'
 import FeeFromSiteForm from './FeeFromSiteForm'
 import PostingLines from './PostingLines'
 
@@ -19,8 +22,11 @@ import PostingLines from './PostingLines'
 function TransfersTab({ data }: { data: BooksData }) {
   const toast = useToast()
   const confirm = useConfirm()
-  const transfers = useLoadData(() => booksGet<Entry[]>('/entries?kind=transfer&limit=300'), [], 'Could not load the transfers.')
-  const fees = useLoadData(() => booksGet<Entry[]>('/entries?kind=fee_from_site&limit=300'), [], 'Could not load the fees.')
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  const transfersPath = `/entries${filterQuery('transfer', filters)}`
+  const feesPath = `/entries${filterQuery('fee_from_site', filters)}`
+  const transfers = useLoadData(() => booksGet<Entry[]>(transfersPath), [transfersPath], 'Could not load the transfers.')
+  const fees = useLoadData(() => booksGet<Entry[]>(feesPath), [feesPath], 'Could not load the fees.')
   const [date, setDate] = useState(localDateString())
   const [fromId, setFromId] = useState('')
   const [toId, setToId] = useState('')
@@ -111,10 +117,13 @@ function TransfersTab({ data }: { data: BooksData }) {
 
       <div className="card">
         <h2>Transfers</h2>
+        <EntryFilters data={data} filters={filters} onChange={setFilters} />
+        {transfers.data && <ListTotal entries={transfers.data} />}
         {transfers.loading && !transfers.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={transfers.data ?? []} onChanged={refresh} emptyMessage="No transfers yet." />}
       </div>
       <div className="card">
         <h2>Fees taken from site money</h2>
+        {fees.data && <ListTotal entries={fees.data} />}
         {fees.loading && !fees.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={fees.data ?? []} onChanged={refresh} emptyMessage="No fees taken from site money yet." />}
       </div>
     </>

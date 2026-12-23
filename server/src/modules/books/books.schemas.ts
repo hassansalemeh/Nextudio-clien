@@ -251,6 +251,7 @@ export const statementAddBody = z.object({
 // ---- reports, to collect, suppliers, employees ----
 
 export const rangeQuery = z.object({ from: optionalIsoDate('From'), to: optionalIsoDate('To') })
+export const suppliersQuery = rangeQuery.extend({ project_id: optionalIdString('Project') })
 export const accountStatementQuery = z.object({ account_id: idString('Account'), from: optionalIsoDate('From'), to: optionalIsoDate('To') })
 export const trialBalanceQuery = z.object({ as_of: optionalIsoDate('As of') })
 const monthText = z.string({ error: 'Choose a month' }).regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'The month must look like 2027-01')

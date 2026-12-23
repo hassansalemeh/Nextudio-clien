@@ -188,7 +188,7 @@ export type ToCollect = {
   total_to_collect: string
 }
 
-export type SupplierRow = { id: string; name: string; trade: string | null; phone: string | null; is_active: boolean; paid: string; payments: number; last_paid: string | null }
+export type SupplierRow = { id: string; name: string; trade: string | null; phone: string | null; is_active: boolean; paid: string; payments: number; last_paid: string | null; code: string | null; email: string | null; is_monthly_provider: boolean; monthly_amount: string | null; category_id: string | null; provider_paid_this_month: boolean }
 export type EmployeeRow = { id: string; full_name: string; position: string; monthly_salary: string; is_active: boolean; paid_in_month: string; paid_in_year: string; last_paid: string | null; salary_paid_for_month: boolean }
 
 export type Locks = { locked_through: string | null; site_accounts_archived: boolean; months: { month: string; locked_at: string }[]; reopened: { month: string; locked_at: string; unlocked_at: string }[] }
@@ -234,4 +234,27 @@ export type Correction = {
   corrected_at: string
   undone: boolean
   can_undo: boolean
+}
+
+// A report as rows: what the screen shows and what the PDF prints are the same thing
+export type ReportSection = { heading?: string; columns: { label: string; right?: boolean }[]; rows: string[][]; total?: string[]; note?: string }
+export type ReportDocument = { name: string; title: string; subtitle: string; sections: ReportSection[] }
+
+export type PartnerRow = { account_id: string; code: string; name: string; opening: string; put_in: string; paid: string; balance: string }
+export type Partners = { partners: PartnerRow[]; totals: { put_in: string; paid: string; balance: string } }
+
+export type Dashboard = {
+  year: number
+  scope: 'company' | 'projects' | 'project'
+  from: string
+  to: string
+  opening: string
+  money_in: string
+  money_out: string
+  now: string
+  accounts: { account_id: string; code: string; name: string; opening: string; in: string; out: string; now: string }[]
+  months: { month: string; in: string; out: string }[]
+  month: string
+  categories: { label: string; in: string; out: string }[]
+  glance: { income: string; costs: string; result_before_partners: string; paid_to_partners: string; result_after_partners: string; to_collect: string } | null
 }

@@ -7,13 +7,21 @@ import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, query } from '../api'
 import styles from '../Books.module.css'
 import { isNegative, money } from '../format'
+import DocumentView, { PdfButton } from './DocumentView'
 import type { AccountStatement, BooksData, ProfitAndLoss, ProjectsReport, TrialBalance } from '../types'
 
-type Report = 'account' | 'pl' | 'trial' | 'projects'
+type Report = 'account' | 'pl' | 'trial' | 'balance' | 'cash' | 'balances' | 'ledger' | 'projects'
+// the printable document behind each report (the PDF is made from the same rows)
+const DOCUMENTS: Partial<Record<Report, string>> = { account: 'account-statement', pl: 'profit-and-loss', trial: 'trial-balance', balance: 'balance-sheet', cash: 'cash-flow', balances: 'account-balances', ledger: 'general-ledger' }
+const AS_OF: Report[] = ['trial', 'balance']
 const REPORTS: { key: Report; label: string }[] = [
   { key: 'account', label: 'Account statement' },
   { key: 'pl', label: 'Profit and loss' },
   { key: 'trial', label: 'Trial balance' },
+  { key: 'balance', label: 'Balance sheet' },
+  { key: 'cash', label: 'Cash flow' },
+  { key: 'balances', label: 'Account balances' },
+  { key: 'ledger', label: 'General ledger' },
   { key: 'projects', label: 'Per project' },
 ]
 const red = (value: string) => (isNegative(value) ? ' negative' : '')
@@ -130,13 +138,15 @@ function ProjectsReportView({ from, to }: { from: string; to: string }) {
   )
 }
 
-// The four reports, over the dates chosen at the top
+// The reports, over the dates chosen at the top. Each one also prints as a PDF.
 function ReportsTab({ data }: { data: BooksData }) {
   const [searchParams] = useSearchParams()
   const [report, setReport] = useState<Report>(searchParams.get('account') ? 'account' : 'pl')
   const [from, setFrom] = useState(`${localDateString().slice(0, 4)}-01-01`)
   const [to, setTo] = useState(localDateString())
   const [accountId, setAccountId] = useState(searchParams.get('account') ?? '')
+  const documentName = DOCUMENTS[report]
+  const documentParams = AS_OF.includes(report) ? { as_of: to } : { from, to, account_id: report === 'account' ? accountId : null }
 
   return (
     <div className="card">
@@ -153,13 +163,14 @@ function ReportsTab({ data }: { data: BooksData }) {
             </select>
           </label>
         )}
-        {report !== 'trial' && <label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>}
-        <label>{report === 'trial' ? 'As of' : 'To'}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
-        <button type="button" className="btn-sm btn-ghost" onClick={() => window.print()}>Print</button>
+        {!AS_OF.includes(report) && <label>From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>}
+        <label>{AS_OF.includes(report) ? 'As of' : 'To'}<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        {documentName && (report !== 'account' || accountId) ? <PdfButton name={documentName} params={documentParams} /> : <button type="button" className="btn-sm btn-ghost" onClick={() => window.print()}>Print</button>}
       </div>
       {report === 'account' && <AccountReport data={data} from={from} to={to} accountId={accountId} />}
       {report === 'pl' && <ProfitAndLossReport from={from} to={to} />}
       {report === 'trial' && <TrialBalanceReport to={to} />}
+      {(report === 'balance' || report === 'cash' || report === 'balances' || report === 'ledger') && documentName && <DocumentView key={report} name={documentName} params={documentParams} />}
       {report === 'projects' && <ProjectsReportView from={from} to={to} />}
     </div>
   )

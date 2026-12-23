@@ -210,8 +210,9 @@ export async function cancelOpenItem(organizationId: string, id: string, userId:
 
 // ---- suppliers and employees ----
 
-export async function listSuppliers(organizationId: string, range: Range) {
-  const totals = await reportsRepository.selectPaidTotals(organizationId, 'supplier_id', range)
+export async function listSuppliers(organizationId: string, range: Range, projectId: string | null = null) {
+  // with a project: only what was paid for that project
+  const totals = await reportsRepository.selectPaidTotals(organizationId, 'supplier_id', range, projectId)
   // what Books keeps beside the shared supplier record: chart code, email, monthly service provider
   const details = await selectSupplierDetails(organizationId)
   const month = new Date().toISOString().slice(0, 7)
