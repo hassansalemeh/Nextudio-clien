@@ -2,7 +2,7 @@ export type Account = {
   id: string
   code: string
   name: string
-  kind: 'money' | 'project' | 'income' | 'expense' | 'partners' | 'pass_through' | 'equity' | 'clearing'
+  kind: 'money' | 'project' | 'income' | 'expense' | 'partners' | 'pass_through' | 'equity' | 'clearing' | 'receivable'
   money_type: string | null
   report_group: string | null
   project_id: string | null
@@ -34,13 +34,23 @@ export type EntryLine = { id: string; account_id: string; account_code: string; 
 export type Entry = {
   id: string
   entry_date: string
-  kind: 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'opening'
+  kind: 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'fee_adjust' | 'opening'
   amount: string
   description: string
+  category_id: string | null
   category_name: string | null
   project_id: string | null
   project_name: string | null
+  supplier_id: string | null
+  employee_id: string | null
+  counterparty_name: string | null
   who: string | null
+  // a site cost: the rate and the fee it was charged (charged, not collected)
+  fee_percent: string | null
+  fee_amount: string | null
+  // the corrected version of a line that was corrected
+  edited: boolean
+  correction_id: string | null
   invoice_number: string | null
   open_item_ref: string | null
   payment_id: string | null
@@ -185,3 +195,43 @@ export type Locks = { locked_through: string | null; site_accounts_archived: boo
 
 // What every Books tab is handed: the company's accounts, categories and projects, and a way to load them again
 export type BooksData = { accounts: Account[]; categories: Category[]; projects: Project[]; reload: () => Promise<void> }
+
+export type FeeSettings = { fee_income_timing: 'collected' | 'charged'; contracting_fee_category_id: string | null; design_fee_category_id: string | null }
+
+export type FeeLine = { entry_id: string; entry_date: string; description: string; base_amount: string; fee_percent: string; fee_amount: string }
+
+export type FeeInvoice = {
+  id: string
+  invoice_number: string
+  issued_on: string
+  charged_total: string
+  discount_kind: 'none' | 'amount' | 'round5'
+  discount_amount: string
+  total: string
+  status: 'official' | 'paid' | 'cancelled'
+  lines: FeeLine[]
+}
+
+export type ProjectFees = {
+  project_id: string
+  project_name: string
+  fee_percent: string
+  fees_count_as: 'contracting' | 'design'
+  charged: string
+  discounted: string
+  collected: string
+  outstanding: string
+  preview: { lines: FeeLine[]; total: string; rounded_down_to_5: string }
+  invoices: FeeInvoice[]
+}
+
+export type Correction = {
+  id: string
+  kind: string
+  before: { entry_date: string; amount: string; description: string }
+  after: { entry_date: string; amount: string; description: string }
+  changes: Record<string, { from: unknown; to: unknown }>
+  corrected_at: string
+  undone: boolean
+  can_undo: boolean
+}

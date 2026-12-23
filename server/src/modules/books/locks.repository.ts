@@ -58,6 +58,6 @@ export async function selectDateNotInFuture(tx: Prisma.TransactionClient, date: 
   return rows[0].ok
 }
 
-export async function updateLockedThrough(tx: Db, organizationId: string, date: string) {
-  await tx.organizations.update({ where: { id: BigInt(organizationId) }, data: { books_locked_through: dateInput(date) } })
+export async function updateLockedThrough(tx: Db, organizationId: string, date: string | null) {
+  await tx.organizations.update({ where: { id: BigInt(organizationId) }, data: { books_locked_through: date === null ? null : dateInput(date) } })
 }

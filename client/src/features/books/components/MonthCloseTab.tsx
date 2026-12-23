@@ -6,9 +6,12 @@ import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { apiPost } from '../../../shared/api/client'
-import { booksDelete, booksGet, booksPut } from '../api'
+import { booksDelete, booksGet, booksPost, booksPut } from '../api'
 import styles from '../Books.module.css'
-import type { Locks } from '../types'
+import { money } from '../format'
+import type { Correction, Locks } from '../types'
+
+const CHANGE_LABELS: Record<string, string> = { entry_date: 'date', category_id: 'type', amount: 'amount', project_id: 'project', description: 'description', client_id: 'who', supplier_id: 'who', employee_id: 'who', counterparty_name: 'who' }
 
 // The twelve months before this one, newest first
 function recentMonths(): string[] {
@@ -20,12 +23,13 @@ function recentMonths(): string[] {
 }
 
 // Month close: once a month's statements are matched, lock it; nothing dated in a locked month can change.
-// Everything on or before the "locked through" date (the imported history) is locked for good.
+// Everything before the start date is locked too. Every correction made to a line is listed here, with Undo.
 function MonthCloseTab() {
   const toast = useToast()
   const confirm = useConfirm()
   const locks = useLoadData(() => booksGet<Locks>('/locks'), [], 'Could not load the locks.')
-  const [lockedThrough, setLockedThrough] = useState('')
+  const [startDate, setStartDate] = useState('')
+  const corrections = useLoadData(() => booksGet<Correction[]>('/corrections'), [], 'Could not load the corrections.')
 
   async function lock(month: string, confirmUnmatched = false) {
     try {
@@ -55,16 +59,28 @@ function MonthCloseTab() {
     if (done) toast.success(`${month} is open again.`)
   }
 
-  async function moveLockedThrough() {
-    if (!lockedThrough) return
+  async function setStart(date: string | null) {
     const done = await confirm({
-      title: `Lock everything through ${lockedThrough}?`,
-      message: 'Nothing dated on or before this day can ever change again. This date can only move forward.',
-      confirmLabel: 'Lock for good',
+      title: date ? `Lock everything before ${date}?` : 'Remove the start date?',
+      message: date ? 'Nothing dated before this day can be added, corrected or reversed.' : 'Nothing will be locked except the months locked one by one.',
+      confirmLabel: date ? 'Set the start date' : 'Remove it',
       tone: 'danger',
-      onConfirm: async () => locks.setData(await booksPut<Locks>('/locked-through', { locked_through: lockedThrough }, 'Could not move the lock date.')),
+      onConfirm: async () => locks.setData(await booksPut<Locks>('/locked-through', { locked_before: date }, 'Could not move the start date.')),
     })
-    if (done) toast.success('Lock date moved.')
+    if (done) toast.success(date ? 'Start date set.' : 'Start date removed.')
+  }
+
+  async function undo(correction: Correction) {
+    const done = await confirm({
+      title: 'Undo this correction?',
+      message: `The line goes back to ${correction.before.entry_date} · ${correction.before.description} · ${money(correction.before.amount)}.`,
+      confirmLabel: 'Undo',
+      onConfirm: async () => {
+        await booksPost(`/corrections/${correction.id}/undo`, {}, 'Could not undo the correction.')
+        await corrections.reload()
+      },
+    })
+    if (done) toast.success('Correction undone.')
   }
 
   if (locks.loading && !locks.data) return <PageLoader label="Loading..." />
@@ -107,13 +123,40 @@ function MonthCloseTab() {
       <div className="card">
         <h2>Start date</h2>
         <p className="empty-state">
-          {through ? `Everything on or before ${through} is locked for good (the history brought in from before Books).` : 'No start date is set: nothing is locked for good yet.'}
+          {through ? `Everything dated on or before ${through} is locked.` : 'No start date is set: nothing is locked except the months locked above.'}
         </p>
         <div className={styles.toolbar}>
-          <label>Lock everything through<input type="date" value={lockedThrough} min={through ?? undefined} max={localDateString()} onChange={(e) => setLockedThrough(e.target.value)} /></label>
-          <button type="button" className="btn-sm btn-outline-danger" disabled={!lockedThrough} onClick={moveLockedThrough}>Move the date</button>
+          <label>Lock everything before<input type="date" value={startDate} max={localDateString()} onChange={(e) => setStartDate(e.target.value)} /></label>
+          <button type="button" className="btn-sm btn-outline-danger" disabled={!startDate} onClick={() => setStart(startDate)}>Set the start date</button>
+          <button type="button" className="btn-sm btn-ghost" onClick={() => setStart(`${localDateString().slice(0, 7)}-01`)}>The 1st of this month</button>
+          {through && <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setStart(null)}>Remove</button>}
         </div>
+        <p className="stat-note">Once history has been imported, the start date can only move forward.</p>
         {locks.data.site_accounts_archived && <p className="stat-note">Site Accounts is archived: it can be read, not changed.</p>}
+      </div>
+
+      <div className="card">
+        <h2>Corrections</h2>
+        <p className="empty-state">Every line that was corrected. The line as first entered is kept in the books, reversed; Undo brings it back.</p>
+        {corrections.error && <p className="error-message">{corrections.error}</p>}
+        {(corrections.data ?? []).length === 0 ? <p className="stat-note">No line has been corrected.</p> : (
+          <table className="data-table">
+            <thead><tr><th>Corrected on</th><th>First entered</th><th>Corrected to</th><th>What changed</th><th></th></tr></thead>
+            <tbody>
+              {(corrections.data ?? []).map((correction) => (
+                <tr key={correction.id} className={correction.undone ? 'row-cancelled' : undefined}>
+                  <td data-label="Corrected on">{String(correction.corrected_at).slice(0, 10)}</td>
+                  <td data-label="First entered">{correction.before.entry_date} · {correction.before.description} · {money(correction.before.amount)}</td>
+                  <td data-label="Corrected to">{correction.after.entry_date} · {correction.after.description} · {money(correction.after.amount)}</td>
+                  <td data-label="What changed">{Object.keys(correction.changes).map((field) => CHANGE_LABELS[field] ?? field).join(', ')}</td>
+                  <td data-label="Actions">
+                    {correction.undone ? <span className="status-badge">Undone</span> : correction.can_undo ? <button type="button" className="btn-sm btn-ghost" onClick={() => undo(correction)}>Undo</button> : <span className="stat-note">Corrected again since</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
     </>
   )

@@ -35,7 +35,9 @@ create table books_accounts (
     -- pass_through: money received for someone else and paid on to them
     -- equity:       opening balances (one per company)
     -- clearing:     only used while an import pairs the two sides of a transfer; always ends at zero
-    kind            text not null check (kind in ('money', 'project', 'income', 'expense', 'partners', 'pass_through', 'equity', 'clearing')),
+    -- receivable:   fees charged on site costs and not collected yet (one per company; only used when fee
+    --               income is counted when charged)
+    kind            text not null check (kind in ('money', 'project', 'income', 'expense', 'partners', 'pass_through', 'equity', 'clearing', 'receivable')),
     money_type      text check (money_type in ('cash', 'wallet', 'bank', 'card')),
     -- the profit-and-loss heading an income or expense account is added up under
     report_group    text check (report_group in ('fees', 'paid_back', 'other_income', 'staff', 'office', 'sub_consultants', 'client_costs', 'bank', 'other_costs', 'partners')),
@@ -56,6 +58,7 @@ create unique index books_accounts_code_key on books_accounts(organization_id, l
 create unique index books_accounts_project_key on books_accounts(organization_id, project_id) where kind = 'project';
 create unique index books_accounts_one_equity on books_accounts(organization_id) where kind = 'equity';
 create unique index books_accounts_one_clearing on books_accounts(organization_id) where kind = 'clearing';
+create unique index books_accounts_one_receivable on books_accounts(organization_id) where kind = 'receivable';
 alter table books_accounts enable row level security;
 
 -- ---- what money comes in for and goes out on; each choice posts to one account ----
@@ -127,7 +130,7 @@ create table books_entries (
     id                bigint generated always as identity primary key,
     organization_id   bigint not null references organizations(id) on delete restrict,
     entry_date        date not null,
-    kind              text not null check (kind in ('money_in', 'money_out', 'transfer', 'fee_from_site', 'opening')),
+    kind              text not null check (kind in ('money_in', 'money_out', 'transfer', 'fee_from_site', 'fee_adjust', 'opening')),
     -- the amount as the admin sees it (a transfer's amount, a payment's amount...)
     amount            numeric(14,2) not null check (amount > 0),
     description       text not null check (trim(description) <> ''),
@@ -145,6 +148,8 @@ create table books_entries (
     -- a fee taken from site money points to the client site payment it was worked out from
     parent_entry_id   bigint,
     fee_percent       numeric(5,2) check (fee_percent between 0 and 100),
+    -- a site cost: the fee it was charged at that rate (charged, not collected)
+    fee_amount        numeric(14,2) check (fee_amount >= 0),
     -- the voucher or journal number in the source the entry came from
     external_ref      text,
     -- a reversing entry points to the entry it cancels; the cancelled entry gets reversed_at
@@ -326,6 +331,96 @@ create table books_month_locks (
 );
 create unique index books_month_locks_open_key on books_month_locks(organization_id, month) where unlocked_at is null;
 alter table books_month_locks enable row level security;
+
+-- ---- company settings for Books ----
+create table books_settings (
+    organization_id             bigint primary key references organizations(id) on delete restrict,
+    -- when a fee charged on site costs becomes income: when it is taken from site money, or when it is charged
+    fee_income_timing           text not null default 'collected' check (fee_income_timing in ('collected', 'charged')),
+    -- the fee categories a fee taken from site money posts to, by what the project's fees count as
+    contracting_fee_category_id bigint,
+    design_fee_category_id      bigint,
+    updated_at                  timestamptz not null default now(),
+    constraint books_settings_contracting_fk foreign key (organization_id, contracting_fee_category_id) references books_categories(organization_id, id) on delete restrict,
+    constraint books_settings_design_fk foreign key (organization_id, design_fee_category_id) references books_categories(organization_id, id) on delete restrict
+);
+alter table books_settings enable row level security;
+
+-- what a project's fees taken from site money count as (no row: contracting)
+create table books_project_settings (
+    organization_id bigint not null references organizations(id) on delete restrict,
+    project_id      bigint not null,
+    fees_count_as   text not null default 'contracting' check (fees_count_as in ('contracting', 'design')),
+    primary key (organization_id, project_id),
+    constraint books_project_settings_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete cascade
+);
+alter table books_project_settings enable row level security;
+
+-- ---- the fee invoice of a project: the fees charged on its site costs, made official, then paid ----
+create table books_fee_invoices (
+    id                bigint generated always as identity primary key,
+    organization_id   bigint not null references organizations(id) on delete restrict,
+    project_id        bigint not null,
+    invoice_number    text not null check (trim(invoice_number) <> ''),
+    issued_on         date not null,
+    charged_total     numeric(14,2) not null check (charged_total > 0),
+    discount_kind     text not null default 'none' check (discount_kind in ('none', 'amount', 'round5')),
+    discount_amount   numeric(14,2) not null default 0 check (discount_amount >= 0),
+    total             numeric(14,2) not null check (total > 0),
+    -- the entry that took the discount off the fee income (only when income is counted when charged)
+    discount_entry_id bigint,
+    -- the "fee taken from site money" that paid it
+    payment_entry_id  bigint,
+    created_by        bigint references app_users(id) on delete set null,
+    created_at        timestamptz not null default now(),
+    cancelled_at      timestamptz,
+    cancelled_by      bigint references app_users(id) on delete set null,
+    cancel_reason     text,
+    constraint books_fee_invoices_org_id_key unique (organization_id, id),
+    constraint books_fee_invoices_total check (total = charged_total - discount_amount),
+    constraint books_fee_invoices_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete restrict,
+    constraint books_fee_invoices_discount_same_org foreign key (organization_id, discount_entry_id) references books_entries(organization_id, id) on delete restrict,
+    constraint books_fee_invoices_payment_same_org foreign key (organization_id, payment_entry_id) references books_entries(organization_id, id) on delete restrict
+);
+create unique index books_fee_invoices_number_key on books_fee_invoices(organization_id, lower(trim(invoice_number)));
+alter table books_fee_invoices enable row level security;
+
+-- the site costs on a fee invoice. A site cost is on one live fee invoice at most: cancelling the invoice removes its rows.
+create table books_fee_invoice_entries (
+    entry_id        bigint primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    fee_invoice_id  bigint not null,
+    base_amount     numeric(14,2) not null,
+    fee_percent     numeric(5,2) not null,
+    fee_amount      numeric(14,2) not null,
+    constraint books_fee_invoice_entries_invoice_same_org foreign key (organization_id, fee_invoice_id) references books_fee_invoices(organization_id, id) on delete restrict,
+    constraint books_fee_invoice_entries_entry_same_org foreign key (organization_id, entry_id) references books_entries(organization_id, id) on delete restrict
+);
+create index books_fee_invoice_entries_invoice_idx on books_fee_invoice_entries(fee_invoice_id);
+alter table books_fee_invoice_entries enable row level security;
+
+-- ---- corrections: the original entry is reversed, never overwritten, and a replacement is posted ----
+create table books_corrections (
+    id                   bigint generated always as identity primary key,
+    organization_id      bigint not null references organizations(id) on delete restrict,
+    original_entry_id    bigint not null,
+    replacement_entry_id bigint not null,
+    -- what changed: { field: { from, to } }
+    changes              jsonb not null,
+    created_by           bigint references app_users(id) on delete set null,
+    created_at           timestamptz not null default now(),
+    -- Undo: the replacement was reversed and the original values posted again as restored_entry_id
+    undone_at            timestamptz,
+    undone_by            bigint references app_users(id) on delete set null,
+    restored_entry_id    bigint,
+    constraint books_corrections_original_same_org foreign key (organization_id, original_entry_id) references books_entries(organization_id, id) on delete restrict,
+    constraint books_corrections_replacement_same_org foreign key (organization_id, replacement_entry_id) references books_entries(organization_id, id) on delete restrict,
+    constraint books_corrections_restored_same_org foreign key (organization_id, restored_entry_id) references books_entries(organization_id, id) on delete restrict
+);
+create unique index books_corrections_original_key on books_corrections(original_entry_id);
+create unique index books_corrections_replacement_key on books_corrections(replacement_entry_id);
+create index books_corrections_org_idx on books_corrections(organization_id, created_at);
+alter table books_corrections enable row level security;
 
 -- ---- the rules the database keeps by itself, whatever the program does ----
 

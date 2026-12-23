@@ -1,30 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import Spinner from '../../../shared/components/Spinner'
 import { useToast } from '../../../shared/components/Toast'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
-import { booksGet, booksPost } from '../api'
+import { booksPost } from '../api'
 import { money } from '../format'
-import type { BooksData, Entry } from '../types'
+import type { BooksData } from '../types'
 import PostingLines from './PostingLines'
 
-type Props = {
-  data: BooksData
-  // set when the form follows a client site payment just recorded: the fee is suggested from it
-  from?: { entry: Entry } | null
-  onSaved: () => void
-  onSkip?: () => void
-}
+type Props = { data: BooksData; onSaved: () => void }
 
 // A fee taken from a project's site money: it leaves the client's money held and becomes the company's income.
-// The project's rate only suggests the amount; nothing is posted until the admin confirms here.
-function FeeFromSiteForm({ data, from = null, onSaved, onSkip }: Props) {
+// Fees are charged on site costs by themselves; this moves a fee out of the project account. With no category
+// chosen it counts as the project's own kind of fee (design or contracting, see Fees).
+function FeeFromSiteForm({ data, onSaved }: Props) {
   const toast = useToast()
-  const [date, setDate] = useState(from?.entry.entry_date ?? localDateString())
-  const [projectId, setProjectId] = useState(from?.entry.project_id ?? '')
+  const [date, setDate] = useState(localDateString())
+  const [projectId, setProjectId] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [amount, setAmount] = useState('')
-  const [percent, setPercent] = useState<string | null>(null)
   const [description, setDescription] = useState('Fee taken from site money')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -34,33 +28,20 @@ function FeeFromSiteForm({ data, from = null, onSaved, onSkip }: Props) {
   const projectAccount = data.accounts.find((a) => a.kind === 'project' && a.project_id === projectId) ?? null
   const project = data.projects.find((p) => p.id === projectId) ?? null
 
-  useEffect(() => {
-    if (!from?.entry.project_id) return
-    booksGet<{ fee_percent: string; suggested_amount: string | null }>(`/fee-suggestion?project_id=${from.entry.project_id}&amount=${from.entry.amount}`)
-      .then((suggestion) => {
-        setPercent(suggestion.fee_percent)
-        if (suggestion.suggested_amount) setAmount(String(Number(suggestion.suggested_amount)))
-      })
-      .catch(() => undefined)
-  }, [from])
-
   const value = Number(amount)
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
     setError('')
     if (!projectId) return setError('Choose the project.')
-    if (!categoryId) return setError('Choose the fee category.')
     if (!(value > 0)) return setError('Enter the fee (greater than 0).')
     setSaving(true)
     try {
       await booksPost('/fees-from-site', {
         entry_date: date,
         project_id: projectId,
-        category_id: categoryId,
+        category_id: categoryId || null,
         amount: value,
-        fee_percent: from && percent !== null ? Number(percent) : null,
-        parent_entry_id: from?.entry.id ?? null,
         description,
       })
       toast.success('Fee recorded.')
@@ -77,13 +58,6 @@ function FeeFromSiteForm({ data, from = null, onSaved, onSkip }: Props) {
 
   return (
     <form onSubmit={submit} noValidate>
-      {from && (
-        <p className="empty-state">
-          {Number(percent) > 0
-            ? `This project's fee rate is ${Number(percent)}%. On ${money(from.entry.amount)} of site money that suggests ${money(amount || 0)}. Change it or confirm it.`
-            : 'This project has no fee rate set. Type the fee, or skip.'}
-        </p>
-      )}
       <div className="form-grid">
         <label className="form-field">
           Date
@@ -91,7 +65,7 @@ function FeeFromSiteForm({ data, from = null, onSaved, onSkip }: Props) {
         </label>
         <label className="form-field">
           Project
-          <select value={projectId} disabled={from !== null} onChange={(e) => setProjectId(e.target.value)}>
+          <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
             <option value="">Select a project</option>
             {data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
@@ -99,7 +73,7 @@ function FeeFromSiteForm({ data, from = null, onSaved, onSkip }: Props) {
         <label className="form-field">
           Counts as
           <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-            <option value="">Select a fee category</option>
+            <option value="">The project's own fee kind</option>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
@@ -124,7 +98,6 @@ function FeeFromSiteForm({ data, from = null, onSaved, onSkip }: Props) {
       )}
       <div className="edit-actions">
         <button type="submit" className="btn-primary" disabled={saving}>{saving && <Spinner />} Confirm the fee</button>
-        {onSkip && <button type="button" className="btn-sm btn-ghost" onClick={onSkip}>No fee on this payment</button>}
       </div>
       {error && <p className="error-message">{error}</p>}
     </form>

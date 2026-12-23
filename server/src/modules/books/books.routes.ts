@@ -11,7 +11,6 @@ import {
   categoryBody,
   entriesQuery,
   feeFromSiteBody,
-  feeSuggestionQuery,
   idParams,
   lockedThroughBody,
   lockMonthBody,
@@ -27,13 +26,13 @@ import {
   createMoneyIn,
   createMoneyOut,
   createTransfer,
-  feeSuggestion,
   listEntries,
   listPaymentsToPost,
   loadEntry,
   postPayment,
   reverse,
 } from './entries.service'
+import { registerBooksFeeRoutes } from './fees.routes'
 import { loadLocks, lockMonth, moveLockedThrough, unlockMonth } from './locks.service'
 import { registerBooksReportRoutes } from './reports.routes'
 import { registerBooksStatementRoutes } from './statements.routes'
@@ -41,6 +40,7 @@ import { registerBooksVoucherRoutes } from './vouchers.routes'
 
 // Books: admin only, and only for a company that has it switched on (organizations.books_enabled).
 export function registerBooksRoutes(app: Express) {
+  registerBooksFeeRoutes(app)
   registerBooksVoucherRoutes(app)
   registerBooksStatementRoutes(app)
   registerBooksReportRoutes(app)
@@ -141,16 +141,6 @@ export function registerBooksRoutes(app: Express) {
     }
   })
 
-  // What the project's fee rate suggests for a client site payment. Only a suggestion: the admin confirms the fee.
-  app.get('/api/books/fee-suggestion', allow(Role.Admin), booksEnabled, validate({ query: feeSuggestionQuery }), async (req, res) => {
-    try {
-      const { project_id, amount } = req.query as unknown as { project_id: string; amount: number }
-      res.json(await feeSuggestion(organizationIdOf(req), project_id, amount))
-    } catch (err) {
-      sendBooksError(res, err, 'Failed to work out the fee')
-    }
-  })
-
   app.post('/api/books/fees-from-site', allow(Role.Admin), booksEnabled, validate({ body: feeFromSiteBody }), async (req, res) => {
     try {
       res.status(201).json(await createFeeFromSite(organizationIdOf(req), req.body, req.user!.id))
@@ -214,7 +204,10 @@ export function registerBooksRoutes(app: Express) {
 
   app.put('/api/books/locked-through', allow(Role.Admin), booksEnabled, validate({ body: lockedThroughBody }), async (req, res) => {
     try {
-      res.json(await moveLockedThrough(organizationIdOf(req), req.body.locked_through))
+      // locked_before is the start date of the open books: everything up to the day before it is locked
+      const { locked_before, locked_through } = req.body as { locked_before: string | null; locked_through: string | null }
+      const through = locked_before ? new Date(Date.parse(`${locked_before}T00:00:00Z`) - 86400000).toISOString().slice(0, 10) : locked_through
+      res.json(await moveLockedThrough(organizationIdOf(req), through))
     } catch (err) {
       sendBooksError(res, err, 'Failed to move the lock date')
     }

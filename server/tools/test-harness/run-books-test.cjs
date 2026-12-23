@@ -96,11 +96,10 @@ async function main() {
   record('client site money is not saved as a payment', siteMoney.json?.payment_id === null && (await a.get(`/api/payments?project_id=${p1.projectId}`)).json.length === 1)
 
   const suggestion = await a.get(`/api/books/fee-suggestion?project_id=${p1.projectId}&amount=10000`)
-  record('the fee is suggested from the project rate (10% of 10,000)', suggestion.status === 200 && suggestion.json.suggested_amount === '1000.00' && suggestion.json.fee_percent === '10.00', JSON.stringify(suggestion.json))
-  const noRate = await a.get(`/api/books/fee-suggestion?project_id=${p2.projectId}&amount=10000`)
-  record('a project with no fee rate suggests nothing', noRate.json.suggested_amount === null)
+  record('the old fee suggestion is gone: fees are charged on site costs, not suggested on client payments', suggestion.status === 404, `status=${suggestion.status}`)
+  record('client site money coming in is charged no fee', siteMoney.json?.fee_amount === null && siteMoney.json?.fee_percent === null)
   const entriesBeforeFee = (await db.query('select count(*)::int as n from books_entries where organization_id = $1', [A.orgId])).rows[0].n
-  record('asking for the suggestion posts nothing', entriesBeforeFee === 3, `entries=${entriesBeforeFee}`)
+  record('nothing else was posted', entriesBeforeFee === 3, `entries=${entriesBeforeFee}`)
 
   const fee = await a.post('/api/books/fees-from-site', {
     entry_date: today, project_id: p1.projectId, category_id: catContracting, amount: 1000, fee_percent: 10, parent_entry_id: siteMoney.json.id,
@@ -239,7 +238,8 @@ async function main() {
   const reverseLocked = await a.post(`/api/books/entries/${beforeLock.json.id}/reverse`, { reason: 'Too late' })
   record('an entry in the locked history cannot be reversed', reverseLocked.status === 409, `status=${reverseLocked.status}`)
   const lockBack = await a.put('/api/books/locked-through', { locked_through: old.day })
-  record('the lock date cannot move backward', lockBack.status === 400)
+  const lockSetAgain = await a.put('/api/books/locked-through', { locked_before: new Date(Date.parse(lockDay.day) + 86400000).toISOString().slice(0, 10) })
+  record('with no import loaded the start date can move back, and is set again as "locked before" a day', lockBack.status === 200 && lockBack.json.locked_through === old.day && lockSetAgain.status === 200 && lockSetAgain.json.locked_through === lockDay.day, `${lockBack.status} ${lockSetAgain.status} ${lockSetAgain.json?.locked_through}`)
   const lockedInDb = await refusedByDatabase(`
     begin;
     insert into books_entries (organization_id, entry_date, kind, amount, description) values (${A.orgId}, '${old.day}', 'money_in', 10, 'locked');

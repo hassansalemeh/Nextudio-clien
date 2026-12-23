@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import Spinner from '../../../shared/components/Spinner'
+import { useConfirm } from '../../../shared/components/ConfirmDialog'
 import { useToast } from '../../../shared/components/Toast'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, booksPost } from '../api'
+import { confirmNotDuplicate } from '../duplicates'
 import { money } from '../format'
 import type { PostingRow } from '../format'
 import type { BooksData, EmployeeRow, Entry, SupplierRow, ToCollect } from '../types'
@@ -14,6 +16,7 @@ type Props = { direction: 'in' | 'out'; data: BooksData; onSaved: (entry: Entry)
 // Money in or money out: where it arrived or left from, what it is (the category decides the account), and for whom.
 function EntryForm({ direction, data, onSaved }: Props) {
   const toast = useToast()
+  const confirm = useConfirm()
   const [date, setDate] = useState(localDateString())
   const [accountId, setAccountId] = useState('')
   const [categoryId, setCategoryId] = useState('')
@@ -75,6 +78,7 @@ function EntryForm({ direction, data, onSaved }: Props) {
     if (wantsProject && !projectId) return setError('Choose the project.')
     if (!description.trim()) return setError('Enter a description.')
     const [whoKind, whoId] = who.split(':')
+    if (!(await confirmNotDuplicate(confirm, accountId, value, date))) return
     setSaving(true)
     try {
       const entry = await booksPost<Entry>(direction === 'in' ? '/money-in' : '/money-out', {

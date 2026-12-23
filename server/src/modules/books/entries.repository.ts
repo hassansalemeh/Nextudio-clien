@@ -6,6 +6,7 @@ const ENTRY_INCLUDE = {
   category: { select: { name: true } },
   open_item: { select: { external_ref: true } },
   voucher: { select: { id: true, voucher_type: true, voucher_number: true, cancelled_at: true } },
+  correction: { select: { id: true, undone_at: true } },
   lines: { include: { account: { select: { code: true, name: true, kind: true } } }, orderBy: { id: 'asc' } },
 } satisfies Prisma.books_entriesInclude
 
@@ -58,6 +59,10 @@ function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
     payment_id: idText(row.payment_id),
     parent_entry_id: idText(row.parent_entry_id),
     fee_percent: row.fee_percent === null ? null : row.fee_percent.toFixed(2),
+    fee_amount: row.fee_amount === null ? null : moneyText(row.fee_amount),
+    // a correction replaced the line first entered: this is the corrected version
+    edited: row.correction !== null && row.correction.undone_at === null,
+    correction_id: row.correction !== null && row.correction.undone_at === null ? row.correction.id.toString() : null,
     external_ref: row.external_ref,
     reversal_of_id: idText(row.reversal_of_id),
     reversed_at: row.reversed_at,
@@ -83,7 +88,10 @@ function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
 export type EntryFilters = { from: string | null; to: string | null; account_id: string | null; project_id: string | null; kind: string | null; limit: number }
 
 export async function selectEntries(organizationId: string, filters: EntryFilters) {
-  const where: Prisma.books_entriesWhereInput = { organization_id: BigInt(organizationId) }
+  // A corrected line shows once, as its corrected version: the line first entered, the reversal that cancelled it,
+  // and a correction that was undone again stay in the ledger but are left out of the lists.
+  const superseded: Prisma.books_entriesWhereInput = { OR: [{ corrected_by: { isNot: null } }, { correction: { is: { undone_at: { not: null } } } }] }
+  const where: Prisma.books_entriesWhereInput = { organization_id: BigInt(organizationId), NOT: [superseded, { reversal_of: { is: superseded } }] }
   if (filters.from || filters.to) {
     where.entry_date = { ...(filters.from ? { gte: dateInput(filters.from) } : {}), ...(filters.to ? { lte: dateInput(filters.to) } : {}) }
   }
@@ -198,4 +206,24 @@ export async function lockOpenItemRemaining(tx: Prisma.TransactionClient, organi
     _sum: { amount: true },
   })
   return { cancelled: item.cancelled_at !== null, remaining: fromCents(cents(item.amount_open) - cents(collected._sum.amount ?? 0)) }
+}
+
+export const DUPLICATE_DAYS = 3
+
+export async function selectPossibleDuplicates(organizationId: string, accountId: string, amount: number, date: string) {
+  const day = dateInput(date).getTime()
+  const value = fromCents(cents(amount))
+  const rows = await prisma.books_entries.findMany({
+    where: {
+      organization_id: BigInt(organizationId),
+      ...LIVE_ENTRY,
+      entry_date: { gte: new Date(day - DUPLICATE_DAYS * 86400000), lte: new Date(day + DUPLICATE_DAYS * 86400000) },
+      lines: { some: { account_id: BigInt(accountId), OR: [{ debit: value }, { credit: value }] } },
+    },
+    include: ENTRY_INCLUDE,
+    orderBy: [{ entry_date: 'desc' }, { id: 'desc' }],
+    take: 10,
+  })
+  const names = await namesFor(organizationId, rows)
+  return rows.map((row) => mapEntry(row, names))
 }

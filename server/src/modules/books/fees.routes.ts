@@ -1,0 +1,105 @@
+import type { Express } from 'express'
+import { allow, organizationIdOf } from '../../middleware/auth'
+import { validate } from '../../middleware/validate'
+import { Role } from '../../shared'
+import { sendBooksError } from './books.errors'
+import { booksEnabled } from './books.gate'
+import { booksSettingsBody, correctionBody, correctionsQuery, duplicatesQuery, feeInvoiceBody, feeInvoicePayBody, idParams, projectFeeSettingsBody, reverseBody } from './books.schemas'
+import { correctEntry, listCorrections, undoCorrection } from './corrections.service'
+import { possibleDuplicates } from './entries.service'
+import { cancelFeeInvoice, loadSettings, makeFeeInvoice, payFeeInvoice, projectFees, saveProjectFeeSettings, saveSettings } from './fees.service'
+
+// Books settings, the fees charged on site costs with each project's fee invoice, corrections, and the
+// "this looks like a duplicate" check. Admin only, like the rest of Books.
+export function registerBooksFeeRoutes(app: Express) {
+  app.get('/api/books/settings', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await loadSettings(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the settings')
+    }
+  })
+
+  app.put('/api/books/settings', allow(Role.Admin), booksEnabled, validate({ body: booksSettingsBody }), async (req, res) => {
+    try {
+      res.json(await saveSettings(organizationIdOf(req), req.body))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to save the settings')
+    }
+  })
+
+  app.get('/api/books/projects/:id/fees', allow(Role.Admin), booksEnabled, validate({ params: idParams }), async (req, res) => {
+    try {
+      res.json(await projectFees(organizationIdOf(req), req.params.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the fees')
+    }
+  })
+
+  app.put('/api/books/projects/:id/fee-settings', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: projectFeeSettingsBody }), async (req, res) => {
+    try {
+      res.json(await saveProjectFeeSettings(organizationIdOf(req), req.params.id, req.body))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to save the fee rate')
+    }
+  })
+
+  // "Make it official"
+  app.post('/api/books/projects/:id/fee-invoices', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: feeInvoiceBody }), async (req, res) => {
+    try {
+      res.status(201).json(await makeFeeInvoice(organizationIdOf(req), req.params.id, req.body, req.user!.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to make the fee invoice')
+    }
+  })
+
+  app.post('/api/books/fee-invoices/:id/pay', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: feeInvoicePayBody }), async (req, res) => {
+    try {
+      res.json(await payFeeInvoice(organizationIdOf(req), req.params.id, req.body, req.user!.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to pay the fee invoice')
+    }
+  })
+
+  app.post('/api/books/fee-invoices/:id/cancel', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: reverseBody }), async (req, res) => {
+    try {
+      res.json(await cancelFeeInvoice(organizationIdOf(req), req.params.id, req.user!.id, req.body.reason))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to cancel the fee invoice')
+    }
+  })
+
+  // Registered before /api/books/entries/:id (see books.routes)
+  app.get('/api/books/entries/possible-duplicates', allow(Role.Admin), booksEnabled, validate({ query: duplicatesQuery }), async (req, res) => {
+    try {
+      res.json(await possibleDuplicates(organizationIdOf(req), req.query as unknown as { account_id: string; entry_date: string; amount: number }))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to look for duplicates')
+    }
+  })
+
+  // The original is never overwritten: it is reversed and the corrected version is posted in its place
+  app.post('/api/books/entries/:id/correct', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: correctionBody }), async (req, res) => {
+    try {
+      res.json(await correctEntry(organizationIdOf(req), req.params.id, req.body, req.user!.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to correct the line')
+    }
+  })
+
+  app.get('/api/books/corrections', allow(Role.Admin), booksEnabled, validate({ query: correctionsQuery }), async (req, res) => {
+    try {
+      res.json(await listCorrections(organizationIdOf(req), req.query as unknown as { from: string | null; to: string | null }))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the corrections')
+    }
+  })
+
+  app.post('/api/books/corrections/:id/undo', allow(Role.Admin), booksEnabled, validate({ params: idParams }), async (req, res) => {
+    try {
+      res.json(await undoCorrection(organizationIdOf(req), req.params.id, req.user!.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to undo the correction')
+    }
+  })
+}

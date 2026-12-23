@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
+import { useConfirm } from '../../../shared/components/ConfirmDialog'
 import { useToast } from '../../../shared/components/Toast'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, booksPost } from '../api'
+import { confirmNotDuplicate } from '../duplicates'
 import { money } from '../format'
 import type { BooksData, Entry } from '../types'
 import EntriesTable from './EntriesTable'
@@ -16,6 +18,7 @@ import PostingLines from './PostingLines'
 // (the one move that does count as income).
 function TransfersTab({ data }: { data: BooksData }) {
   const toast = useToast()
+  const confirm = useConfirm()
   const transfers = useLoadData(() => booksGet<Entry[]>('/entries?kind=transfer&limit=300'), [], 'Could not load the transfers.')
   const fees = useLoadData(() => booksGet<Entry[]>('/entries?kind=fee_from_site&limit=300'), [], 'Could not load the fees.')
   const [date, setDate] = useState(localDateString())
@@ -41,6 +44,7 @@ function TransfersTab({ data }: { data: BooksData }) {
     setError('')
     if (!from || !to) return setError('Choose both accounts.')
     if (!(value > 0)) return setError('Enter the amount (greater than 0).')
+    if (!(await confirmNotDuplicate(confirm, from.id, value, date))) return
     setSaving(true)
     try {
       await booksPost('/transfers', { entry_date: date, from_account_id: from.id, to_account_id: to.id, amount: value, description: description.trim() || `Transfer from ${from.name} to ${to.name}` })

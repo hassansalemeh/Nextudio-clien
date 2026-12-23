@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { idString, isoDate, optionalIdString, optionalIsoDate, optionalText, text } from '../../shared'
 
-export const ACCOUNT_KINDS = ['money', 'project', 'income', 'expense', 'partners', 'pass_through', 'equity', 'clearing'] as const
+export const ACCOUNT_KINDS = ['money', 'project', 'income', 'expense', 'partners', 'pass_through', 'equity', 'clearing', 'receivable'] as const
 export const MONEY_TYPES = ['cash', 'wallet', 'bank', 'card'] as const
 export const REPORT_GROUPS = ['fees', 'paid_back', 'other_income', 'staff', 'office', 'sub_consultants', 'client_costs', 'bank', 'other_costs', 'partners'] as const
 export const ENTRY_KINDS = ['money_in', 'money_out', 'transfer', 'fee_from_site', 'opening'] as const
@@ -81,11 +81,12 @@ export const transferBody = z.object({
   external_ref: optionalText('Reference', { max: 100 }),
 })
 
-// A fee taken from a project's site money: always confirmed by the admin, never posted on its own
+// A fee taken from a project's site money: moves a fee that was charged (or any agreed fee) to the company
 export const feeFromSiteBody = z.object({
   entry_date: isoDate('Date'),
   project_id: idString('Project'),
-  category_id: idString('Category'),
+  // empty: the project's own fee category (design or contracting), as set in Settings
+  category_id: optionalIdString('Category'),
   amount: amount(),
   fee_percent: z.number().finite().min(0).max(100).nullable().optional().default(null),
   parent_entry_id: optionalIdString('Client site payment'),
@@ -113,13 +114,52 @@ export const entriesQuery = z.object({
   limit: z.coerce.number().int().min(1).max(5000).optional().default(1000),
 })
 
-export const feeSuggestionQuery = z.object({
-  project_id: idString('Project'),
+export const lockMonthBody = z.object({ confirm_unmatched: z.boolean().optional().default(false) })
+// locked_before: the start date of the open books; everything dated before it is locked. null: nothing is locked.
+export const lockedThroughBody = z.object({ locked_through: optionalIsoDate('Locked through'), locked_before: optionalIsoDate('Start date') })
+
+// ---- corrections: only what is sent changes; the account never does ----
+export const correctionBody = z.object({
+  entry_date: isoDate('Date').optional(),
+  category_id: idString('Category').optional(),
+  amount: amount().optional(),
+  project_id: idString('Project').nullable().optional(),
+  description: text('Description', { max: 500 }).optional(),
+  client_id: idString('Client').nullable().optional(),
+  supplier_id: idString('Supplier').nullable().optional(),
+  employee_id: idString('Employee').nullable().optional(),
+  counterparty_name: z.string().trim().min(1).max(200).nullable().optional(),
+})
+export const correctionsQuery = z.object({ from: optionalIsoDate('From'), to: optionalIsoDate('To') })
+export const duplicatesQuery = z.object({
+  account_id: idString('Account'),
+  entry_date: isoDate('Date'),
   amount: z.coerce.number().finite().positive('Amount must be greater than 0'),
 })
 
-export const lockMonthBody = z.object({ confirm_unmatched: z.boolean().optional().default(false) })
-export const lockedThroughBody = z.object({ locked_through: isoDate('Locked through') })
+// ---- fees on site costs ----
+export const booksSettingsBody = z.object({
+  fee_income_timing: z.enum(['collected', 'charged']),
+  contracting_fee_category_id: optionalIdString('Contracting fee category'),
+  design_fee_category_id: optionalIdString('Design fee category'),
+})
+export const projectFeeSettingsBody = z.object({
+  fee_percent: z.number().finite().min(0, 'The fee rate must be between 0 and 100').max(100, 'The fee rate must be between 0 and 100'),
+  fees_count_as: z.enum(['contracting', 'design']),
+})
+export const feeInvoiceBody = z.object({
+  issued_on: isoDate('Date'),
+  // only the site costs dated up to this day; empty: all of them
+  through: optionalIsoDate('Up to'),
+  discount_kind: z.enum(['none', 'amount', 'round5']).optional().default('none'),
+  discount_amount: z.number().finite().positive().nullable().optional().default(null),
+})
+export const feeInvoicePayBody = z.object({
+  entry_date: isoDate('Date'),
+  from_account_id: optionalIdString('From account'),
+  to_account_id: optionalIdString('To account'),
+  description: optionalText('Description', { max: 500 }),
+})
 
 // ---- vouchers ----
 

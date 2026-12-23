@@ -8,6 +8,7 @@ export const KIND_LABELS: Record<string, string> = {
   money_out: 'Money out',
   transfer: 'Transfer',
   fee_from_site: 'Fee from site money',
+  fee_adjust: 'Fee discount',
   opening: 'Opening balance',
 }
 
@@ -18,6 +19,7 @@ export const ACCOUNT_KIND_LABELS: Record<string, string> = {
   expense: 'Cost',
   partners: 'Partners',
   pass_through: 'Money passed on for others',
+  receivable: 'Fees charged, not collected',
   equity: 'Opening balance equity',
   clearing: 'Transfers on the way',
 }

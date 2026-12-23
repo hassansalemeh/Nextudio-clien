@@ -7,7 +7,7 @@ import { bigIdOrNull, cents, dateInput, dateOnly, fromCents } from './books.shar
 // and is refused unless the lines balance, every account is this company's and switched on, and the date is open.
 // The database checks the same things again by itself (see the books migration).
 
-export type EntryKind = 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'opening'
+export type EntryKind = 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'fee_adjust' | 'opening'
 
 export type PostingLine = { account_id: string; debit?: number; credit?: number; project_id?: string | null }
 
@@ -27,6 +27,7 @@ export type EntryHeader = {
   payment_id?: string | null
   parent_entry_id?: string | null
   fee_percent?: number | null
+  fee_amount?: number | null
   external_ref?: string | null
   import_batch_id?: string | null
   import_source?: string | null
@@ -99,6 +100,7 @@ export async function postEntry(
       payment_id: bigIdOrNull(header.payment_id),
       parent_entry_id: bigIdOrNull(header.parent_entry_id),
       fee_percent: header.fee_percent ?? null,
+      fee_amount: header.fee_amount === null || header.fee_amount === undefined ? null : fromCents(cents(header.fee_amount)),
       external_ref: header.external_ref ?? null,
       import_batch_id: bigIdOrNull(header.import_batch_id),
       import_source: header.import_source ?? null,
@@ -130,6 +132,8 @@ export async function reverseEntry(tx: Prisma.TransactionClient, organizationId:
   })
   if (original.reversal_of_id !== null) throw new HttpError(400, 'This entry is itself a reversal and cannot be reversed')
   if (original.reversed_at !== null) throw new HttpError(400, 'This entry is already reversed')
+  const onFeeInvoice = await tx.books_fee_invoice_entries.findUnique({ where: { entry_id: original.id }, select: { fee_invoice: { select: { invoice_number: true } } } })
+  if (onFeeInvoice) throw new HttpError(400, `This site cost is on fee invoice ${onFeeInvoice.fee_invoice.invoice_number}. Cancel that fee invoice first`)
   await assertDateOpen(tx, organizationId, dateOnly(original.entry_date))
 
   await tx.$executeRaw`UPDATE books_entries SET reversed_at = now(), reversed_by = ${BigInt(userId)}, reverse_reason = ${reason} WHERE id = ${original.id}`
@@ -149,6 +153,8 @@ export async function reverseEntry(tx: Prisma.TransactionClient, organizationId:
       invoice_id: original.invoice_id,
       open_item_id: original.open_item_id,
       payment_id: original.payment_id,
+      fee_percent: original.fee_percent,
+      fee_amount: original.fee_amount,
       external_ref: original.external_ref,
       reversal_of_id: original.id,
       created_by: BigInt(userId),

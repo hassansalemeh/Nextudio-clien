@@ -40,13 +40,15 @@ export async function unlockMonth(organizationId: string, month: string, userId:
   return locksRepository.selectLockState(organizationId)
 }
 
-// The start-of-the-books lock only ever moves forward: history that is locked stays locked
-export async function moveLockedThrough(organizationId: string, date: string) {
+// The start of the books: everything dated up to `date` is locked (null: nothing is). The admin can set it freely
+// until an import has loaded the history; after that it only moves forward, so loaded history stays locked.
+export async function moveLockedThrough(organizationId: string, date: string | null) {
   await prisma.$transaction(async (tx) => {
-    if (!(await locksRepository.selectDateNotInFuture(tx, date))) throw new HttpError(400, 'The lock date cannot be in the future')
+    if (date !== null && !(await locksRepository.selectDateNotInFuture(tx, date))) throw new HttpError(400, 'The lock date cannot be in the future')
     const state = await locksRepository.selectLockState(organizationId, tx)
-    if (state.locked_through !== null && date < state.locked_through) {
-      throw new HttpError(400, `The books are already locked through ${state.locked_through}; the lock date can only move forward`)
+    const imported = (await tx.books_import_batches.count({ where: { organization_id: BigInt(organizationId) } })) > 0
+    if (imported && state.locked_through !== null && (date === null || date < state.locked_through)) {
+      throw new HttpError(400, `The imported history is locked through ${state.locked_through}; the start date can only move forward`)
     }
     await locksRepository.updateLockedThrough(tx, organizationId, date)
   })

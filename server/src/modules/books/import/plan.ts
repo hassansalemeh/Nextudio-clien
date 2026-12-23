@@ -67,7 +67,7 @@ export type PlannedLine = { account: string; debit?: number; credit?: number; pr
 export type PlannedEntry = {
   source: string
   date: string
-  kind: 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'opening'
+  kind: 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'fee_adjust' | 'opening'
   cents: number
   description: string
   category: string | null

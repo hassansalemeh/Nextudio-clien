@@ -7,6 +7,7 @@ import { getErrorMessage } from '../../../shared/lib/apiError'
 import { booksGet } from '../api'
 import styles from '../Books.module.css'
 import type { Account, BooksData, Category, Project } from '../types'
+import FeesTab from '../components/FeesTab'
 import MoneyTab from '../components/MoneyTab'
 import MonthCloseTab from '../components/MonthCloseTab'
 import OverviewTab from '../components/OverviewTab'
@@ -23,6 +24,7 @@ const TABS = [
   { key: 'money-in', label: 'Money in' },
   { key: 'money-out', label: 'Money out' },
   { key: 'transfers', label: 'Transfers' },
+  { key: 'fees', label: 'Fees' },
   { key: 'vouchers', label: 'Vouchers' },
   { key: 'statements', label: 'Statements' },
   { key: 'to-collect', label: 'To collect' },
@@ -84,6 +86,7 @@ function BooksPage() {
           {tab === 'money-in' && <MoneyTab key="in" direction="in" data={data} />}
           {tab === 'money-out' && <MoneyTab key="out" direction="out" data={data} />}
           {tab === 'transfers' && <TransfersTab data={data} />}
+          {tab === 'fees' && <FeesTab data={data} />}
           {tab === 'vouchers' && <VouchersTab data={data} />}
           {tab === 'statements' && <StatementsTab data={data} />}
           {tab === 'to-collect' && <ToCollectTab data={data} />}

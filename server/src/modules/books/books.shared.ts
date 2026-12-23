@@ -17,7 +17,7 @@ export const fromCents = (value: number) => (value / 100).toFixed(2)
 
 // Accounts whose balance is shown as debit minus credit; every other kind is shown as credit minus debit, so a
 // project account, an income account or the partners' account reads as a positive number when it holds money.
-export const DEBIT_KINDS = new Set(['money', 'expense', 'clearing'])
+export const DEBIT_KINDS = new Set(['money', 'expense', 'clearing', 'receivable'])
 export const balanceCents = (kind: string, debitCents: number, creditCents: number) =>
   DEBIT_KINDS.has(kind) ? debitCents - creditCents : creditCents - debitCents
 

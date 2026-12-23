@@ -8,6 +8,7 @@ import * as accountsRepository from './accounts.repository'
 import { cents, MONEY_TYPE_TO_PAYMENT_METHOD } from './books.shared'
 import type { feeFromSiteBody, moneyInBody, moneyOutBody, transferBody } from './books.schemas'
 import * as entriesRepository from './entries.repository'
+import * as feesRepository from './fees.repository'
 import type { EntryFilters } from './entries.repository'
 import { assertDateNotInFuture, postEntry, reverseEntry } from './posting'
 import type { PostingLine } from './posting'
@@ -74,7 +75,8 @@ export async function loadEntry(organizationId: string, id: string) {
   return entry
 }
 
-export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyIn, userId: string) {
+// reusePaymentId: a correction of a line that already recorded a payment keeps that payment instead of saving another
+export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyIn, userId: string, { reusePaymentId = null }: { reusePaymentId?: string | null } = {}) {
   await assertDateNotInFuture(tx, input.entry_date)
   const place = await moneyAccount(tx, organizationId, input.money_account_id)
   const cat = await category(tx, organizationId, input.category_id, 'in')
@@ -91,7 +93,9 @@ export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClien
   }
 
   const otherSide = cat.to_project_account ? await ensureProjectAccount(tx, organizationId, input.project_id!) : cat.account_id!.toString()
-  const payment_id = cat.records_payment
+  const payment_id = reusePaymentId
+    ? reusePaymentId
+    : cat.records_payment
     ? await recordPayment(tx, organizationId, {
         project_id: input.project_id!,
         invoice_id: input.invoice_id,
@@ -135,15 +139,34 @@ export async function createMoneyIn(organizationId: string, input: MoneyIn, user
   return loadEntry(organizationId, id)
 }
 
-export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyOut, userId: string) {
+// A site cost (money out that goes to the project account) is charged the project's fee rate there and then. The
+// fee is charged, not collected: the money stays in the project account until a fee is taken from site money.
+// feePercent: a correction keeps the rate the line was first charged at.
+export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyOut, userId: string, { feePercent }: { feePercent?: number } = {}) {
   await assertDateNotInFuture(tx, input.entry_date)
   const place = await moneyAccount(tx, organizationId, input.money_account_id)
   const cat = await category(tx, organizationId, input.category_id, 'out')
   if ((cat.needs_project || cat.to_project_account) && !input.project_id) throw new HttpError(400, `"${cat.name}" needs a project`)
   await checkWho(tx, organizationId, input)
-  if (input.project_id) await projectOf(tx, organizationId, input.project_id)
+  const project = input.project_id ? await projectOf(tx, organizationId, input.project_id) : null
   const amountValue = roundMoney(input.amount)
   const otherSide = cat.to_project_account ? await ensureProjectAccount(tx, organizationId, input.project_id!) : cat.account_id!.toString()
+  const lines: PostingLine[] = [
+    { account_id: otherSide, debit: amountValue, project_id: input.project_id },
+    { account_id: place.id.toString(), credit: amountValue },
+  ]
+  const rate = cat.to_project_account ? (feePercent ?? Number(project!.nextudio_share_percent)) : 0
+  const feeAmount = rate > 0 ? roundMoney((amountValue * rate) / 100) : 0
+  if (feeAmount > 0 && (await feesRepository.selectSettings(organizationId, tx)).fee_income_timing === 'charged') {
+    // counted as income now: owed by the project's site money until it is taken
+    const feeCategory = await feesRepository.selectFeeCategory(organizationId, input.project_id!, tx)
+    const receivable = await feesRepository.selectReceivableAccount(organizationId, tx)
+    if (!feeCategory?.account || feeCategory.account.kind !== 'income' || !receivable) {
+      throw new HttpError(400, 'Fee income is set to "when charged": choose the fee categories in Settings and add a "fees charged, not collected" account first')
+    }
+    lines.push({ account_id: receivable, debit: feeAmount, project_id: input.project_id })
+    lines.push({ account_id: feeCategory.account.id.toString(), credit: feeAmount, project_id: input.project_id })
+  }
 
   return postEntry(
     tx,
@@ -159,13 +182,12 @@ export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClie
       supplier_id: input.supplier_id,
       employee_id: input.employee_id,
       counterparty_name: input.counterparty_name,
+      fee_percent: cat.to_project_account ? rate : null,
+      fee_amount: cat.to_project_account ? feeAmount : null,
       external_ref: input.external_ref,
       created_by: userId,
     },
-    [
-      { account_id: otherSide, debit: amountValue, project_id: input.project_id },
-      { account_id: place.id.toString(), credit: amountValue },
-    ]
+    lines
   )
 }
 
@@ -204,13 +226,9 @@ export async function createTransfer(organizationId: string, input: Transfer, us
 
 const idOf = (value: bigint | null) => (value === null ? null : value.toString())
 
-// What the project's fee rate suggests for one client site payment: never posted by itself, only shown for the
-// admin to confirm (or change) as a "fee taken from site money".
-export async function feeSuggestion(organizationId: string, projectId: string, siteAmount: number) {
-  const project = await accountsRepository.selectProject(organizationId, projectId)
-  if (!project) throw new HttpError(404, 'Project not found')
-  const rate = Number(project.nextudio_share_percent)
-  return { project_id: projectId, fee_percent: rate.toFixed(2), suggested_amount: rate > 0 ? roundMoney((siteAmount * rate) / 100).toFixed(2) : null }
+// Live entries that look like the one about to be saved: the same account, the same amount, at most 3 days apart
+export async function possibleDuplicates(organizationId: string, query: { account_id: string; entry_date: string; amount: number }) {
+  return entriesRepository.selectPossibleDuplicates(organizationId, query.account_id, roundMoney(query.amount), query.entry_date)
 }
 
 // The fee moves out of the client's money held for the project and becomes the company's income. If the cash also
@@ -218,7 +236,9 @@ export async function feeSuggestion(organizationId: string, projectId: string, s
 export async function createFeeFromSiteWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: FeeFromSite, userId: string) {
   await assertDateNotInFuture(tx, input.entry_date)
   const project = await projectOf(tx, organizationId, input.project_id)
-  const cat = await category(tx, organizationId, input.category_id, 'in')
+  const categoryId = input.category_id ?? (await feesRepository.selectFeeCategory(organizationId, input.project_id, tx))?.id.toString() ?? null
+  if (!categoryId) throw new HttpError(400, 'Choose the fee categories in Settings first, or pick a category')
+  const cat = await category(tx, organizationId, categoryId, 'in')
   const feeAccount = cat.account_id === null ? null : await accountsRepository.selectAccountRow(organizationId, cat.account_id.toString(), tx)
   if (!feeAccount || feeAccount.kind !== 'income') throw new HttpError(400, 'A fee taken from site money must use a fee category that posts to an income account')
   if (input.invoice_id && !cat.records_payment) throw new HttpError(400, 'Only a fee category that records payments can pay an invoice')
@@ -233,10 +253,14 @@ export async function createFeeFromSiteWithinTransaction(tx: Prisma.TransactionC
 
   const amountValue = roundMoney(input.amount)
   const projectAccount = await ensureProjectAccount(tx, organizationId, input.project_id)
-  const lines: PostingLine[] = [
-    { account_id: projectAccount, debit: amountValue, project_id: input.project_id },
-    { account_id: feeAccount.id.toString(), credit: amountValue, project_id: input.project_id },
-  ]
+  // A fee already counted as income when it was charged is not income a second time: taking it clears what the
+  // project owed first, and only what is taken beyond that is new income.
+  const owed = await feesRepository.selectReceivableCents(organizationId, input.project_id, tx)
+  const receivable = owed > 0 ? await feesRepository.selectReceivableAccount(organizationId, tx) : null
+  const clears = receivable ? Math.min(owed, cents(amountValue)) : 0
+  const lines: PostingLine[] = [{ account_id: projectAccount, debit: amountValue, project_id: input.project_id }]
+  if (clears > 0) lines.push({ account_id: receivable!, credit: clears / 100, project_id: input.project_id })
+  if (cents(amountValue) > clears) lines.push({ account_id: feeAccount.id.toString(), credit: (cents(amountValue) - clears) / 100, project_id: input.project_id })
   let method: string | null = null
   if (input.from_account_id || input.to_account_id) {
     if (!input.from_account_id || !input.to_account_id) throw new HttpError(400, 'Say both where the cash was and where it went, or neither')
@@ -268,7 +292,7 @@ export async function createFeeFromSiteWithinTransaction(tx: Prisma.TransactionC
       kind: 'fee_from_site',
       amount: amountValue,
       description: input.description,
-      category_id: input.category_id,
+      category_id: categoryId,
       project_id: input.project_id,
       client_id: project.client_id.toString(),
       invoice_id: input.invoice_id,

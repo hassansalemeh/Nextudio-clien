@@ -9,16 +9,14 @@ import { money } from '../format'
 import type { BooksData, Entry, PaymentToPost } from '../types'
 import EntriesTable from './EntriesTable'
 import EntryForm from './EntryForm'
-import FeeFromSiteForm from './FeeFromSiteForm'
 
 // Money in or money out: the form, then what was recorded. On the money-in side also the payments saved on the
-// Payments page that are not in the books yet, and the fee suggested after a client site payment.
+// Payments page that are not in the books yet. A site cost is charged the project's fee by itself (see Fees).
 function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksData }) {
   const toast = useToast()
   const kind = direction === 'in' ? 'money_in' : 'money_out'
   const entries = useLoadData(() => booksGet<Entry[]>(`/entries?kind=${kind}&limit=300`), [kind], 'Could not load the entries.')
   const toPost = useLoadData(() => (direction === 'in' ? booksGet<PaymentToPost[]>('/payments-to-post') : Promise.resolve([])), [direction], 'Could not load the payments.')
-  const [feeFrom, setFeeFrom] = useState<Entry | null>(null)
   const [postAccount, setPostAccount] = useState('')
   const [postCategory, setPostCategory] = useState('')
   const [posting, setPosting] = useState('')
@@ -31,9 +29,7 @@ function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksDat
   }
 
   function saved(entry: Entry) {
-    // client money for site work: offer the fee the project's rate suggests (never posted on its own)
-    const category = data.categories.find((c) => c.name === entry.category_name && c.direction === 'in')
-    if (direction === 'in' && category?.to_project_account) setFeeFrom(entry)
+    if (entry.fee_amount && Number(entry.fee_amount) > 0) toast.success(`Fee charged to the project: ${money(entry.fee_amount)} (${Number(entry.fee_percent)}%). It stays in the project account until it is taken.`)
     refresh()
   }
 
@@ -57,13 +53,6 @@ function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksDat
         <h2>{direction === 'in' ? 'Money in' : 'Money out'}</h2>
         <EntryForm direction={direction} data={data} onSaved={saved} />
       </div>
-
-      {feeFrom && (
-        <div className="card entry-panel">
-          <h2>Fee on this site payment?</h2>
-          <FeeFromSiteForm data={data} from={{ entry: feeFrom }} onSaved={() => { setFeeFrom(null); refresh() }} onSkip={() => setFeeFrom(null)} />
-        </div>
-      )}
 
       {direction === 'in' && (toPost.data ?? []).length > 0 && (
         <div className="card">
@@ -109,7 +98,7 @@ function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksDat
       <div className="card">
         <h2>Recorded</h2>
         {entries.error && <p className="error-message">{entries.error}</p>}
-        {entries.loading && !entries.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={entries.data ?? []} onChanged={refresh} />}
+        {entries.loading && !entries.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={entries.data ?? []} onChanged={refresh} data={data} />}
       </div>
     </>
   )
