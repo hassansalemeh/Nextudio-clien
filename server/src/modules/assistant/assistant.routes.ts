@@ -11,6 +11,7 @@ import { RateLimitedError } from './assistant.service'
 // the admin never sees a raw error, it can hold internal details.
 function fail(res: Response, err: unknown, fallback: string) {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message })
+  console.error(`[assistant] ${fallback}:`, err) // the real error goes to the server log, never to the browser
   return res.status(500).json({ error: fallback })
 }
 
