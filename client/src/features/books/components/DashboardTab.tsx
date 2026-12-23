@@ -70,7 +70,7 @@ function DashboardTab({ data }: { data: BooksData }) {
               <div><dt>Money out</dt><dd>{money(d.money_out)}<span>Since the opening</span></dd></div>
               <div><dt>Now</dt><dd className={negative(d.now)}>{money(d.now)}<span>On {d.to}</span></dd></div>
             </dl>
-            {scope === 'company' && <p className="stat-note">Money in and out here include transfers between the company's accounts and client money passing through, so they are not income and costs. Those are just below.</p>}
+            {scope === 'company' && <p className="stat-note">Money in is what came into the company's own accounts, plus the fees charged on site costs. Transfers between accounts and earned fees moved are neither money in nor money out. Income and costs are just below.</p>}
           </div>
 
           {d.glance && (

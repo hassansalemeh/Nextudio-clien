@@ -12,12 +12,16 @@ export const idText = (value: bigint | null | undefined) => (value === null || v
 export const bigIdOrNull = (value: string | null | undefined) => (value ? BigInt(value) : null)
 
 // Money is added up in whole cents, so 0.1 + 0.2 is exactly 0.3 and a balance check never fails on a rounding crumb.
-export const cents = (amount: number | string | Prisma.Decimal) => Math.round(Number(amount) * 100)
+export const cents = (amount: number | string | Prisma.Decimal) => Math.sign(Number(amount)) * Math.round(Math.abs(Number(amount)) * 100 + 1e-7)
 export const fromCents = (value: number) => (value / 100).toFixed(2)
+
+// The one rounding rule of Books: 2 decimals at every step, half away from zero (2.345 -> 2.35, -2.345 -> -2.35).
+// The tiny nudge undoes binary crumbs such as 1.005 * 100 = 100.49999999999999.
+export const roundCents = (amount: number) => (Math.sign(amount) * Math.round(Math.abs(amount) * 100 + 1e-7)) / 100
 
 // Accounts whose balance is shown as debit minus credit; every other kind is shown as credit minus debit, so a
 // project account, an income account or the partners' account reads as a positive number when it holds money.
-export const DEBIT_KINDS = new Set(['money', 'expense', 'clearing', 'receivable'])
+export const DEBIT_KINDS = new Set(['money', 'expense', 'clearing'])
 export const balanceCents = (kind: string, debitCents: number, creditCents: number) =>
   DEBIT_KINDS.has(kind) ? debitCents - creditCents : creditCents - debitCents
 

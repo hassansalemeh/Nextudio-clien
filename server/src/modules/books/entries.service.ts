@@ -1,12 +1,12 @@
 import type { z } from 'zod'
 import type { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
-import { HttpError, roundMoney } from '../../shared'
+import { HttpError } from '../../shared'
 import { createPaymentWithinTransaction } from '../payments/payments.service'
-import { ensureProjectAccount } from './accounts.service'
+import { clientMoneyAccount } from './accounts.service'
 import * as accountsRepository from './accounts.repository'
-import { cents, MONEY_TYPE_TO_PAYMENT_METHOD } from './books.shared'
-import type { feeFromSiteBody, moneyInBody, moneyOutBody, transferBody } from './books.schemas'
+import { cents, MONEY_TYPE_TO_PAYMENT_METHOD, roundCents } from './books.shared'
+import type { feeFromSiteBody, feeMoveBody, moneyInBody, moneyOutBody, transferBody } from './books.schemas'
 import * as entriesRepository from './entries.repository'
 import * as feesRepository from './fees.repository'
 import type { EntryFilters } from './entries.repository'
@@ -16,16 +16,17 @@ import type { PostingLine } from './posting'
 // Turns what the admin typed on a Books screen (money in, money out, a transfer, a fee taken from site money) into
 // one balanced entry. postEntry() is what actually writes it.
 
-// partner_account_id is optional for the callers inside Books (salaries, vouchers, statement lines)
-type MoneyIn = Omit<z.infer<typeof moneyInBody>, 'partner_account_id'> & { partner_account_id?: string | null }
-type MoneyOut = Omit<z.infer<typeof moneyOutBody>, 'partner_account_id'> & { partner_account_id?: string | null }
+// partner_id is optional for the callers inside Books (salaries, vouchers, statement lines)
+type MoneyIn = Omit<z.infer<typeof moneyInBody>, 'partner_id'> & { partner_id?: string | null }
+type MoneyOut = Omit<z.infer<typeof moneyOutBody>, 'partner_id'> & { partner_id?: string | null }
+type FeeMove = z.infer<typeof feeMoveBody>
 type Transfer = z.infer<typeof transferBody>
 type FeeFromSite = z.infer<typeof feeFromSiteBody>
 
 async function moneyAccount(tx: Prisma.TransactionClient, organizationId: string, id: string, label = 'account') {
   const account = await accountsRepository.selectAccountRow(organizationId, id, tx)
   if (!account) throw new HttpError(400, `The ${label} does not exist`)
-  if (account.kind !== 'money') throw new HttpError(400, `The ${label} must be a money account (the safe, Whish, a bank, a card or a site cash box)`)
+  if (account.kind !== 'money') throw new HttpError(400, `The ${label} must be a money account (the safe, Whish, a bank, a card or a project's account)`)
   return account
 }
 
@@ -37,12 +38,21 @@ async function category(tx: Prisma.TransactionClient, organizationId: string, id
   return row
 }
 
-// A partners category posts to the partner chosen: each partner has their own account in the chart
-async function partnerAccount(tx: Prisma.TransactionClient, organizationId: string, cat: { name: string; account: { kind: string } | null }, partnerAccountId: string) {
+// A partners line can belong to one partner. The posting still goes to the category's own partners account; the
+// statement per partner is worked out from the lines (see partners.service).
+async function partnerOf(tx: Prisma.TransactionClient, organizationId: string, cat: { name: string; account: { kind: string } | null }, partnerId: string) {
   if (cat.account?.kind !== 'partners') throw new HttpError(400, `"${cat.name}" is not a partners category, so no partner can be chosen`)
-  const account = await accountsRepository.selectAccountRow(organizationId, partnerAccountId, tx)
-  if (!account || account.kind !== 'partners') throw new HttpError(400, 'That partner does not exist')
-  return account
+  const partner = await tx.books_partners.findFirst({ where: { organization_id: BigInt(organizationId), id: BigInt(partnerId) } })
+  if (!partner) throw new HttpError(400, 'That partner does not exist')
+  return partner
+}
+
+// Client site money and site costs belong to a project. Paid into or out of a project's own account, the project
+// is that account's; a project's account never carries another project's money.
+function siteProject(cat: { name: string; to_project_account: boolean }, place: { name: string; project_id: bigint | null }, projectId: string | null) {
+  if (!cat.to_project_account || place.project_id === null) return projectId
+  if (projectId !== null && projectId !== place.project_id.toString()) throw new HttpError(400, `${place.name} is another project's account`)
+  return place.project_id.toString()
 }
 
 async function checkWho(tx: Prisma.TransactionClient, organizationId: string, ids: { client_id?: string | null; supplier_id?: string | null; employee_id?: string | null; invoice_id?: string | null }) {
@@ -89,11 +99,12 @@ export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClien
   await assertDateNotInFuture(tx, input.entry_date)
   const place = await moneyAccount(tx, organizationId, input.money_account_id)
   const cat = await category(tx, organizationId, input.category_id, 'in')
+  input = { ...input, project_id: siteProject(cat, place, input.project_id) }
   if ((cat.needs_project || cat.to_project_account) && !input.project_id) throw new HttpError(400, `"${cat.name}" needs a project`)
   if (input.invoice_id && !cat.records_payment) throw new HttpError(400, 'Only a fee category can pay an invoice')
   await checkWho(tx, organizationId, input)
   const project = input.project_id ? await projectOf(tx, organizationId, input.project_id) : null
-  const amountValue = roundMoney(input.amount)
+  const amountValue = roundCents(input.amount)
 
   if (input.open_item_id) {
     const open = await entriesRepository.lockOpenItemRemaining(tx, organizationId, input.open_item_id)
@@ -101,8 +112,8 @@ export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClien
     if (cents(amountValue) > cents(open.remaining)) throw new HttpError(400, `This is more than is still to collect on that invoice (${open.remaining})`)
   }
 
-  const partner = input.partner_account_id ? await partnerAccount(tx, organizationId, cat, input.partner_account_id) : null
-  const otherSide = partner ? partner.id.toString() : cat.to_project_account ? await ensureProjectAccount(tx, organizationId, input.project_id!) : cat.account_id!.toString()
+  const partner = input.partner_id ? await partnerOf(tx, organizationId, cat, input.partner_id) : null
+  const otherSide = cat.to_project_account ? await clientMoneyAccount(tx, organizationId) : cat.account_id!.toString()
   const payment_id = reusePaymentId
     ? reusePaymentId
     : cat.records_payment
@@ -131,6 +142,7 @@ export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClien
       supplier_id: input.supplier_id,
       employee_id: input.employee_id,
       counterparty_name: input.counterparty_name ?? partner?.name ?? null,
+      partner_id: partner ? partner.id.toString() : null,
       invoice_id: input.invoice_id,
       open_item_id: input.open_item_id,
       payment_id,
@@ -149,33 +161,33 @@ export async function createMoneyIn(organizationId: string, input: MoneyIn, user
   return loadEntry(organizationId, id)
 }
 
-// A site cost (money out that goes to the project account) is charged the project's fee rate there and then. The
-// fee is charged, not collected: the money stays in the project account until a fee is taken from site money.
+// A site cost (money out against the client's money) is charged the project's fee rate there and then: rate x
+// cost, rounded to cents. The fee is income when charged, taken out of what is held for the client; the cash itself
+// stays in the project's account until "Move earned fees" moves it.
 // feePercent: a correction keeps the rate the line was first charged at.
 export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyOut, userId: string, { feePercent }: { feePercent?: number } = {}) {
   await assertDateNotInFuture(tx, input.entry_date)
   const place = await moneyAccount(tx, organizationId, input.money_account_id)
   const cat = await category(tx, organizationId, input.category_id, 'out')
+  input = { ...input, project_id: siteProject(cat, place, input.project_id) }
   if ((cat.needs_project || cat.to_project_account) && !input.project_id) throw new HttpError(400, `"${cat.name}" needs a project`)
   await checkWho(tx, organizationId, input)
   const project = input.project_id ? await projectOf(tx, organizationId, input.project_id) : null
-  const amountValue = roundMoney(input.amount)
-  const partner = input.partner_account_id ? await partnerAccount(tx, organizationId, cat, input.partner_account_id) : null
-  const otherSide = partner ? partner.id.toString() : cat.to_project_account ? await ensureProjectAccount(tx, organizationId, input.project_id!) : cat.account_id!.toString()
+  const amountValue = roundCents(input.amount)
+  const partner = input.partner_id ? await partnerOf(tx, organizationId, cat, input.partner_id) : null
+  const otherSide = cat.to_project_account ? await clientMoneyAccount(tx, organizationId) : cat.account_id!.toString()
   const lines: PostingLine[] = [
     { account_id: otherSide, debit: amountValue, project_id: input.project_id },
     { account_id: place.id.toString(), credit: amountValue },
   ]
   const rate = cat.to_project_account ? (feePercent ?? Number(project!.nextudio_share_percent)) : 0
-  const feeAmount = rate > 0 ? roundMoney((amountValue * rate) / 100) : 0
-  if (feeAmount > 0 && (await feesRepository.selectSettings(organizationId, tx)).fee_income_timing === 'charged') {
-    // counted as income now: owed by the project's site money until it is taken
+  const feeAmount = rate > 0 ? roundCents((amountValue * rate) / 100) : 0
+  if (feeAmount > 0) {
     const feeCategory = await feesRepository.selectFeeCategory(organizationId, input.project_id!, tx)
-    const receivable = await feesRepository.selectReceivableAccount(organizationId, tx)
-    if (!feeCategory?.account || feeCategory.account.kind !== 'income' || !receivable) {
-      throw new HttpError(400, 'Fee income is set to "when charged": choose the fee categories in Settings and add a "fees charged, not collected" account first')
+    if (!feeCategory?.account || feeCategory.account.kind !== 'income') {
+      throw new HttpError(400, `${project!.name} is charged a ${rate}% fee on site costs, and the fee is income when charged: choose the fee categories on the Fees page first`)
     }
-    lines.push({ account_id: receivable, debit: feeAmount, project_id: input.project_id })
+    lines.push({ account_id: otherSide, debit: feeAmount, project_id: input.project_id })
     lines.push({ account_id: feeCategory.account.id.toString(), credit: feeAmount, project_id: input.project_id })
   }
 
@@ -193,6 +205,7 @@ export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClie
       supplier_id: input.supplier_id,
       employee_id: input.employee_id,
       counterparty_name: input.counterparty_name ?? partner?.name ?? null,
+      partner_id: partner ? partner.id.toString() : null,
       fee_percent: cat.to_project_account ? rate : null,
       fee_amount: cat.to_project_account ? feeAmount : null,
       external_ref: input.external_ref,
@@ -207,26 +220,28 @@ export async function createMoneyOut(organizationId: string, input: MoneyOut, us
   return loadEntry(organizationId, id)
 }
 
-// Money moving between two of the company's places, or client money moving between two project accounts. Never
-// income, never a cost.
+// Money moving between two money accounts (the company's own, or a project's). Never income, never a cost. It
+// passes through the "money in transit" account when the chart has one, as the accountant's ledger does; the
+// balances are the same either way.
+async function transferLines(tx: Prisma.TransactionClient, organizationId: string, from: { id: bigint; project_id: bigint | null }, to: { id: bigint; project_id: bigint | null }, amountValue: number): Promise<PostingLine[]> {
+  const transit = await tx.books_accounts.findFirst({ where: { organization_id: BigInt(organizationId), kind: 'clearing', is_active: true }, select: { id: true } })
+  const receive = { account_id: to.id.toString(), debit: amountValue, project_id: idOf(to.project_id) }
+  const send = { account_id: from.id.toString(), credit: amountValue, project_id: idOf(from.project_id) }
+  if (!transit) return [receive, send]
+  return [receive, { account_id: transit.id.toString(), credit: amountValue }, { account_id: transit.id.toString(), debit: amountValue }, send]
+}
+
 export async function createTransferWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: Transfer, userId: string) {
   if (input.from_account_id === input.to_account_id) throw new HttpError(400, 'Choose two different accounts')
   await assertDateNotInFuture(tx, input.entry_date)
-  const from = await accountsRepository.selectAccountRow(organizationId, input.from_account_id, tx)
-  const to = await accountsRepository.selectAccountRow(organizationId, input.to_account_id, tx)
-  if (!from || !to) throw new HttpError(400, 'Account does not exist')
-  const bothPlaces = from.kind === 'money' && to.kind === 'money'
-  const bothProjects = from.kind === 'project' && to.kind === 'project'
-  if (!bothPlaces && !bothProjects) throw new HttpError(400, 'A transfer is between two money accounts, or between two project accounts')
-  const amountValue = roundMoney(input.amount)
+  const from = await moneyAccount(tx, organizationId, input.from_account_id, 'account the money leaves')
+  const to = await moneyAccount(tx, organizationId, input.to_account_id, 'account the money arrives in')
+  const amountValue = roundCents(input.amount)
   return postEntry(
     tx,
     organizationId,
     { entry_date: input.entry_date, kind: 'transfer', amount: amountValue, description: input.description, external_ref: input.external_ref, created_by: userId },
-    [
-      { account_id: to.id.toString(), debit: amountValue, project_id: idOf(to.project_id) },
-      { account_id: from.id.toString(), credit: amountValue, project_id: idOf(from.project_id) },
-    ]
+    await transferLines(tx, organizationId, from, to, amountValue)
   )
 }
 
@@ -235,15 +250,50 @@ export async function createTransfer(organizationId: string, input: Transfer, us
   return loadEntry(organizationId, id)
 }
 
+// "Move earned fees": fees already charged (and already income) are moved, as cash, from the project's account to
+// one of the company's own accounts. Not income a second time.
+export async function createFeeMoveWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: FeeMove, userId: string) {
+  if (input.from_account_id === input.to_account_id) throw new HttpError(400, 'Choose two different accounts')
+  await assertDateNotInFuture(tx, input.entry_date)
+  const project = await projectOf(tx, organizationId, input.project_id)
+  const from = await moneyAccount(tx, organizationId, input.from_account_id, 'account the fee is moved from')
+  const to = await moneyAccount(tx, organizationId, input.to_account_id, 'account the fee is moved to')
+  if (from.project_id !== null && from.project_id.toString() !== input.project_id) throw new HttpError(400, `${from.name} is another project's account`)
+  if (to.project_id !== null) throw new HttpError(400, "Earned fees move to one of the company's own accounts")
+  const amountValue = roundCents(input.amount)
+  return postEntry(
+    tx,
+    organizationId,
+    {
+      entry_date: input.entry_date,
+      kind: 'fee_move',
+      amount: amountValue,
+      description: input.description ?? `Earned fees moved: ${project.name}`.slice(0, 500),
+      project_id: input.project_id,
+      client_id: project.client_id.toString(),
+      external_ref: input.external_ref,
+      created_by: userId,
+    },
+    await transferLines(tx, organizationId, from, to, amountValue)
+  )
+}
+
+export async function createFeeMove(organizationId: string, input: FeeMove, userId: string) {
+  const id = await prisma.$transaction((tx) => createFeeMoveWithinTransaction(tx, organizationId, input, userId))
+  return loadEntry(organizationId, id)
+}
+
 const idOf = (value: bigint | null) => (value === null ? null : value.toString())
 
 // Live entries that look like the one about to be saved: the same account, the same amount, at most 3 days apart
 export async function possibleDuplicates(organizationId: string, query: { account_id: string; entry_date: string; amount: number }) {
-  return entriesRepository.selectPossibleDuplicates(organizationId, query.account_id, roundMoney(query.amount), query.entry_date)
+  return entriesRepository.selectPossibleDuplicates(organizationId, query.account_id, roundCents(query.amount), query.entry_date)
 }
 
-// The fee moves out of the client's money held for the project and becomes the company's income. If the cash also
-// physically moved (from a site cash box to the safe, say), that is two more lines in the same entry, not income.
+// A fee taken from site money that was not charged before: it moves out of the client's money held for the project
+// and becomes the company's income now. If the cash also physically moved (from the project's account to the safe,
+// say), that is two more lines in the same entry, not income. (A fee already charged on site costs is moved with
+// "Move earned fees" instead.)
 export async function createFeeFromSiteWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: FeeFromSite, userId: string) {
   await assertDateNotInFuture(tx, input.entry_date)
   const project = await projectOf(tx, organizationId, input.project_id)
@@ -262,16 +312,12 @@ export async function createFeeFromSiteWithinTransaction(tx: Prisma.TransactionC
     }
   }
 
-  const amountValue = roundMoney(input.amount)
-  const projectAccount = await ensureProjectAccount(tx, organizationId, input.project_id)
-  // A fee already counted as income when it was charged is not income a second time: taking it clears what the
-  // project owed first, and only what is taken beyond that is new income.
-  const owed = await feesRepository.selectReceivableCents(organizationId, input.project_id, tx)
-  const receivable = owed > 0 ? await feesRepository.selectReceivableAccount(organizationId, tx) : null
-  const clears = receivable ? Math.min(owed, cents(amountValue)) : 0
-  const lines: PostingLine[] = [{ account_id: projectAccount, debit: amountValue, project_id: input.project_id }]
-  if (clears > 0) lines.push({ account_id: receivable!, credit: clears / 100, project_id: input.project_id })
-  if (cents(amountValue) > clears) lines.push({ account_id: feeAccount.id.toString(), credit: (cents(amountValue) - clears) / 100, project_id: input.project_id })
+  const amountValue = roundCents(input.amount)
+  const held = await clientMoneyAccount(tx, organizationId)
+  const lines: PostingLine[] = [
+    { account_id: held, debit: amountValue, project_id: input.project_id },
+    { account_id: feeAccount.id.toString(), credit: amountValue, project_id: input.project_id },
+  ]
   let method: string | null = null
   if (input.from_account_id || input.to_account_id) {
     if (!input.from_account_id || !input.to_account_id) throw new HttpError(400, 'Say both where the cash was and where it went, or neither')

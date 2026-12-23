@@ -1219,6 +1219,8 @@ model books_entries {
   open_item_id      BigInt?
   payment_id        BigInt?
   parent_entry_id   BigInt?
+  corrects_entry_id BigInt?
+  partner_id        BigInt?
   fee_percent       Decimal?            @db.Decimal(5, 2)
   fee_amount        Decimal?            @db.Decimal(14, 2)
   external_ref      String?
@@ -1364,9 +1366,10 @@ model books_statement_lines {
 
 model books_settings {
   organization_id             BigInt   @id
-  fee_income_timing           String   @default("collected")
   contracting_fee_category_id BigInt?
   design_fee_category_id      BigInt?
+  receipt_voucher_prefix      String   @default("RV")
+  payment_voucher_prefix      String   @default("PV")
   updated_at                  DateTime @default(now()) @db.Timestamptz(6)
 }
 
@@ -1448,4 +1451,27 @@ model books_month_locks {
   locked_by       BigInt?
   unlocked_at     DateTime? @db.Timestamptz(6)
   unlocked_by     BigInt?
+  unlock_reason   String?
+}
+
+model books_lock_log {
+  id              BigInt    @id @default(autoincrement())
+  organization_id BigInt
+  action          String
+  month           DateTime? @db.Date
+  locked_through  DateTime? @db.Date
+  reason          String?
+  at              DateTime  @default(now()) @db.Timestamptz(6)
+  user_id         BigInt?
+  user_name       String?
+}
+
+model books_partners {
+  id              BigInt   @id @default(autoincrement())
+  organization_id BigInt
+  name            String
+  code            String?
+  position        Int      @default(0)
+  is_active       Boolean  @default(true)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
 }

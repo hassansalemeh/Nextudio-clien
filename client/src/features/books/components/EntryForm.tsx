@@ -8,7 +8,7 @@ import { booksGet, booksPost } from '../api'
 import { confirmNotDuplicate } from '../duplicates'
 import { money } from '../format'
 import type { PostingRow } from '../format'
-import type { BooksData, EmployeeRow, Entry, SupplierRow, ToCollect } from '../types'
+import type { BooksData, EmployeeRow, Entry, PartnerRow, Partners, SupplierRow, ToCollect } from '../types'
 import PostingLines from './PostingLines'
 
 type Props = { direction: 'in' | 'out'; data: BooksData; onSaved: (entry: Entry) => void }
@@ -28,12 +28,14 @@ function EntryForm({ direction, data, onSaved }: Props) {
   const [reference, setReference] = useState('')
   const [payFor, setPayFor] = useState('')
   const [collect, setCollect] = useState<ToCollect | null>(null)
+  const [partners, setPartners] = useState<PartnerRow[]>([])
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([])
   const [employees, setEmployees] = useState<EmployeeRow[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
+    booksGet<Partners>('/partners').then((r) => setPartners(r.partners.filter((p) => p.is_active))).catch(() => undefined)
     if (direction === 'in') {
       booksGet<ToCollect>('/to-collect').then(setCollect).catch(() => undefined)
     } else {
@@ -48,10 +50,8 @@ function EntryForm({ direction, data, onSaved }: Props) {
   const place = places.find((a) => a.id === accountId) ?? null
   const project = data.projects.find((p) => p.id === projectId) ?? null
   const wantsProject = category !== null && (category.needs_project || category.to_project_account)
-  // a partners category posts to the partner chosen: each partner has their own account in the chart
-  const partners = data.accounts.filter((account) => account.kind === 'partners' && account.is_active)
+  // a partners line can belong to one partner; with no partner chosen it is for all of them, split equally
   const partnerCategory = category?.account_kind === 'partners'
-  const partner = partnerCategory && who.startsWith('partner:') ? partners.find((account) => account.id === who.slice(8)) ?? null : null
 
   // what this entry will post, shown before saving
   const value = Number(amount)
@@ -59,8 +59,6 @@ function EntryForm({ direction, data, onSaved }: Props) {
   if (place && category && value > 0) {
     const other = category.to_project_account
       ? { code: 'Project account', name: project ? `Client money: ${project.name}` : 'choose the project' }
-      : partner
-      ? { code: partner.code, name: partner.name }
       : { code: category.account_code ?? '', name: category.account_name ?? '' }
     const placeRow = { code: place.code, name: place.name, amount: value }
     if (direction === 'in') posting.push({ side: 'Dr', ...placeRow }, { side: 'Cr', ...other, amount: value })
@@ -98,7 +96,7 @@ function EntryForm({ direction, data, onSaved }: Props) {
         external_ref: reference || null,
         supplier_id: whoKind === 'supplier' ? whoId : null,
         employee_id: whoKind === 'employee' ? whoId : null,
-        ...(whoKind === 'partner' ? { partner_account_id: whoId } : {}),
+        ...(whoKind === 'partner' ? { partner_id: whoId } : {}),
         counterparty_name: !who && whoName.trim() ? whoName : null,
         ...(direction === 'in' ? { invoice_id: payFor.startsWith('invoice:') ? payFor.slice(8) : null, open_item_id: payFor.startsWith('open:') ? payFor.slice(5) : null } : {}),
       })
@@ -126,7 +124,7 @@ function EntryForm({ direction, data, onSaved }: Props) {
         </label>
         <label className="form-field">
           {direction === 'in' ? 'Received in' : 'Paid from'}
-          <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+          <select value={accountId} onChange={(e) => { setAccountId(e.target.value); const own = places.find((a) => a.id === e.target.value)?.project_id; if (own) setProjectId(own) }}>
             <option value="">Select an account</option>
             {places.map((account) => <option key={account.id} value={account.id}>{account.name} ({money(account.balance)})</option>)}
           </select>
@@ -166,7 +164,7 @@ function EntryForm({ direction, data, onSaved }: Props) {
           <label className="form-field">
             From partner
             <select value={who} onChange={(e) => setWho(e.target.value)}>
-              <option value="">Not one partner (the shared account)</option>
+              <option value="">All partners (split equally)</option>
               {partners.map((p) => <option key={p.id} value={`partner:${p.id}`}>{p.name}</option>)}
             </select>
           </label>

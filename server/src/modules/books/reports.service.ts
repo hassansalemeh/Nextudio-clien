@@ -1,8 +1,8 @@
 import type { z } from 'zod'
 import { prisma } from '../../db'
-import { HttpError, roundMoney } from '../../shared'
+import { HttpError } from '../../shared'
 import * as accountsRepository from './accounts.repository'
-import { balanceCents, DEBIT_KINDS, fromCents } from './books.shared'
+import { balanceCents, DEBIT_KINDS, fromCents, roundCents } from './books.shared'
 import type { openItemBody, paySalaryBody, supplierBody } from './books.schemas'
 import * as entriesRepository from './entries.repository'
 import { createMoneyOutWithinTransaction, loadEntry } from './entries.service'
@@ -149,6 +149,7 @@ export async function projectsReport(organizationId: string, range: Range) {
     const otherCosts = net('expense', null, false) - clientCosts - subConsultants
     const site = mine.filter((row) => row.kind === 'project')
     const siteOf = (entryKind: string, side: 'debit' | 'credit') => sumOf(site.filter((row) => row.entry_kind === entryKind).map((row) => row[side]))
+    const feesCharged = sumOf(mine.filter((row) => row.kind === 'income' && row.entry_kind === 'money_out').map((row) => row.credit - row.debit))
     const held = sumOf(toDate.filter((row) => row.project_id === project.id && row.kind === 'project').map((row) => row.credit - row.debit))
     return {
       project_id: project.id,
@@ -164,7 +165,9 @@ export async function projectsReport(organizationId: string, range: Range) {
       earnings: fromCents(fees + paidBack + otherIncome - subConsultants - clientCosts - otherCosts),
       // the client's own money for site work: outside the company's profit and loss
       site_money_received: fromCents(siteOf('money_in', 'credit') + siteOf('opening', 'credit')),
-      site_costs_paid: fromCents(siteOf('money_out', 'debit') + siteOf('opening', 'debit')),
+      // a site cost entry also carries its fee (income credited in the same entry), which is not a site cost
+      site_costs_paid: fromCents(siteOf('money_out', 'debit') - feesCharged + siteOf('opening', 'debit')),
+      fees_charged: fromCents(feesCharged),
       fees_taken_from_site: fromCents(siteOf('fee_from_site', 'debit')),
       site_money_held: fromCents(held),
     }
@@ -198,7 +201,7 @@ export async function createOpenItem(organizationId: string, input: z.infer<type
   const problem = await entriesRepository.selectBelongs(prisma, organizationId, { client_id: input.client_id })
   if (problem) throw new HttpError(400, problem)
   if (input.project_id && !(await accountsRepository.selectProject(organizationId, input.project_id))) throw new HttpError(400, 'Project does not exist')
-  await reportsRepository.insertOpenItem(organizationId, { ...input, amount_open: roundMoney(input.amount_open) })
+  await reportsRepository.insertOpenItem(organizationId, { ...input, amount_open: roundCents(input.amount_open) })
   return toCollect(organizationId)
 }
 
@@ -258,7 +261,7 @@ export async function listEmployees(organizationId: string, month: string) {
 export async function paySalary(organizationId: string, input: z.infer<typeof paySalaryBody>, userId: string) {
   const employee = (await reportsRepository.selectEmployees(organizationId)).find((row) => row.id === input.employee_id)
   if (!employee) throw new HttpError(400, 'Employee does not exist')
-  const amountValue = roundMoney(input.amount ?? Number(employee.monthly_salary))
+  const amountValue = roundCents(input.amount ?? Number(employee.monthly_salary))
   if (!(amountValue > 0)) throw new HttpError(400, `${employee.full_name} has no monthly salary set. Type the amount`)
   let categoryId = input.category_id
   if (!categoryId) {

@@ -29,19 +29,19 @@ create table books_accounts (
     code            text not null check (trim(code) <> ''),
     name            text not null check (trim(name) <> ''),
     -- money:        a place money sits (the safe, Whish, a bank account, a card, one site's cash box)
-    -- project:      client money held for one project's site work; negative when the company advanced money
+    -- project:      the one "client money held" control account of the company: what it owes its clients for
+    --               site work. Every line on it carries the project, so what is held per project is read from
+    --               the lines. (A project's own account is a money account with project_id set.)
     -- income / expense: the company's own results
     -- partners:     partners' money put in and taken out
     -- pass_through: money received for someone else and paid on to them
     -- equity:       opening balances (one per company)
-    -- clearing:     only used while an import pairs the two sides of a transfer; always ends at zero
-    -- receivable:   fees charged on site costs and not collected yet (one per company; only used when fee
-    --               income is counted when charged)
-    kind            text not null check (kind in ('money', 'project', 'income', 'expense', 'partners', 'pass_through', 'equity', 'clearing', 'receivable')),
+    -- clearing:     money in transit: a transfer passes through it, so it always ends at zero
+    kind            text not null check (kind in ('money', 'project', 'income', 'expense', 'partners', 'pass_through', 'equity', 'clearing')),
     money_type      text check (money_type in ('cash', 'wallet', 'bank', 'card')),
     -- the profit-and-loss heading an income or expense account is added up under
     report_group    text check (report_group in ('fees', 'paid_back', 'other_income', 'staff', 'office', 'sub_consultants', 'client_costs', 'bank', 'other_costs', 'partners')),
-    -- set for a project account, and for a money account that is one site's own cash box
+    -- set for a money account that is one project's own account (client money held for its site work)
     project_id      bigint,
     -- the account or card number the bank prints on its own statements
     external_number text,
@@ -51,14 +51,12 @@ create table books_accounts (
     constraint books_accounts_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete restrict,
     constraint books_accounts_money_type check ((kind = 'money') = (money_type is not null)),
     constraint books_accounts_report_group check ((kind in ('income', 'expense')) = (report_group is not null)),
-    constraint books_accounts_project_needs_project check (kind <> 'project' or project_id is not null),
-    constraint books_accounts_project_only_for_places check (project_id is null or kind in ('project', 'money'))
+    constraint books_accounts_project_only_for_money check (project_id is null or kind = 'money')
 );
 create unique index books_accounts_code_key on books_accounts(organization_id, lower(trim(code)));
-create unique index books_accounts_project_key on books_accounts(organization_id, project_id) where kind = 'project';
+create unique index books_accounts_one_client_money on books_accounts(organization_id) where kind = 'project';
 create unique index books_accounts_one_equity on books_accounts(organization_id) where kind = 'equity';
 create unique index books_accounts_one_clearing on books_accounts(organization_id) where kind = 'clearing';
-create unique index books_accounts_one_receivable on books_accounts(organization_id) where kind = 'receivable';
 alter table books_accounts enable row level security;
 
 -- ---- what money comes in for and goes out on; each choice posts to one account ----
@@ -85,6 +83,23 @@ create table books_categories (
 );
 create unique index books_categories_name_key on books_categories(organization_id, direction, lower(trim(name)));
 alter table books_categories enable row level security;
+
+-- ---- partners: who the partners' lines belong to. The lines themselves post to the partners accounts of the
+-- chart; a partner's statement is a view: a line marked with one partner is fully theirs, a line with no
+-- partner is split equally between all of them (the last one takes the odd cent) ----
+create table books_partners (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    name            text not null check (trim(name) <> ''),
+    -- the code the partner's statement is printed under
+    code            text,
+    position        int not null default 0,
+    is_active       boolean not null default true,
+    created_at      timestamptz not null default now(),
+    constraint books_partners_org_id_key unique (organization_id, id)
+);
+create unique index books_partners_name_key on books_partners(organization_id, lower(trim(name)));
+alter table books_partners enable row level security;
 
 -- ---- one run of the 2026 import (never stores a file name or path) ----
 create table books_import_batches (
@@ -130,7 +145,7 @@ create table books_entries (
     id                bigint generated always as identity primary key,
     organization_id   bigint not null references organizations(id) on delete restrict,
     entry_date        date not null,
-    kind              text not null check (kind in ('money_in', 'money_out', 'transfer', 'fee_from_site', 'fee_adjust', 'opening')),
+    kind              text not null check (kind in ('money_in', 'money_out', 'transfer', 'fee_from_site', 'fee_adjust', 'fee_move', 'correction', 'opening')),
     -- the amount as the admin sees it (a transfer's amount, a payment's amount...)
     amount            numeric(14,2) not null check (amount > 0),
     description       text not null check (trim(description) <> ''),
@@ -147,6 +162,10 @@ create table books_entries (
     payment_id        bigint,
     -- a fee taken from site money points to the client site payment it was worked out from
     parent_entry_id   bigint,
+    -- a correction entry in the open month points to the locked line it corrects (the locked line never changes)
+    corrects_entry_id bigint,
+    -- a partners line that belongs to one partner; empty: it is split between all partners
+    partner_id        bigint,
     fee_percent       numeric(5,2) check (fee_percent between 0 and 100),
     -- a site cost: the fee it was charged at that rate (charged, not collected)
     fee_amount        numeric(14,2) check (fee_amount >= 0),
@@ -172,6 +191,8 @@ create table books_entries (
     constraint books_entries_open_item_same_org foreign key (organization_id, open_item_id) references books_open_items(organization_id, id) on delete restrict,
     constraint books_entries_payment_same_org foreign key (organization_id, payment_id) references payments(organization_id, id) on delete restrict,
     constraint books_entries_parent_same_org foreign key (organization_id, parent_entry_id) references books_entries(organization_id, id) on delete restrict,
+    constraint books_entries_corrects_same_org foreign key (organization_id, corrects_entry_id) references books_entries(organization_id, id) on delete restrict,
+    constraint books_entries_partner_same_org foreign key (organization_id, partner_id) references books_partners(organization_id, id) on delete restrict,
     constraint books_entries_reversal_same_org foreign key (organization_id, reversal_of_id) references books_entries(organization_id, id) on delete restrict,
     constraint books_entries_batch_same_org foreign key (organization_id, import_batch_id) references books_import_batches(organization_id, id) on delete restrict,
     constraint books_entries_reversed_fields_together check ((reversed_at is null) = (reverse_reason is null)),
@@ -327,19 +348,44 @@ create table books_month_locks (
     locked_at       timestamptz not null default now(),
     locked_by       bigint references app_users(id) on delete set null,
     unlocked_at     timestamptz,
-    unlocked_by     bigint references app_users(id) on delete set null
+    unlocked_by     bigint references app_users(id) on delete set null,
+    -- why it was opened again: a month is never reopened without a written reason
+    unlock_reason   text,
+    constraint books_month_locks_reason check (unlocked_at is null or trim(coalesce(unlock_reason, '')) <> '')
 );
 create unique index books_month_locks_open_key on books_month_locks(organization_id, month) where unlocked_at is null;
 alter table books_month_locks enable row level security;
 
+-- Every lock, reopening and change of the start date, as it happened. Rows are only ever added: the trigger
+-- below refuses any change or removal, whoever asks.
+create table books_lock_log (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    action          text not null check (action in ('lock', 'reopen', 'start_date')),
+    -- the month locked or reopened; empty for a change of the start date
+    month           date,
+    -- start_date: everything up to this day is locked (empty: the start date was removed)
+    locked_through  date,
+    reason          text,
+    at              timestamptz not null default now(),
+    -- kept as plain values, so the log still reads when the user is removed
+    user_id         bigint,
+    user_name       text,
+    constraint books_lock_log_reopen_reason check (action <> 'reopen' or trim(coalesce(reason, '')) <> '')
+);
+create index books_lock_log_org_idx on books_lock_log(organization_id, id);
+alter table books_lock_log enable row level security;
+
 -- ---- company settings for Books ----
 create table books_settings (
     organization_id             bigint primary key references organizations(id) on delete restrict,
-    -- when a fee charged on site costs becomes income: when it is taken from site money, or when it is charged
-    fee_income_timing           text not null default 'collected' check (fee_income_timing in ('collected', 'charged')),
-    -- the fee categories a fee taken from site money posts to, by what the project's fees count as
+    -- the fee categories a project's fees post to, by what the project's fees count as. A fee is income when it
+    -- is charged.
     contracting_fee_category_id bigint,
     design_fee_category_id      bigint,
+    -- receipt vouchers and payment vouchers are numbered apart: PREFIX-0001
+    receipt_voucher_prefix      text not null default 'RV' check (receipt_voucher_prefix ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$'),
+    payment_voucher_prefix      text not null default 'PV' check (payment_voucher_prefix ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$'),
     updated_at                  timestamptz not null default now(),
     constraint books_settings_contracting_fk foreign key (organization_id, contracting_fee_category_id) references books_categories(organization_id, id) on delete restrict,
     constraint books_settings_design_fk foreign key (organization_id, design_fee_category_id) references books_categories(organization_id, id) on delete restrict
@@ -530,6 +576,18 @@ create constraint trigger books_entries_balanced after insert on books_entries
     deferrable initially deferred for each row execute function books_entry_must_balance();
 create constraint trigger books_entry_lines_balanced after insert on books_entry_lines
     deferrable initially deferred for each row execute function books_entry_must_balance();
+
+-- The lock log is append-only: no row is ever changed or removed, whoever asks.
+create function books_lock_log_guard() returns trigger
+language plpgsql as $$
+begin
+    raise exception 'BOOKS_IMMUTABLE: the lock log is never changed or deleted';
+end
+$$;
+create trigger books_lock_log_guard before update or delete on books_lock_log
+    for each row execute function books_lock_log_guard();
+create trigger books_lock_log_no_truncate before truncate on books_lock_log
+    for each statement execute function books_lock_log_guard();
 
 -- Vouchers keep what was signed: never deleted, only ever marked cancelled once. Items and signatures are
 -- written with the voucher and never changed.

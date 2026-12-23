@@ -2,11 +2,11 @@ import type { z } from 'zod'
 import type { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
 import { HttpError } from '../../shared'
-import { cents, dateInput, dateOnly, moneyText } from './books.shared'
+import { cents, dateInput, dateOnly, moneyText, roundCents } from './books.shared'
 import type { correctionBody } from './books.schemas'
-import { createMoneyInWithinTransaction, createMoneyOutWithinTransaction } from './entries.service'
+import { createMoneyInWithinTransaction, createMoneyOutWithinTransaction, loadEntry } from './entries.service'
 import * as entriesRepository from './entries.repository'
-import { reverseEntry } from './posting'
+import { isDateLocked, postEntry, reverseEntry } from './posting'
 
 // Correcting a money in or money out line. The line first entered is never overwritten: it is reversed, the
 // corrected version is posted as a new entry, and books_corrections links the two. Every balance, fee and report
@@ -28,7 +28,7 @@ type Values = {
   counterparty_name: string | null
   invoice_id: string | null
   open_item_id: string | null
-  partner_account_id: string | null
+  partner_id: string | null
 }
 
 const CORRECTABLE = ['entry_date', 'category_id', 'amount', 'project_id', 'description', 'client_id', 'supplier_id', 'employee_id', 'counterparty_name'] as const
@@ -62,8 +62,8 @@ function valuesOf(entry: Loaded): Values {
     counterparty_name: entry.counterparty_name,
     invoice_id: id(entry.invoice_id),
     open_item_id: id(entry.open_item_id),
-    // a line posted to one partner's account stays with that partner
-    partner_account_id: entry.lines.find((line) => line.account.kind === 'partners')?.account_id.toString() ?? null,
+    // a line that belongs to one partner stays with that partner
+    partner_id: id(entry.partner_id),
   }
 }
 
@@ -166,4 +166,47 @@ export async function listCorrections(organizationId: string, range: { from: str
     // Undo is offered while the corrected version is still the live one
     can_undo: row.undone_at === null && row.replacement.reversed_at === null && row.replacement.corrected_by === null,
   }))
+}
+
+// A mistake in a locked month. The locked line is never touched: a correction entry is posted in the open month,
+// on the same accounts, for the difference (more: the same sides; less: the sides swapped), and it points back to
+// the line it corrects.
+export async function correctionEntry(organizationId: string, entryId: string, input: { entry_date: string; difference: number; description: string }, userId: string) {
+  const id = await prisma.$transaction(async (tx) => {
+    const original = await tx.books_entries.findFirst({ where: { organization_id: BigInt(organizationId), id: BigInt(entryId) }, include: { lines: { orderBy: { id: 'asc' } } } })
+    if (!original) throw new HttpError(404, 'Entry not found')
+    if (original.reversal_of_id !== null || original.reversed_at !== null) throw new HttpError(400, 'This line is reversed, so there is nothing to correct')
+    if (!(await isDateLocked(tx, organizationId, dateOnly(original.entry_date)))) throw new HttpError(400, 'This line is in the open period: correct or reverse the line itself')
+    const difference = roundCents(input.difference)
+    const ratio = Math.abs(difference) / Number(original.amount)
+    if (!(Number(original.amount) > 0)) throw new HttpError(400, 'This line has no amount to correct')
+    const more = difference > 0
+    const lines = original.lines.map((line) => {
+      const debit = roundCents(Number(line.debit) * ratio)
+      const credit = roundCents(Number(line.credit) * ratio)
+      return { account_id: line.account_id.toString(), ...(more ? { debit, credit } : { debit: credit, credit: debit }), project_id: line.project_id?.toString() ?? null }
+    })
+    const idText = (value: bigint | null) => (value === null ? null : value.toString())
+    return postEntry(
+      tx,
+      organizationId,
+      {
+        entry_date: input.entry_date,
+        kind: 'correction',
+        amount: Math.abs(difference),
+        description: input.description,
+        category_id: idText(original.category_id),
+        project_id: idText(original.project_id),
+        client_id: idText(original.client_id),
+        supplier_id: idText(original.supplier_id),
+        employee_id: idText(original.employee_id),
+        counterparty_name: original.counterparty_name,
+        partner_id: idText(original.partner_id),
+        corrects_entry_id: original.id.toString(),
+        created_by: userId,
+      },
+      lines.filter((line) => (line.debit ?? 0) > 0 || (line.credit ?? 0) > 0)
+    )
+  })
+  return loadEntry(organizationId, id)
 }

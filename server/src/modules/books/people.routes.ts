@@ -4,8 +4,9 @@ import { validate } from '../../middleware/validate'
 import { Role } from '../../shared'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
-import { dashboardQuery, documentParams, documentQuery, idParams, payProviderBody, rangeQuery, supplierDetailsBody } from './books.schemas'
-import { dashboard, type DashboardQuery, listPartners, payProvider, saveSupplierDetails } from './people.service'
+import { dashboardQuery, documentParams, documentQuery, idParams, partnerBody, payProviderBody, rangeQuery, supplierDetailsBody } from './books.schemas'
+import { createPartner, listPartners, updatePartner } from './partners.service'
+import { dashboard, type DashboardQuery, payProvider, saveSupplierDetails } from './people.service'
 import { type DocumentName, type DocumentQuery, reportDocument, reportPdf } from './reportdocs.service'
 
 // Printable report documents (as rows, or as a PDF of the same rows), partners, supplier details, monthly
@@ -33,6 +34,22 @@ export function registerBooksPeopleRoutes(app: Express) {
       res.json(await listPartners(organizationIdOf(req), req.query as unknown as { from: string | null; to: string | null }))
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the partners')
+    }
+  })
+
+  app.post('/api/books/partners', allow(Role.Admin), booksEnabled, validate({ body: partnerBody }), async (req, res) => {
+    try {
+      res.status(201).json(await createPartner(organizationIdOf(req), req.body))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to add the partner', 'A partner with that name already exists')
+    }
+  })
+
+  app.put('/api/books/partners/:id', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: partnerBody }), async (req, res) => {
+    try {
+      res.json(await updatePartner(organizationIdOf(req), req.params.id, req.body))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to save the partner', 'A partner with that name already exists')
     }
   })
 

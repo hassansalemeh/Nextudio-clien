@@ -4,8 +4,8 @@ import { validate } from '../../middleware/validate'
 import { Role } from '../../shared'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
-import { booksSettingsBody, correctionBody, correctionsQuery, duplicatesQuery, feeInvoiceBody, feeInvoicePayBody, idParams, projectFeeSettingsBody, reverseBody } from './books.schemas'
-import { correctEntry, listCorrections, undoCorrection } from './corrections.service'
+import { booksSettingsBody, correctionBody, correctionEntryBody, correctionsQuery, duplicatesQuery, feeInvoiceBody, feeInvoicePayBody, idParams, projectFeeSettingsBody, reverseBody } from './books.schemas'
+import { correctEntry, correctionEntry, listCorrections, undoCorrection } from './corrections.service'
 import { possibleDuplicates } from './entries.service'
 import { cancelFeeInvoice, loadSettings, makeFeeInvoice, payFeeInvoice, projectFees, saveProjectFeeSettings, saveSettings } from './fees.service'
 
@@ -84,6 +84,15 @@ export function registerBooksFeeRoutes(app: Express) {
       res.json(await correctEntry(organizationIdOf(req), req.params.id, req.body, req.user!.id))
     } catch (err) {
       sendBooksError(res, err, 'Failed to correct the line')
+    }
+  })
+
+  // A mistake in a locked month: the locked line stays as it is, and a correction entry is added in the open month
+  app.post('/api/books/entries/:id/correction-entry', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: correctionEntryBody }), async (req, res) => {
+    try {
+      res.status(201).json(await correctionEntry(organizationIdOf(req), req.params.id, req.body, req.user!.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to add the correction entry')
     }
   })
 

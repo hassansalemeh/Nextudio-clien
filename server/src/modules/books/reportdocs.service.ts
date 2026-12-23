@@ -5,6 +5,7 @@ import { escapeHtml } from '../documents/documents.layout'
 import { renderHtmlPdf } from '../documents/documents.pdf'
 import * as accountsRepository from './accounts.repository'
 import { balanceCents, cents, dateInput, dateOnly, DEBIT_KINDS } from './books.shared'
+import { partnerStatements } from './partners.service'
 import * as reportsRepository from './reports.repository'
 import { accountStatement, profitAndLoss, trialBalance } from './reports.service'
 
@@ -13,7 +14,7 @@ import { accountStatement, profitAndLoss, trialBalance } from './reports.service
 
 export type ReportSection = { heading?: string; columns: { label: string; right?: boolean }[]; rows: string[][]; total?: string[]; note?: string }
 export type ReportDocument = { name: string; title: string; subtitle: string; sections: ReportSection[] }
-export type DocumentQuery = { from: string | null; to: string | null; as_of: string | null; account_id: string | null; supplier_id: string | null; employee_id: string | null; project_id: string | null }
+export type DocumentQuery = { from: string | null; to: string | null; as_of: string | null; account_id: string | null; partner_id?: string | null; supplier_id: string | null; employee_id: string | null; project_id: string | null }
 
 const usd = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const money = (valueInCents: number) => usd.format(valueInCents / 100)
@@ -26,8 +27,7 @@ const R = true
 
 const KIND_HEADINGS: [string, string][] = [
   ['money', 'Money accounts'],
-  ['receivable', 'Fees charged, not collected'],
-  ['project', 'Project accounts (client money held)'],
+  ['project', 'Client money held'],
   ['pass_through', 'Money passed on for others'],
   ['income', 'Income'],
   ['expense', 'Costs'],
@@ -124,7 +124,7 @@ async function balanceSheetDoc(organizationId: string, query: DocumentQuery): Pr
     rows: [...mine.map((row) => [row.code, row.name, money(row.closing)]), ...extra],
     total: ['', `Total ${heading.toLowerCase()}`, money(sumOf(mine.map((row) => row.closing)) + extraCents)],
   })
-  const assets = list(['money', 'receivable', 'clearing'])
+  const assets = list(['money', 'clearing'])
   const owed = list(['project', 'pass_through'])
   const own = list(['equity', 'partners'])
   const result = sumOf(rows.filter((row) => row.kind === 'income').map((row) => row.closing)) - sumOf(rows.filter((row) => row.kind === 'expense').map((row) => row.closing))
@@ -148,11 +148,11 @@ type Scope = { kind: 'money'; companyOnly: boolean; projectId?: string | null } 
 // What came into and went out of a set of accounts, per month, kind of entry and category. Each entry counts once,
 // by its net effect on the set, so money moving between two accounts of the set is neither in nor out. Live entries only.
 export async function selectFlows(organizationId: string, range: { from: string | null; to: string | null }, scope: Scope) {
-  const sign = scope.kind === 'money' ? Prisma.sql`l.debit - l.credit` : Prisma.sql`l.credit - l.debit`
+  const sign = Prisma.sql`l.debit - l.credit`
   const accountFilter =
     scope.kind === 'money'
       ? Prisma.sql`a.kind = 'money' ${scope.companyOnly ? Prisma.sql`AND a.project_id IS NULL` : Prisma.empty} ${scope.projectId ? Prisma.sql`AND a.project_id = ${BigInt(scope.projectId)}` : Prisma.empty}`
-      : Prisma.sql`a.kind = 'project' ${scope.projectId ? Prisma.sql`AND a.project_id = ${BigInt(scope.projectId)}` : Prisma.empty}`
+      : Prisma.sql`a.kind = 'money' AND a.project_id IS NOT NULL ${scope.projectId ? Prisma.sql`AND a.project_id = ${BigInt(scope.projectId)}` : Prisma.empty}`
   const rows = await prisma.$queryRaw<{ month: string; kind: string; category: string | null; money_in: Prisma.Decimal | null; money_out: Prisma.Decimal | null }[]>`
     SELECT to_char(e.entry_date, 'YYYY-MM') AS month, e.kind, c.name AS category,
            sum(x.net) FILTER (WHERE x.net > 0) AS money_in, -sum(x.net) FILTER (WHERE x.net < 0) AS money_out
@@ -172,7 +172,7 @@ export async function selectFlows(organizationId: string, range: { from: string 
   return rows.map((row) => ({ month: row.month, kind: row.kind, category: row.category, in: cents(row.money_in ?? 0), out: cents(row.money_out ?? 0) }))
 }
 
-export const FLOW_LABELS: Record<string, string> = { money_in: 'Money in', money_out: 'Money out', transfer: 'Transfers', fee_from_site: 'Fees taken from site money', fee_adjust: 'Fee discounts', opening: 'Opening balances' }
+export const FLOW_LABELS: Record<string, string> = { money_in: 'Money in', money_out: 'Money out', transfer: 'Transfers', fee_from_site: 'Fees taken from site money', fee_adjust: 'Fees charged and discounts', fee_move: 'Earned fees moved', correction: 'Correction entries', opening: 'Opening balances' }
 
 async function cashFlowDoc(organizationId: string, query: DocumentQuery): Promise<ReportDocument> {
   const balances = (await accountBalances(organizationId, query)).filter((row) => row.kind === 'money')
@@ -238,25 +238,30 @@ async function generalLedgerDoc(organizationId: string, query: DocumentQuery): P
   return { name: 'general-ledger', title: 'General ledger', subtitle: period(query), sections }
 }
 
-// One statement per partner (each partner is one account of the chart), and all of them together
+// One statement per partner, and all of them together. The split of shared lines is in partners.service.
 async function partnersDoc(organizationId: string, query: DocumentQuery): Promise<ReportDocument> {
-  const partners = (await accountBalances(organizationId, query)).filter((row) => row.kind === 'partners' && (!query.account_id || row.id === query.account_id))
-  if (query.account_id && partners.length === 0) throw new HttpError(404, 'Partner account not found')
+  const all = await partnerStatements(organizationId, query)
+  const statements = query.partner_id ? all.filter((statement) => statement.partner.id === query.partner_id) : all
+  if (query.partner_id && statements.length === 0) throw new HttpError(404, 'Partner not found')
   const sections: ReportSection[] = []
-  if (!query.account_id) {
+  if (!query.partner_id) {
     sections.push({
       heading: 'All partners',
       columns: [{ label: 'Code' }, { label: 'Partner' }, { label: 'Opening', right: R }, { label: 'Put in', right: R }, { label: 'Paid to them', right: R }, { label: 'Closing', right: R }],
-      rows: partners.map((row) => [row.code, row.name, money(row.opening), money(row.in), money(row.out), money(row.closing)]),
-      total: ['', 'Total', money(sumOf(partners.map((row) => row.opening))), money(sumOf(partners.map((row) => row.in))), money(sumOf(partners.map((row) => row.out))), money(sumOf(partners.map((row) => row.closing)))],
-      note: 'A positive balance is money the partner has put in and not taken back.',
+      rows: statements.map((s) => [s.partner.code ?? '', s.partner.name, money(s.opening), money(s.put_in), money(s.paid), money(s.closing)]),
+      total: ['', 'Total', money(sumOf(statements.map((s) => s.opening))), money(sumOf(statements.map((s) => s.put_in))), money(sumOf(statements.map((s) => s.paid))), money(sumOf(statements.map((s) => s.closing)))],
+      note: 'A positive balance is money the partner has put in and not taken back. A line for all partners is split equally; the last partner takes the odd cent.',
     })
   }
-  for (const partner of partners) {
-    const { section } = await statementSection(organizationId, partner.id, query)
-    sections.push({ ...section, columns: LEDGER_COLUMNS.map((column) => (column.label === 'In' ? { ...column, label: 'Put in' } : column.label === 'Out' ? { ...column, label: 'Paid to them' } : column)) })
+  for (const s of statements) {
+    sections.push({
+      heading: [s.partner.code, s.partner.name].filter(Boolean).join(' · '),
+      columns: [{ label: 'Date' }, { label: 'Description' }, { label: 'Type' }, { label: 'Put in', right: R }, { label: 'Paid to them', right: R }, { label: 'Balance', right: R }],
+      rows: [['', 'Opening balance', '', '', '', money(s.opening)], ...s.lines.map((line) => [line.date, line.shared ? `${line.description} (share)` : line.description, line.type, line.amount > 0 ? money(line.amount) : '', line.amount < 0 ? money(-line.amount) : '', money(line.balance)])],
+      total: ['', 'Closing balance', '', money(s.put_in), money(s.paid), money(s.closing)],
+    })
   }
-  return { name: 'partners', title: query.account_id ? 'Partner statement' : 'Partners statement', subtitle: period(query), sections }
+  return { name: 'partners', title: query.partner_id ? 'Partner statement' : 'Partners statement', subtitle: period(query), sections }
 }
 
 // Everything paid to (or received back from) one supplier or one employee

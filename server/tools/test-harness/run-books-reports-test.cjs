@@ -71,21 +71,21 @@ async function main() {
   // ---- profit and loss ----
   const pl = (await a.get(`/api/books/reports/profit-and-loss?from=${LM}-01&to=${lmEnd}`)).json
   const group = (report, section, key) => report[section].find((g) => g.key === key)
-  record('fees: the design fee and the fee taken from site money, 3000', group(pl, 'income', 'fees').total === '3000.00', group(pl, 'income', 'fees').total)
-  record('costs paid back by a client are shown apart from fees', group(pl, 'income', 'paid_back').total === '150.00' && pl.income_total === '3150.00', pl.income_total)
+  record('fees: the design fee, the fee taken from site money and the fee charged on the site cost (10% of 3000), 3300', group(pl, 'income', 'fees').total === '3300.00', group(pl, 'income', 'fees').total)
+  record('costs paid back by a client are shown apart from fees', group(pl, 'income', 'paid_back').total === '150.00' && pl.income_total === '3450.00', pl.income_total)
   record(
     'costs by heading: staff 1200, office 600, sub-consultants 400, client costs 150',
     group(pl, 'costs', 'staff').total === '1200.00' && group(pl, 'costs', 'office').total === '600.00' && group(pl, 'costs', 'sub_consultants').total === '400.00' && group(pl, 'costs', 'client_costs').total === '150.00' && pl.costs_total === '2350.00',
     pl.costs_total
   )
   record('a reversed entry is in no heading', group(pl, 'costs', 'bank').total === '0.00' && group(pl, 'costs', 'bank').accounts.length === 0)
-  record('the result before partners is 800 and after partners 100', pl.result_before_partners === '800.00' && pl.partners.paid === '700.00' && pl.result_after_partners === '100.00', `${pl.result_before_partners} / ${pl.result_after_partners}`)
+  record('the result before partners is 1100 and after partners 400', pl.result_before_partners === '1100.00' && pl.partners.paid === '700.00' && pl.result_after_partners === '400.00', `${pl.result_before_partners} / ${pl.result_after_partners}`)
   const incomeAccounts = pl.income.flatMap((g) => g.accounts.map((x) => x.account_id))
   record('client site money, transfers and partners money are never income', pl.partners.received === '0.00' && incomeAccounts.every((id) => [acc.designIncome, acc.contractingIncome, acc.paidBack].includes(id)))
   const both = (await a.get(`/api/books/reports/profit-and-loss?from=${PM}-01&to=${lmEnd}`)).json
   record(
-    'over both months: income 3150, costs 2950, result 200, partners put in 5000 (shown, not counted) and took 700',
-    both.income_total === '3150.00' && both.costs_total === '2950.00' && both.result_before_partners === '200.00' && both.partners.received === '5000.00' && both.result_after_partners === '-500.00',
+    'over both months: income 3450, costs 2950, result 500, partners put in 5000 (shown, not counted) and took 700',
+    both.income_total === '3450.00' && both.costs_total === '2950.00' && both.result_before_partners === '500.00' && both.partners.received === '5000.00' && both.result_after_partners === '-200.00',
     JSON.stringify([both.income_total, both.costs_total, both.result_before_partners, both.partners, both.result_after_partners])
   )
 
@@ -110,22 +110,22 @@ async function main() {
   record('every line carries the running balance', runningOk)
   record('lines are in date order', bank.lines.every((l, i) => i === 0 || bank.lines[i - 1].entry_date <= l.entry_date))
   const accounts = (await a.get('/api/books/accounts')).json
-  const projectAccount = accounts.find((x) => x.kind === 'project' && x.project_id === p1.projectId)
+  const projectAccount = accounts.find((x) => x.kind === 'project')
   const held = (await a.get(`/api/books/reports/account-statement?account_id=${projectAccount.id}`)).json
-  record('a project account reads as client money held: in 10000, out 4000, held 6000', held.total_in === '10000.00' && held.total_out === '4000.00' && held.closing_balance === '6000.00', `${held.total_in} ${held.total_out} ${held.closing_balance}`)
+  record('the client money account reads as money held: in 10000, out 4300 (site cost, fee taken, fee charged), held 5700', held.total_in === '10000.00' && held.total_out === '4300.00' && held.closing_balance === '5700.00', `${held.total_in} ${held.total_out} ${held.closing_balance}`)
 
   // ---- per project ----
   const projects = (await a.get(`/api/books/reports/projects?from=${LM}-01&to=${lmEnd}`)).json
   const r1 = projects.projects.find((p) => p.project_id === p1.projectId)
   const r2 = projects.projects.find((p) => p.project_id === p2.projectId)
-  record('project one earned its fees less its sub-consultant: 2600', r1.fees === '3000.00' && r1.sub_consultants === '400.00' && r1.earnings === '2600.00', JSON.stringify(r1))
-  record('its site money is apart: received 10000, costs 3000, fee taken 1000, held 6000', r1.site_money_received === '10000.00' && r1.site_costs_paid === '3000.00' && r1.fees_taken_from_site === '1000.00' && r1.site_money_held === '6000.00')
+  record('project one earned its fees less its sub-consultant: 2900', r1.fees === '3300.00' && r1.sub_consultants === '400.00' && r1.earnings === '2900.00', JSON.stringify(r1))
+  record('its site money is apart: received 10000, costs 3000, fee charged 300, fee taken 1000, held 5700', r1.site_money_received === '10000.00' && r1.site_costs_paid === '3000.00' && r1.fees_charged === '300.00' && r1.fees_taken_from_site === '1000.00' && r1.site_money_held === '5700.00', JSON.stringify(r1))
   record('project two: a cost paid for the client and paid back nets to nothing', r2.client_costs === '150.00' && r2.paid_back === '150.00' && r2.earnings === '0.00' && r2.site_money_held === '0.00')
-  record('project totals add up', projects.totals.fees === '3000.00' && projects.totals.earnings === '2600.00' && projects.totals.site_money_held === '6000.00')
+  record('project totals add up', projects.totals.fees === '3300.00' && projects.totals.earnings === '2900.00' && projects.totals.site_money_held === '5700.00')
 
   // ---- overview ----
   const ov = (await a.get('/api/books/overview')).json
-  record("the overview separates the company's money from client money held", ov.money_total === '10500.00' && ov.client_money_held === '6000.00' && ov.company_money === '4500.00', `${ov.money_total} ${ov.client_money_held} ${ov.company_money}`)
+  record("the overview separates the company's money from client money held", ov.money_total === '10500.00' && ov.client_money_held === '5700.00' && ov.company_money === '4800.00', `${ov.money_total} ${ov.client_money_held} ${ov.company_money}`)
   record('it lists each money account with its balance', ov.money_accounts.find((m) => m.id === acc.bank).balance === '10000.00' && ov.money_accounts.find((m) => m.id === acc.safe).balance === '500.00')
 
   // ---- suppliers ----

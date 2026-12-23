@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import { prisma } from '../../db'
-import { HttpError, roundMoney } from '../../shared'
-import { fromCents, moneyText } from './books.shared'
+import { HttpError } from '../../shared'
+import { fromCents, moneyText, roundCents } from './books.shared'
 import type { payProviderBody, supplierDetailsBody } from './books.schemas'
 import { createMoneyOutWithinTransaction, loadEntry } from './entries.service'
 import { accountBalances, FLOW_LABELS, selectFlows } from './reportdocs.service'
@@ -10,19 +10,7 @@ import { profitAndLoss, toCollect } from './reports.service'
 
 // Partners, what Books keeps about suppliers (chart code, email, monthly service providers), and the dashboard.
 
-type Range = { from: string | null; to: string | null }
 const sumOf = (values: number[]) => values.reduce((total, value) => total + value, 0)
-
-// Each partner is one account of the chart (kind: partners), with its own code
-export async function listPartners(organizationId: string, range: Range) {
-  const partners = (await accountBalances(organizationId, range)).filter((row) => row.kind === 'partners')
-  return {
-    from: range.from,
-    to: range.to,
-    partners: partners.map((row) => ({ account_id: row.id, code: row.code, name: row.name, opening: fromCents(row.opening), put_in: fromCents(row.in), paid: fromCents(row.out), balance: fromCents(row.closing) })),
-    totals: { put_in: fromCents(sumOf(partners.map((row) => row.in))), paid: fromCents(sumOf(partners.map((row) => row.out))), balance: fromCents(sumOf(partners.map((row) => row.closing))) },
-  }
-}
 
 export async function selectSupplierDetails(organizationId: string) {
   const rows = await prisma.books_supplier_details.findMany({ where: { organization_id: BigInt(organizationId) } })
@@ -43,7 +31,7 @@ export async function saveSupplierDetails(organizationId: string, supplierId: st
     code: input.code,
     email: input.email,
     is_monthly_provider: input.is_monthly_provider,
-    monthly_amount: input.monthly_amount === null ? null : roundMoney(input.monthly_amount),
+    monthly_amount: input.monthly_amount === null ? null : roundCents(input.monthly_amount),
     category_id: input.category_id ? BigInt(input.category_id) : null,
   }
   await prisma.books_supplier_details.upsert({ where: { supplier_id: BigInt(supplierId) }, create: { supplier_id: BigInt(supplierId), organization_id: org, ...data }, update: data })
@@ -67,7 +55,7 @@ export async function payProvider(organizationId: string, input: z.infer<typeof 
   if (!supplier) throw new HttpError(400, 'Supplier does not exist')
   const details = await prisma.books_supplier_details.findUnique({ where: { supplier_id: supplier.id } })
   if (!details?.is_monthly_provider) throw new HttpError(400, `${supplier.name} is not a monthly service provider`)
-  const amountValue = roundMoney(input.amount ?? Number(details.monthly_amount ?? 0))
+  const amountValue = roundCents(input.amount ?? Number(details.monthly_amount ?? 0))
   if (!(amountValue > 0)) throw new HttpError(400, `${supplier.name} has no monthly amount set. Type the amount`)
   const categoryId = input.category_id ?? details.category_id?.toString() ?? null
   if (!categoryId) throw new HttpError(400, `Choose the category ${supplier.name} is paid under`)
@@ -100,6 +88,25 @@ export async function payProvider(organizationId: string, input: z.infer<typeof 
 
 // ---- dashboard ----
 
+const NOT_IN_OR_OUT = new Set(['transfer', 'fee_move', 'opening', 'correction'])
+
+// Fees charged on site costs per month (less discounts), as a money-in flow of the company
+async function selectFeesCharged(organizationId: string, from: string, to: string) {
+  const rows = await prisma.books_entries.findMany({
+    where: { organization_id: BigInt(organizationId), kind: { in: ['money_out', 'fee_adjust'] }, reversal_of_id: null, reversed_at: null, entry_date: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) } },
+    select: { entry_date: true, kind: true, amount: true, fee_amount: true },
+  })
+  const byMonth = new Map<string, number>()
+  for (const row of rows) {
+    // a fee_adjust without a fee amount is a discount: a negative fee
+    const fee = row.fee_amount !== null ? Math.round(Number(row.fee_amount) * 100) : row.kind === 'fee_adjust' ? -Math.round(Number(row.amount) * 100) : 0
+    if (fee === 0) continue
+    const month = row.entry_date.toISOString().slice(0, 7)
+    byMonth.set(month, (byMonth.get(month) ?? 0) + fee)
+  }
+  return [...byMonth.entries()].map(([month, fee]) => ({ month, kind: 'fee_charged', category: 'Fees charged on site costs', in: Math.max(fee, 0), out: Math.max(-fee, 0) }))
+}
+
 export type DashboardQuery = { year: number | null; scope: 'company' | 'projects' | 'project'; project_id: string | null; month: string | null }
 
 // The year at a glance for the company's own money, all projects' client money, or one project's
@@ -110,9 +117,14 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
   const to = today.slice(0, 4) === String(year) ? today : `${year}-12-31`
   if (query.scope === 'project' && !query.project_id) throw new HttpError(400, 'Choose the project')
   const projectId = query.scope === 'project' ? query.project_id : null
-  const inScope = (row: { kind: string; project_id: string | null }) => (query.scope === 'company' ? row.kind === 'money' && row.project_id === null : row.kind === 'project' && (projectId === null || row.project_id === projectId))
+  // a project's money is what sits in its own account(s)
+  const inScope = (row: { kind: string; project_id: string | null }) => row.kind === 'money' && (query.scope === 'company' ? row.project_id === null : row.project_id !== null && (projectId === null || row.project_id === projectId))
   const balances = (await accountBalances(organizationId, { from, to })).filter(inScope)
-  const flows = await selectFlows(organizationId, { from, to }, query.scope === 'company' ? { kind: 'money', companyOnly: true } : { kind: 'project', projectId })
+  const everyFlow = await selectFlows(organizationId, { from, to }, query.scope === 'company' ? { kind: 'money', companyOnly: true } : { kind: 'project', projectId })
+  // The company's money in is what came into its own accounts plus the fees charged on site costs (income when
+  // charged, even while the cash is still in the project's account); transfers, earned fees moved and openings
+  // are neither money in nor money out. A project's own account shows everything that moved through it.
+  const flows = query.scope === 'company' ? [...everyFlow.filter((flow) => !NOT_IN_OR_OUT.has(flow.kind)), ...(await selectFeesCharged(organizationId, from, to))] : everyFlow
   const months = Array.from({ length: 12 }, (_, index) => {
     const month = `${year}-${String(index + 1).padStart(2, '0')}`
     const mine = flows.filter((flow) => flow.month === month)

@@ -12,13 +12,22 @@ export async function selectLockState(organizationId: string, db: Db = prisma) {
   return {
     locked_through: company.books_locked_through === null ? null : dateOnly(company.books_locked_through),
     site_accounts_archived: company.site_accounts_archived_at !== null,
+    log: (await db.books_lock_log.findMany({ where: { organization_id: org }, orderBy: { id: 'desc' }, take: 500 })).map((row) => ({
+      id: row.id.toString(),
+      action: row.action,
+      month: row.month === null ? null : dateOnly(row.month).slice(0, 7),
+      locked_through: row.locked_through === null ? null : dateOnly(row.locked_through),
+      reason: row.reason,
+      at: row.at,
+      by: row.user_name,
+    })),
     months: locks
       .filter((lock) => lock.unlocked_at === null)
       .map((lock) => ({ month: dateOnly(lock.month).slice(0, 7), locked_at: lock.locked_at })),
     // every lock that was opened again, with when: the record that a closed month was changed
     reopened: locks
       .filter((lock) => lock.unlocked_at !== null)
-      .map((lock) => ({ month: dateOnly(lock.month).slice(0, 7), locked_at: lock.locked_at, unlocked_at: lock.unlocked_at })),
+      .map((lock) => ({ month: dateOnly(lock.month).slice(0, 7), locked_at: lock.locked_at, unlocked_at: lock.unlocked_at, reason: lock.unlock_reason })),
   }
 }
 
@@ -34,8 +43,24 @@ export async function insertMonthLock(tx: Db, organizationId: string, monthStart
 }
 
 // unlocked_at = now() is the database server's clock
-export async function updateMonthLockOpened(tx: Prisma.TransactionClient, lockId: bigint, userId: string) {
-  await tx.$executeRaw`UPDATE books_month_locks SET unlocked_at = now(), unlocked_by = ${BigInt(userId)} WHERE id = ${lockId}`
+export async function updateMonthLockOpened(tx: Prisma.TransactionClient, lockId: bigint, userId: string, reason: string) {
+  await tx.$executeRaw`UPDATE books_month_locks SET unlocked_at = now(), unlocked_by = ${BigInt(userId)}, unlock_reason = ${reason} WHERE id = ${lockId}`
+}
+
+// One more row in the lock log. The table only ever grows: the database refuses to change or delete its rows.
+export async function insertLockLog(tx: Db, organizationId: string, userId: string, row: { action: 'lock' | 'reopen' | 'start_date'; month?: string | null; locked_through?: string | null; reason?: string | null }) {
+  const user = await tx.app_users.findUnique({ where: { id: BigInt(userId) }, select: { email: true } })
+  await tx.books_lock_log.create({
+    data: {
+      organization_id: BigInt(organizationId),
+      action: row.action,
+      month: row.month ? dateInput(row.month) : null,
+      locked_through: row.locked_through ? dateInput(row.locked_through) : null,
+      reason: row.reason ?? null,
+      user_id: BigInt(userId),
+      user_name: user?.email ?? null,
+    },
+  })
 }
 
 // Statement lines dated in the month that are neither matched to the books, added to them, nor set aside

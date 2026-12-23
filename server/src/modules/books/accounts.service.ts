@@ -23,8 +23,7 @@ function checkAccountShape(input: AccountInput) {
   if (input.kind === 'income' && !INCOME_GROUPS.includes(input.report_group ?? '')) throw new HttpError(400, 'Choose the profit-and-loss heading for this income account')
   if (input.kind === 'expense' && !EXPENSE_GROUPS.includes(input.report_group ?? '')) throw new HttpError(400, 'Choose the profit-and-loss heading for this expense account')
   if (input.kind !== 'income' && input.kind !== 'expense' && input.report_group !== null) throw new HttpError(400, 'Only income and expense accounts have a profit-and-loss heading')
-  if (input.kind === 'project' && input.project_id === null) throw new HttpError(400, 'A project account belongs to one project: choose it')
-  if (input.project_id !== null && input.kind !== 'project' && input.kind !== 'money') throw new HttpError(400, 'Only a project account or a site cash box belongs to a project')
+  if (input.project_id !== null && input.kind !== 'money') throw new HttpError(400, "Only a money account can be a project's own account")
 }
 
 export async function listAccounts(organizationId: string) {
@@ -60,21 +59,20 @@ export async function updateAccount(organizationId: string, id: string, input: A
   return accountsRepository.selectAccount(organizationId, id)
 }
 
-// The project's client-money account, created the first time it is needed. Its code is only a placeholder the
-// admin can change on the accounts page; the real chart codes are the admin's to give.
-export async function ensureProjectAccount(tx: Prisma.TransactionClient, organizationId: string, projectId: string) {
-  const existing = await accountsRepository.selectProjectAccount(organizationId, projectId, tx)
+// The company's one "client money held" control account: what it owes its clients for site work. Created the
+// first time it is needed, with a placeholder code the admin can change on the accounts page (the real chart
+// code is the admin's to give). Every line posted to it carries the project.
+export async function clientMoneyAccount(tx: Prisma.TransactionClient, organizationId: string) {
+  const existing = await accountsRepository.selectClientMoneyAccount(organizationId, tx)
   if (existing) {
-    if (!existing.is_active) throw new HttpError(400, `The project account ${existing.code} is switched off`)
+    if (!existing.is_active) throw new HttpError(400, `The client money account ${existing.code} is switched off`)
     return existing.id.toString()
   }
-  const project = await accountsRepository.selectProject(organizationId, projectId, tx)
-  if (!project) throw new HttpError(400, 'Project does not exist')
-  let code = `PRJ-${projectId}`
-  for (let n = 2; await accountsRepository.selectCodeTaken(organizationId, code, tx); n++) code = `PRJ-${projectId}-${n}`
+  let code = 'CLIENT-MONEY'
+  for (let n = 2; await accountsRepository.selectCodeTaken(organizationId, code, tx); n++) code = `CLIENT-MONEY-${n}`
   return accountsRepository.insertAccount(
     organizationId,
-    { code, name: `Client money: ${project.name}`.slice(0, 200), kind: 'project', money_type: null, report_group: null, project_id: projectId, external_number: null, is_active: true },
+    { code, name: 'Client money held', kind: 'project', money_type: null, report_group: null, project_id: null, external_number: null, is_active: true },
     tx
   )
 }

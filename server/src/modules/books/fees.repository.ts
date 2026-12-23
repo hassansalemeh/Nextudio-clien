@@ -4,22 +4,22 @@ import { cents, dateInput, dateOnly, type Db, LIVE_ENTRY, moneyText } from './bo
 
 // Fees charged on site costs: the company's settings, what each project's fees count as, and the fee invoices.
 
-export type FeeTiming = 'collected' | 'charged'
-
 export async function selectSettings(organizationId: string, db: Db = prisma) {
   const row = await db.books_settings.findUnique({ where: { organization_id: BigInt(organizationId) } })
   return {
-    fee_income_timing: (row?.fee_income_timing ?? 'collected') as FeeTiming,
     contracting_fee_category_id: row?.contracting_fee_category_id?.toString() ?? null,
     design_fee_category_id: row?.design_fee_category_id?.toString() ?? null,
+    receipt_voucher_prefix: row?.receipt_voucher_prefix ?? 'RV',
+    payment_voucher_prefix: row?.payment_voucher_prefix ?? 'PV',
   }
 }
 
-export async function upsertSettings(organizationId: string, input: { fee_income_timing: FeeTiming; contracting_fee_category_id: string | null; design_fee_category_id: string | null }, db: Db = prisma) {
+export async function upsertSettings(organizationId: string, input: { contracting_fee_category_id: string | null; design_fee_category_id: string | null; receipt_voucher_prefix?: string; payment_voucher_prefix?: string }, db: Db = prisma) {
   const data = {
-    fee_income_timing: input.fee_income_timing,
     contracting_fee_category_id: input.contracting_fee_category_id ? BigInt(input.contracting_fee_category_id) : null,
     design_fee_category_id: input.design_fee_category_id ? BigInt(input.design_fee_category_id) : null,
+    ...(input.receipt_voucher_prefix ? { receipt_voucher_prefix: input.receipt_voucher_prefix } : {}),
+    ...(input.payment_voucher_prefix ? { payment_voucher_prefix: input.payment_voucher_prefix } : {}),
     updated_at: new Date(),
   }
   await db.books_settings.upsert({ where: { organization_id: BigInt(organizationId) }, create: { organization_id: BigInt(organizationId), ...data }, update: data })
@@ -49,19 +49,8 @@ export async function selectFeeCategory(organizationId: string, projectId: strin
   return db.books_categories.findFirst({ where: { organization_id: BigInt(organizationId), id: BigInt(id), is_active: true }, include: { account: { select: { id: true, kind: true } } } })
 }
 
-export async function selectReceivableAccount(organizationId: string, db: Db = prisma) {
-  const row = await db.books_accounts.findFirst({ where: { organization_id: BigInt(organizationId), kind: 'receivable', is_active: true }, select: { id: true } })
-  return row ? row.id.toString() : null
-}
-
-// Fees charged to a project and counted as income already, but not collected yet (whole cents)
-export async function selectReceivableCents(organizationId: string, projectId: string, db: Db = prisma) {
-  const rows = await db.$queryRaw<{ balance: Prisma.Decimal | null }[]>`
-    SELECT sum(l.debit) - sum(l.credit) AS balance
-    FROM books_entry_lines l JOIN books_accounts a ON a.id = l.account_id
-    WHERE l.organization_id = ${BigInt(organizationId)} AND a.kind = 'receivable' AND l.project_id = ${BigInt(projectId)}`
-  return cents(rows[0]?.balance ?? 0)
-}
+// Fees charged to a project (site costs typed in Books, and the fee lines an import brought in)
+const FEE_CHARGE_KINDS = ['money_out', 'fee_adjust']
 
 // Charged site costs of a project that are not on a fee invoice yet, oldest first
 export async function selectUninvoicedCharges(organizationId: string, projectId: string, through: string | null, db: Db = prisma) {
@@ -69,7 +58,7 @@ export async function selectUninvoicedCharges(organizationId: string, projectId:
     where: {
       organization_id: BigInt(organizationId),
       project_id: BigInt(projectId),
-      kind: 'money_out',
+      kind: { in: FEE_CHARGE_KINDS },
       fee_amount: { gt: 0 },
       fee_invoice_line: { is: null },
       ...LIVE_ENTRY,
@@ -88,17 +77,14 @@ export async function selectUninvoicedCharges(organizationId: string, projectId:
   }))
 }
 
-// What the project was charged, and what was taken from its site money as fees (whole cents, live entries only)
+// What the project was charged, what was taken off as discounts, and what "Move earned fees" already moved to the
+// company (whole cents, live entries only). Fee due = charged - discounted - moved.
 export async function selectFeeTotals(organizationId: string, projectId: string, db: Db = prisma) {
   const org = BigInt(organizationId)
-  const charged = await db.books_entries.aggregate({ where: { organization_id: org, project_id: BigInt(projectId), kind: 'money_out', ...LIVE_ENTRY }, _sum: { fee_amount: true } })
-  const taken = await db.$queryRaw<{ taken: Prisma.Decimal | null }[]>`
-    SELECT sum(l.debit) - sum(l.credit) AS taken
-    FROM books_entry_lines l JOIN books_entries e ON e.id = l.entry_id JOIN books_accounts a ON a.id = l.account_id
-    WHERE l.organization_id = ${org} AND a.kind = 'project' AND a.project_id = ${BigInt(projectId)}
-      AND e.kind = 'fee_from_site' AND e.reversal_of_id IS NULL AND e.reversed_at IS NULL`
-  const discounts = await db.books_fee_invoices.aggregate({ where: { organization_id: org, project_id: BigInt(projectId), cancelled_at: null }, _sum: { discount_amount: true } })
-  return { charged: cents(charged._sum.fee_amount ?? 0), collected: cents(taken[0]?.taken ?? 0), discounted: cents(discounts._sum.discount_amount ?? 0) }
+  const charged = await db.books_entries.aggregate({ where: { organization_id: org, project_id: BigInt(projectId), kind: { in: FEE_CHARGE_KINDS }, ...LIVE_ENTRY }, _sum: { fee_amount: true } })
+  const moved = await db.books_entries.aggregate({ where: { organization_id: org, project_id: BigInt(projectId), kind: 'fee_move', ...LIVE_ENTRY }, _sum: { amount: true } })
+  const discounts = await db.books_fee_invoices.aggregate({ where: { organization_id: org, project_id: BigInt(projectId), cancelled_at: null }, _sum: { discount_amount: true, charged_total: true } })
+  return { charged: cents(charged._sum.fee_amount ?? 0), moved: cents(moved._sum.amount ?? 0), discounted: cents(discounts._sum.discount_amount ?? 0), invoiced: cents(discounts._sum.charged_total ?? 0) }
 }
 
 const INVOICE_INCLUDE = { entries: { include: { entry: { select: { entry_date: true, description: true } } }, orderBy: { entry_id: 'asc' } } } satisfies Prisma.books_fee_invoicesInclude

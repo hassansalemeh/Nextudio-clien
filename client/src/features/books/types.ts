@@ -2,7 +2,7 @@ export type Account = {
   id: string
   code: string
   name: string
-  kind: 'money' | 'project' | 'income' | 'expense' | 'partners' | 'pass_through' | 'equity' | 'clearing' | 'receivable'
+  kind: 'money' | 'project' | 'income' | 'expense' | 'partners' | 'pass_through' | 'equity' | 'clearing'
   money_type: string | null
   report_group: string | null
   project_id: string | null
@@ -34,7 +34,7 @@ export type EntryLine = { id: string; account_id: string; account_code: string; 
 export type Entry = {
   id: string
   entry_date: string
-  kind: 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'fee_adjust' | 'opening'
+  kind: 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'fee_adjust' | 'fee_move' | 'correction' | 'opening'
   amount: string
   description: string
   category_id: string | null
@@ -51,6 +51,10 @@ export type Entry = {
   // the corrected version of a line that was corrected
   edited: boolean
   correction_id: string | null
+  // a correction entry in the open month points to the locked line it corrects
+  corrects_entry_id: string | null
+  // a partners line that belongs to one partner (empty: split between all partners)
+  partner_id: string | null
   invoice_number: string | null
   open_item_ref: string | null
   payment_id: string | null
@@ -191,12 +195,12 @@ export type ToCollect = {
 export type SupplierRow = { id: string; name: string; trade: string | null; phone: string | null; is_active: boolean; paid: string; payments: number; last_paid: string | null; code: string | null; email: string | null; is_monthly_provider: boolean; monthly_amount: string | null; category_id: string | null; provider_paid_this_month: boolean }
 export type EmployeeRow = { id: string; full_name: string; position: string; monthly_salary: string; is_active: boolean; paid_in_month: string; paid_in_year: string; last_paid: string | null; salary_paid_for_month: boolean }
 
-export type Locks = { locked_through: string | null; site_accounts_archived: boolean; months: { month: string; locked_at: string }[]; reopened: { month: string; locked_at: string; unlocked_at: string }[] }
+export type Locks = { locked_through: string | null; site_accounts_archived: boolean; months: { month: string; locked_at: string }[]; reopened: { month: string; locked_at: string; unlocked_at: string; reason: string | null }[]; log: { id: string; action: 'lock' | 'reopen' | 'start_date'; month: string | null; locked_through: string | null; reason: string | null; at: string; by: string | null }[] }
 
 // What every Books tab is handed: the company's accounts, categories and projects, and a way to load them again
 export type BooksData = { accounts: Account[]; categories: Category[]; projects: Project[]; reload: () => Promise<void> }
 
-export type FeeSettings = { fee_income_timing: 'collected' | 'charged'; contracting_fee_category_id: string | null; design_fee_category_id: string | null }
+export type FeeSettings = { contracting_fee_category_id: string | null; design_fee_category_id: string | null; receipt_voucher_prefix: string; payment_voucher_prefix: string }
 
 export type FeeLine = { entry_id: string; entry_date: string; description: string; base_amount: string; fee_percent: string; fee_amount: string }
 
@@ -221,6 +225,7 @@ export type ProjectFees = {
   discounted: string
   collected: string
   outstanding: string
+  invoiced_before: string
   preview: { lines: FeeLine[]; total: string; rounded_down_to_5: string }
   invoices: FeeInvoice[]
 }
@@ -240,7 +245,7 @@ export type Correction = {
 export type ReportSection = { heading?: string; columns: { label: string; right?: boolean }[]; rows: string[][]; total?: string[]; note?: string }
 export type ReportDocument = { name: string; title: string; subtitle: string; sections: ReportSection[] }
 
-export type PartnerRow = { account_id: string; code: string; name: string; opening: string; put_in: string; paid: string; balance: string }
+export type PartnerRow = { id: string; code: string | null; name: string; is_active: boolean; opening: string; put_in: string; paid: string; balance: string }
 export type Partners = { partners: PartnerRow[]; totals: { put_in: string; paid: string; balance: string } }
 
 export type Dashboard = {

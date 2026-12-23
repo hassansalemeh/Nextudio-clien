@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import CancelWithReasonDialog from '../../../shared/components/CancelWithReasonDialog'
 import PageLoader from '../../../shared/components/PageLoader'
 import { useConfirm } from '../../../shared/components/ConfirmDialog'
 import { useToast } from '../../../shared/components/Toast'
@@ -6,7 +7,7 @@ import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { apiPost } from '../../../shared/api/client'
-import { booksDelete, booksGet, booksPost, booksPut } from '../api'
+import { booksGet, booksPost, booksPut } from '../api'
 import styles from '../Books.module.css'
 import { money } from '../format'
 import type { Correction, Locks } from '../types'
@@ -29,6 +30,7 @@ function MonthCloseTab() {
   const confirm = useConfirm()
   const locks = useLoadData(() => booksGet<Locks>('/locks'), [], 'Could not load the locks.')
   const [startDate, setStartDate] = useState('')
+  const [reopening, setReopening] = useState('')
   const corrections = useLoadData(() => booksGet<Correction[]>('/corrections'), [], 'Could not load the corrections.')
 
   async function lock(month: string, confirmUnmatched = false) {
@@ -48,15 +50,12 @@ function MonthCloseTab() {
     }
   }
 
-  async function unlock(month: string) {
-    const done = await confirm({
-      title: `Unlock ${month}?`,
-      message: 'Entries in this month can be reversed and added again. The unlocking is recorded.',
-      confirmLabel: 'Unlock',
-      tone: 'danger',
-      onConfirm: async () => locks.setData(await booksDelete<Locks>(`/locks/${month}`, 'Could not unlock the month.')),
-    })
-    if (done) toast.success(`${month} is open again.`)
+  // Reopening needs a written reason; it is kept in the lock log, which nobody can change or delete
+  async function reopen(reason: string) {
+    if (!reopening) return
+    locks.setData(await booksPost<Locks>(`/locks/${reopening}/reopen`, { reason }, 'Could not reopen the month.'))
+    toast.success(`${reopening} is open again.`)
+    setReopening('')
   }
 
   async function setStart(date: string | null) {
@@ -109,7 +108,7 @@ function MonthCloseTab() {
                   </td>
                   <td data-label="Actions">
                     {!history && (locked
-                      ? <button type="button" className="btn-sm btn-ghost-danger" onClick={() => unlock(month)}>Unlock</button>
+                      ? <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setReopening(month)}>Reopen…</button>
                       : <button type="button" className="btn-sm btn-ghost" onClick={() => lock(month)}>Lock</button>)}
                   </td>
                 </tr>
@@ -117,8 +116,37 @@ function MonthCloseTab() {
             })}
           </tbody>
         </table>
-        {locks.data.reopened.length > 0 && <p className="stat-note">Unlocked before: {locks.data.reopened.map((r) => `${r.month} (${String(r.unlocked_at).slice(0, 10)})`).join(', ')}</p>}
+        <p className="stat-note">A mistake in a locked month is fixed with a correction entry in the open month (the "Correction entry" button on the locked line), never by changing the locked line.</p>
       </div>
+
+      <div className="card">
+        <h2>Lock log</h2>
+        <p className="empty-state">Every lock, reopening and change of the start date, with its date, time and reason. This log can only grow: nothing in it can be changed or deleted.</p>
+        {locks.data.log.length === 0 ? <p className="stat-note">Nothing has been locked yet.</p> : (
+          <table className="data-table" data-lock-log>
+            <thead><tr><th>When</th><th>What</th><th>Reason</th><th>By</th></tr></thead>
+            <tbody>
+              {locks.data.log.map((row) => (
+                <tr key={row.id}>
+                  <td data-label="When">{new Date(row.at).toLocaleString()}</td>
+                  <td data-label="What">{row.action === 'lock' ? `Locked ${row.month}` : row.action === 'reopen' ? `Reopened ${row.month}` : row.locked_through ? `Start date: everything up to ${row.locked_through} is locked` : 'Start date removed'}</td>
+                  <td data-label="Reason">{row.reason ?? '—'}</td>
+                  <td data-label="By">{row.by ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {reopening && (
+        <CancelWithReasonDialog
+          title={`Reopen ${reopening}`}
+          message="Entries in this month can then be reversed and added again. The reopening is kept in the lock log with your reason."
+          confirmLabel="Reopen the month"
+          onConfirm={reopen}
+          onClose={() => setReopening('')}
+        />
+      )}
 
       <div className="card">
         <h2>Start date</h2>

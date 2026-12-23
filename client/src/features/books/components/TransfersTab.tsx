@@ -27,6 +27,8 @@ function TransfersTab({ data }: { data: BooksData }) {
   const feesPath = `/entries${filterQuery('fee_from_site', filters)}`
   const transfers = useLoadData(() => booksGet<Entry[]>(transfersPath), [transfersPath], 'Could not load the transfers.')
   const fees = useLoadData(() => booksGet<Entry[]>(feesPath), [feesPath], 'Could not load the fees.')
+  const movesPath = `/entries${filterQuery('fee_move', filters)}`
+  const moves = useLoadData(() => booksGet<Entry[]>(movesPath), [movesPath], 'Could not load the fees moved.')
   const [date, setDate] = useState(localDateString())
   const [fromId, setFromId] = useState('')
   const [toId, setToId] = useState('')
@@ -42,7 +44,7 @@ function TransfersTab({ data }: { data: BooksData }) {
   const value = Number(amount)
 
   async function refresh() {
-    await Promise.all([transfers.reload(), fees.reload(), data.reload()])
+    await Promise.all([transfers.reload(), fees.reload(), moves.reload(), data.reload()])
   }
 
   async function submit(event: React.FormEvent) {
@@ -120,6 +122,12 @@ function TransfersTab({ data }: { data: BooksData }) {
         <EntryFilters data={data} filters={filters} onChange={setFilters} />
         {transfers.data && <ListTotal entries={transfers.data} />}
         {transfers.loading && !transfers.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={transfers.data ?? []} onChanged={refresh} emptyMessage="No transfers yet." />}
+      </div>
+      <div className="card">
+        <h2>Earned fees moved to the company</h2>
+        <p className="empty-state">Fees already charged on site costs (and already income), moved as cash from a project's account. Made from the Fees page.</p>
+        {moves.data && <ListTotal entries={moves.data} />}
+        {moves.loading && !moves.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={moves.data ?? []} onChanged={refresh} emptyMessage="No earned fees moved yet." />}
       </div>
       <div className="card">
         <h2>Fees taken from site money</h2>

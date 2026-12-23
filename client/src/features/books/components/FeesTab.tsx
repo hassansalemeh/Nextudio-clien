@@ -29,6 +29,7 @@ function FeesTab({ data }: { data: BooksData }) {
   const [payDate, setPayDate] = useState(localDateString())
   const [payFrom, setPayFrom] = useState('')
   const [payTo, setPayTo] = useState('')
+  const [moveAmount, setMoveAmount] = useState('')
   const [busy, setBusy] = useState('')
   const [cancelling, setCancelling] = useState<FeeInvoice | null>(null)
   const settings = useLoadData(() => booksGet<FeeSettings>('/settings'), [], 'Could not load the fee settings.')
@@ -72,7 +73,13 @@ function FeesTab({ data }: { data: BooksData }) {
   const makeOfficial = () =>
     run('official', () => booksPost(`/projects/${projectId}/fee-invoices`, { issued_on: issuedOn, discount_kind: discountKind, discount_amount: discountKind === 'amount' ? Number(discount) : null }), 'Fee invoice made official.')
   const pay = (invoice: FeeInvoice) =>
-    run(`pay-${invoice.id}`, () => booksPost(`/fee-invoices/${invoice.id}/pay`, { entry_date: payDate, from_account_id: payFrom || null, to_account_id: payTo || null }), `Fee invoice ${invoice.invoice_number} paid from site money.`)
+    payFrom && payTo
+      ? run(`pay-${invoice.id}`, () => booksPost(`/fee-invoices/${invoice.id}/pay`, { entry_date: payDate, from_account_id: payFrom, to_account_id: payTo }), `Fee invoice ${invoice.invoice_number} paid: the earned fees were moved to the company.`)
+      : toast.error("Choose the project's account the fees are moved from, and the company account they go to.")
+  const moveFees = () =>
+    payFrom && payTo && Number(moveAmount) > 0
+      ? run('move', () => booksPost('/fee-moves', { entry_date: payDate, project_id: projectId, from_account_id: payFrom, to_account_id: payTo, amount: Number(moveAmount) }).then(() => setMoveAmount('')), 'Earned fees moved to the company.')
+      : toast.error('Choose the two accounts and enter the amount to move.')
 
   async function saveSettings(next: FeeSettings) {
     try {
@@ -92,7 +99,7 @@ function FeesTab({ data }: { data: BooksData }) {
     <>
       <div className="card">
         <h2>Fees on site costs</h2>
-        <p className="empty-state">Every site cost is charged the project's fee rate when it is entered. The fee is charged, not collected: the money stays in the project account until the fee invoice is paid, or a fee is taken from site money.</p>
+        <p className="empty-state">Every site cost is charged the project's fee rate when it is entered (rate x cost, rounded to cents). The fee is income from that moment. It is charged, not collected: the cash stays in the project's account until "Move earned fees" moves it to the company (paying a fee invoice does exactly that).</p>
         <div className={styles.toolbar}>
           <label>
             Project
@@ -122,16 +129,24 @@ function FeesTab({ data }: { data: BooksData }) {
             </div>
             <div className="edit-actions"><button type="button" className="btn-sm btn-ghost" disabled={busy === 'rate'} onClick={saveRate}>{busy === 'rate' && <Spinner />} Save</button></div>
             <table className="data-table">
-              <thead><tr><th className="num">Charged</th><th className="num">Discounts</th><th className="num">Collected</th><th className="num">Still in the project account</th></tr></thead>
+              <thead><tr><th className="num">Charged</th><th className="num">Discounts</th><th className="num">Moved to the company</th><th className="num">Fee due</th></tr></thead>
               <tbody>
                 <tr>
                   <td data-label="Charged" className="num">{money(fees.charged)}</td>
                   <td data-label="Discounts" className="num">{money(fees.discounted)}</td>
-                  <td data-label="Collected" className="num">{money(fees.collected)}</td>
-                  <td data-label="Still in the project account" className="num"><strong>{money(fees.outstanding)}</strong></td>
+                  <td data-label="Moved to the company" className="num">{money(fees.collected)}</td>
+                  <td data-label="Fee due" className="num"><strong>{money(fees.outstanding)}</strong></td>
                 </tr>
               </tbody>
             </table>
+            <p className="stat-note">Fee due = fees charged - discounts - earned fees already moved to the company.</p>
+            <div className={styles.toolbar}>
+              <label>Move earned fees: date<input type="date" value={payDate} max={localDateString()} onChange={(e) => setPayDate(e.target.value)} /></label>
+              <label>From (the project's account)<select value={payFrom} onChange={(e) => setPayFrom(e.target.value)}><option value="">Select an account</option>{places.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+              <label>To (a company account)<select value={payTo} onChange={(e) => setPayTo(e.target.value)}><option value="">Select an account</option>{places.filter((a) => a.project_id === null).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+              <label>Amount<input type="number" min="0" step="0.01" value={moveAmount} onChange={(e) => setMoveAmount(e.target.value)} /></label>
+              <button type="button" className="btn-sm btn-ghost" disabled={busy === 'move'} onClick={moveFees}>{busy === 'move' && <Spinner />} Move earned fees</button>
+            </div>
           </div>
 
           <div className="card">
@@ -177,17 +192,17 @@ function FeesTab({ data }: { data: BooksData }) {
                 <div className="form-grid">
                   <label className="form-field">Paid on<input type="date" value={payDate} max={localDateString()} onChange={(e) => setPayDate(e.target.value)} /></label>
                   <label className="form-field">
-                    Cash moved from (optional)
+                    Moved from (the project's account)
                     <select value={payFrom} onChange={(e) => setPayFrom(e.target.value)}>
-                      <option value="">The cash did not move</option>
+                      <option value="">Select an account</option>
                       {places.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                     </select>
                   </label>
                   <label className="form-field">
-                    To (optional)
+                    To (a company account)
                     <select value={payTo} onChange={(e) => setPayTo(e.target.value)}>
-                      <option value="">The cash did not move</option>
-                      {places.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      <option value="">Select an account</option>
+                      {places.filter((a) => a.project_id === null).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                     </select>
                   </label>
                 </div>
@@ -222,15 +237,8 @@ function FeesTab({ data }: { data: BooksData }) {
 
       {settings.data && (
         <div className="card">
-          <h2>Fee settings</h2>
+          <h2>Fee and voucher settings</h2>
           <div className="form-grid">
-            <label className="form-field">
-              A fee becomes income
-              <select value={settings.data.fee_income_timing} onChange={(e) => saveSettings({ ...settings.data!, fee_income_timing: e.target.value as 'collected' | 'charged' })}>
-                <option value="collected">When it is collected (taken from site money)</option>
-                <option value="charged">When it is charged (on the site cost)</option>
-              </select>
-            </label>
             <label className="form-field">
               Contracting fees post to
               <select value={settings.data.contracting_fee_category_id ?? ''} onChange={(e) => saveSettings({ ...settings.data!, contracting_fee_category_id: e.target.value || null })}>
@@ -246,7 +254,11 @@ function FeesTab({ data }: { data: BooksData }) {
               </select>
             </label>
           </div>
-          <p className="stat-note">"When it is charged" needs an account of the kind "Fees charged, not collected" in Accounts &amp; categories. Ask the accountant which one applies; the choice only affects fees charged from then on.</p>
+          <div className="form-grid">
+            <label className="form-field">Receipt voucher numbers start with<input key={settings.data.receipt_voucher_prefix} defaultValue={settings.data.receipt_voucher_prefix} maxLength={20} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== settings.data!.receipt_voucher_prefix && saveSettings({ ...settings.data!, receipt_voucher_prefix: e.target.value.trim() })} /></label>
+            <label className="form-field">Payment voucher numbers start with<input key={settings.data.payment_voucher_prefix} defaultValue={settings.data.payment_voucher_prefix} maxLength={20} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== settings.data!.payment_voucher_prefix && saveSettings({ ...settings.data!, payment_voucher_prefix: e.target.value.trim() })} /></label>
+          </div>
+          <p className="stat-note">A fee is income when it is charged. A design-type project's fees post to the design fee category, every other project's to the contracting fee category. Receipt vouchers and payment vouchers are numbered apart (PREFIX-0001).</p>
         </div>
       )}
 

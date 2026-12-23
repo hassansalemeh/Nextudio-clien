@@ -7,7 +7,7 @@ import { bigIdOrNull, cents, dateInput, dateOnly, fromCents } from './books.shar
 // and is refused unless the lines balance, every account is this company's and switched on, and the date is open.
 // The database checks the same things again by itself (see the books migration).
 
-export type EntryKind = 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'fee_adjust' | 'opening'
+export type EntryKind = 'money_in' | 'money_out' | 'transfer' | 'fee_from_site' | 'fee_adjust' | 'fee_move' | 'correction' | 'opening'
 
 export type PostingLine = { account_id: string; debit?: number; credit?: number; project_id?: string | null }
 
@@ -26,6 +26,8 @@ export type EntryHeader = {
   open_item_id?: string | null
   payment_id?: string | null
   parent_entry_id?: string | null
+  corrects_entry_id?: string | null
+  partner_id?: string | null
   fee_percent?: number | null
   fee_amount?: number | null
   external_ref?: string | null
@@ -99,6 +101,8 @@ export async function postEntry(
       open_item_id: bigIdOrNull(header.open_item_id),
       payment_id: bigIdOrNull(header.payment_id),
       parent_entry_id: bigIdOrNull(header.parent_entry_id),
+      corrects_entry_id: bigIdOrNull(header.corrects_entry_id),
+      partner_id: bigIdOrNull(header.partner_id),
       fee_percent: header.fee_percent ?? null,
       fee_amount: header.fee_amount === null || header.fee_amount === undefined ? null : fromCents(cents(header.fee_amount)),
       external_ref: header.external_ref ?? null,
@@ -153,6 +157,8 @@ export async function reverseEntry(tx: Prisma.TransactionClient, organizationId:
       invoice_id: original.invoice_id,
       open_item_id: original.open_item_id,
       payment_id: original.payment_id,
+      partner_id: original.partner_id,
+      corrects_entry_id: original.corrects_entry_id,
       fee_percent: original.fee_percent,
       fee_amount: original.fee_amount,
       external_ref: original.external_ref,

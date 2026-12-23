@@ -4,7 +4,7 @@
 // - every site cost is charged the project's fee rate when it is entered; the fee is charged, not collected;
 // - the project's fee invoice: live preview, made official under a number with a discount, paid by one fee taken
 //   from site money, cancelled; design-type projects post their fees to the design fee category;
-// - fee income "when collected" (default) and "when charged" (through a receivable account);
+// - the fee is income when charged (Dr client money held / Cr fee income); "Move earned fees" is cash only;
 // - corrections: the line first entered is reversed, never overwritten; lists show the corrected version once,
 //   marked edited; undo; what cannot be corrected; the lock is respected;
 // - the duplicate warning and the configurable start date of the books.
@@ -12,6 +12,7 @@
 // Usage (from the repo root):
 //   node server/tools/test-harness/run-books-fees-test.cjs
 
+const path = require('path')
 const { startBooksHarness } = require('./books-harness.cjs')
 
 async function main() {
@@ -39,36 +40,49 @@ async function main() {
   const fees = async (client, projectId) => (await client.get(`/api/books/projects/${projectId}/fees`)).json
   const balanceOf = async (orgId, code) => Number((await db.query('select coalesce(sum(l.debit) - sum(l.credit), 0) as b from books_entry_lines l join books_accounts a on a.id = l.account_id where a.organization_id = $1 and a.code = $2', [orgId, code])).rows[0].b)
 
-  // ================= fees, income counted when collected (the default) =================
-  await moneyIn(a, acc.safe, cat.siteMoney, 10000, 'Client money for the site', { project_id: p1.projectId })
-  const cost1 = await moneyOut(a, acc.safe, cat.siteCosts, 1000, 'Tiles', { project_id: p1.projectId })
+  // ================= fees: income when charged =================
+  const lineOf = (entry, code) => entry.lines.filter((l) => l.account_code === code).map((l) => `${l.debit}/${l.credit}`).join(' ')
+  // each project has its own account for the client's site money
+  const villa = (await post(a, '/api/books/accounts', { code: '1110', name: 'Example Villa account', kind: 'money', money_type: 'cash', project_id: p1.projectId })).id
+  const siteIn = await moneyIn(a, villa, cat.siteMoney, 10000, 'Client money for the site')
+  record("client site money paid into a project's account takes that project by itself: Dr the account / Cr client money held", siteIn.project_id === p1.projectId && lineOf(siteIn, '1110') === '10000.00/0.00' && lineOf(siteIn, '2100') === '0.00/10000.00', JSON.stringify(siteIn.lines.map((l) => [l.account_code, l.debit, l.credit])))
+  const wrongProject = await a.post('/api/books/money-out', { entry_date: today, money_account_id: villa, category_id: cat.siteCosts, amount: 5, description: 'Other project', project_id: p2.projectId })
+  record("a project's account never pays another project's site cost", wrongProject.status === 400, `status=${wrongProject.status}`)
+  const cost1 = await moneyOut(a, villa, cat.siteCosts, 1000, 'Tiles')
   record('a site cost is charged the project fee rate when it is entered (10% of 1,000)', cost1.fee_percent === '10.00' && cost1.fee_amount === '100.00', `${cost1.fee_percent} ${cost1.fee_amount}`)
-  record('charging posts no income while income is counted when collected', cost1.lines.length === 2 && (await balanceOf(A.orgId, '4010')) === 0 && (await balanceOf(A.orgId, '4000')) === 0)
+  record('the fee is income when charged: Dr client money held / Cr contracting fees, in the same entry', cost1.lines.length === 4 && lineOf(cost1, '2100') === '1000.00/0.00 100.00/0.00' && lineOf(cost1, '4010') === '0.00/100.00' && lineOf(cost1, '1110') === '0.00/1000.00', JSON.stringify(cost1.lines.map((l) => [l.account_code, l.debit, l.credit])))
+  record('charged, not collected: the cash stays in the project account (9,000) while 8,900 is still held for the client', (await balanceOf(A.orgId, '1110')) === 9000 && (await balanceOf(A.orgId, '2100')) === -8900)
   await moneyIn(a, acc.safe, cat.siteMoney, 500, 'Client money for the site', { project_id: p2.projectId })
   const noRate = await moneyOut(a, acc.safe, cat.siteCosts, 300, 'Paint', { project_id: p2.projectId })
-  record('a project with no fee rate is charged nothing', noRate.fee_amount === '0.00')
+  record('a project with no fee rate is charged nothing', noRate.fee_amount === '0.00' && noRate.lines.length === 2)
   const rent = await moneyOut(a, acc.safe, cat.rent, 200, 'Office rent')
   record('a cost that is not a site cost carries no fee', rent.fee_amount === null && rent.fee_percent === null)
 
   let f = await fees(a, p1.projectId)
-  record('the fee panel shows charged 100, collected 0, outstanding 100, with one line in the preview', f.charged === '100.00' && f.collected === '0.00' && f.outstanding === '100.00' && f.preview.lines.length === 1 && f.preview.total === '100.00', JSON.stringify({ c: f.charged, o: f.outstanding }))
+  record('the fee panel shows charged 100, moved 0, due 100, with one line in the preview', f.charged === '100.00' && f.collected === '0.00' && f.outstanding === '100.00' && f.preview.lines.length === 1 && f.preview.total === '100.00', JSON.stringify({ c: f.charged, o: f.outstanding }))
 
   const rate = await a.put(`/api/books/projects/${p1.projectId}/fee-settings`, { fee_percent: 12.5, fees_count_as: 'design' })
   record('the fee rate and what the fees count as are editable per project', rate.status === 200 && rate.json.fee_percent === '12.50' && rate.json.fees_count_as === 'design')
   const badRate = await a.put(`/api/books/projects/${p1.projectId}/fee-settings`, { fee_percent: 120, fees_count_as: 'design' })
   record('a fee rate above 100 is refused', badRate.status === 400)
-  const cost2 = await moneyOut(a, acc.safe, cat.siteCosts, 333.33, 'Cement', { project_id: p1.projectId })
+  const cost2 = await moneyOut(a, villa, cat.siteCosts, 333.33, 'Cement')
   f = await fees(a, p1.projectId)
   record('a later site cost uses the new rate (12.5% of 333.33 = 41.67); the earlier charge is unchanged', cost2.fee_amount === '41.67' && f.charged === '141.67' && f.preview.rounded_down_to_5 === '140.00', `${cost2.fee_amount} ${f.charged}`)
+  record('a design-type project posts its fee to the design fee account', lineOf(cost2, '4000') === '0.00/41.67', JSON.stringify(cost2.lines.map((l) => [l.account_code, l.debit, l.credit])))
+  const halfCent = await moneyOut(a, acc.safe, cat.siteCosts, 0.2, 'Half a cent of fee', { project_id: p3.projectId })
+  record('amounts are rounded to cents at each step, half away from zero (10% of 0.25 would be 0.03; 10% of 0.20 is 0.02)', halfCent.fee_amount === '0.02')
+  const { roundCents } = require(path.join(__dirname, '..', '..', 'dist', 'modules', 'books', 'books.shared.js'))
+  record('the rounding rule: 2.345 -> 2.35, -2.345 -> -2.35, 1.005 -> 1.01, 0.025 -> 0.03', roundCents(2.345) === 2.35 && roundCents(-2.345) === -2.35 && roundCents(1.005) === 1.01 && roundCents(0.025) === 0.03 && roundCents(-0.025) === -0.03, [2.345, -2.345, 1.005, 0.025].map(roundCents).join(' '))
+  await a.post(`/api/books/entries/${halfCent.id}/reverse`, { reason: 'Only a rounding check' })
 
-  const noCategory = await a.post(`/api/books/fees-from-site`, { entry_date: today, project_id: p3.projectId, amount: 10, description: 'No category yet' })
-  record('with no fee categories chosen, a fee with no category is refused', noCategory.status === 400)
-  const badSettings = await a.put('/api/books/settings', { fee_income_timing: 'collected', contracting_fee_category_id: cat.rent, design_fee_category_id: cat.designFee })
+  const badSettings = await a.put('/api/books/settings', { contracting_fee_category_id: cat.rent, design_fee_category_id: cat.designFee })
   record('a cost category cannot be chosen as a fee category', badSettings.status === 400)
-  const settings = await a.put('/api/books/settings', { fee_income_timing: 'collected', contracting_fee_category_id: cat.contractingFee, design_fee_category_id: cat.designFee })
-  record('the fee categories are saved in Settings', settings.status === 200 && settings.json.design_fee_category_id === cat.designFee)
-  const chargedNoAccount = await a.put('/api/books/settings', { fee_income_timing: 'charged', contracting_fee_category_id: cat.contractingFee, design_fee_category_id: cat.designFee })
-  record('"when charged" is refused until a receivable account exists', chargedNoAccount.status === 400)
+  await a.put('/api/books/settings', { contracting_fee_category_id: null, design_fee_category_id: null })
+  const noCategory = await a.post('/api/books/money-out', { entry_date: today, money_account_id: acc.safe, category_id: cat.siteCosts, amount: 10, description: 'No fee category yet', project_id: p3.projectId })
+  record('with no fee categories chosen, a site cost that carries a fee is refused', noCategory.status === 400 && /fee categories/.test(noCategory.json.error), `${noCategory.status} ${noCategory.json?.error}`)
+  const settings = await a.put('/api/books/settings', { contracting_fee_category_id: cat.contractingFee, design_fee_category_id: cat.designFee, receipt_voucher_prefix: 'DEMO-RV', payment_voucher_prefix: 'DEMO-PV' })
+  record('the fee categories and the voucher prefixes are saved in Settings', settings.status === 200 && settings.json.design_fee_category_id === cat.designFee && settings.json.receipt_voucher_prefix === 'DEMO-RV' && settings.json.payment_voucher_prefix === 'DEMO-PV')
+  record('there is no "income when collected" setting any more', settings.json.fee_income_timing === undefined)
 
   // ---- make it official, pay it ----
   const tooMuch = await a.post(`/api/books/projects/${p1.projectId}/fee-invoices`, { issued_on: today, discount_kind: 'amount', discount_amount: 141.67 })
@@ -76,47 +90,42 @@ async function main() {
   const official = await a.post(`/api/books/projects/${p1.projectId}/fee-invoices`, { issued_on: today, discount_kind: 'round5' })
   const inv = official.json
   record('"make it official" freezes the preview under a number, rounded down to the nearest 5', official.status === 201 && inv.invoice_number === 'FEE-0001' && inv.charged_total === '141.67' && inv.discount_amount === '1.67' && inv.total === '140.00' && inv.lines.length === 2 && inv.status === 'official', JSON.stringify({ n: inv.invoice_number, t: inv.total }))
+  record('the discount is a negative fee: it comes off the fee income and goes back to what is held for the client', (await balanceOf(A.orgId, '4000')) === -40 && (await balanceOf(A.orgId, '4010')) === -100, `${await balanceOf(A.orgId, '4000')} ${await balanceOf(A.orgId, '4010')}`)
   f = await fees(a, p1.projectId)
-  record('the preview is empty once its lines are on an official invoice', f.preview.lines.length === 0 && f.invoices.length === 1 && f.outstanding === '140.00', f.outstanding)
+  record('the preview is empty once its lines are on an official invoice', f.preview.lines.length === 0 && f.invoices.length === 1 && f.outstanding === '140.00' && f.invoiced_before === '141.67', f.outstanding)
   const nothing = await a.post(`/api/books/projects/${p1.projectId}/fee-invoices`, { issued_on: today })
   record('with nothing new charged, a second fee invoice is refused', nothing.status === 400)
   const reverseInvoiced = await a.post(`/api/books/entries/${cost1.id}/reverse`, { reason: 'Wrong' })
   const correctInvoiced = await a.post(`/api/books/entries/${cost1.id}/correct`, { amount: 900 })
   record('a site cost on an official fee invoice can be neither reversed nor corrected', reverseInvoiced.status === 400 && correctInvoiced.status === 400, `${reverseInvoiced.status} ${correctInvoiced.status}`)
-  const strangerPay = await b.post(`/api/books/fee-invoices/${inv.id}/pay`, { entry_date: today })
+  const strangerPay = await b.post(`/api/books/fee-invoices/${inv.id}/pay`, { entry_date: today, from_account_id: chartB.acc.safe, to_account_id: chartB.acc.bank })
   const strangerFees = await b.get(`/api/books/projects/${p1.projectId}/fees`)
-  record("another company can neither see a project's fees nor pay its fee invoice", strangerPay.status === 404 && strangerFees.status === 404)
+  record("another company can neither see a project's fees nor pay its fee invoice", strangerPay.status === 404 && strangerFees.status === 404, `${strangerPay.status} ${strangerFees.status}`)
 
-  const paid = await a.post(`/api/books/fee-invoices/${inv.id}/pay`, { entry_date: today })
+  const incomeBefore = (await balanceOf(A.orgId, '4000')) + (await balanceOf(A.orgId, '4010'))
+  const paid = await a.post(`/api/books/fee-invoices/${inv.id}/pay`, { entry_date: today, from_account_id: villa, to_account_id: acc.bank })
   const payEntry = (await a.get(`/api/books/entries/${paid.json.payment_entry_id}`)).json
-  record('"pay it" posts one fee taken from site money for the invoice total', paid.status === 200 && paid.json.status === 'paid' && payEntry.kind === 'fee_from_site' && payEntry.amount === '140.00')
-  record('a design-type project posts its fee to the design fee account', payEntry.lines.some((l) => l.account_code === '4000' && l.credit === '140.00') && payEntry.lines.some((l) => l.account_kind === 'project' && l.debit === '140.00'), JSON.stringify(payEntry.lines.map((l) => [l.account_code, l.debit, l.credit])))
+  record('"pay it" makes one "Move earned fees" transfer for the invoice total', paid.status === 200 && paid.json.status === 'paid' && payEntry.kind === 'fee_move' && payEntry.amount === '140.00' && payEntry.project_id === p1.projectId, `${paid.status} ${payEntry.kind}`)
+  record('moving earned fees is cash only: the project account pays the bank, through money in transit, and no income is posted again', lineOf(payEntry, '1110') === '0.00/140.00' && lineOf(payEntry, '1010') === '140.00/0.00' && lineOf(payEntry, '1900') === '0.00/140.00 140.00/0.00' && !payEntry.lines.some((l) => l.account_kind === 'income' || l.account_kind === 'project') && (await balanceOf(A.orgId, '4000')) + (await balanceOf(A.orgId, '4010')) === incomeBefore, JSON.stringify(payEntry.lines.map((l) => [l.account_code, l.debit, l.credit])))
   f = await fees(a, p1.projectId)
-  record('after paying: collected 140, discounted 1.67, nothing outstanding', f.collected === '140.00' && f.discounted === '1.67' && f.outstanding === '0.00', JSON.stringify({ c: f.collected, d: f.discounted, o: f.outstanding }))
-  const payTwice = await a.post(`/api/books/fee-invoices/${inv.id}/pay`, { entry_date: today })
+  record('after paying: moved 140, discounted 1.67, nothing due', f.collected === '140.00' && f.discounted === '1.67' && f.outstanding === '0.00', JSON.stringify({ c: f.collected, d: f.discounted, o: f.outstanding }))
+  const payTwice = await a.post(`/api/books/fee-invoices/${inv.id}/pay`, { entry_date: today, from_account_id: villa, to_account_id: acc.bank })
   const cancelPaid = await a.post(`/api/books/fee-invoices/${inv.id}/cancel`, { reason: 'Changed my mind' })
   record('a paid fee invoice can be neither paid twice nor cancelled', payTwice.status === 400 && cancelPaid.status === 400)
-  await a.post(`/api/books/entries/${payEntry.id}/reverse`, { reason: 'Taken by mistake' })
+  await a.post(`/api/books/entries/${payEntry.id}/reverse`, { reason: 'Moved by mistake' })
   f = await fees(a, p1.projectId)
-  record('reversing the fee taken makes the invoice unpaid again', f.invoices[0].status === 'official' && f.collected === '0.00')
+  record('reversing the transfer makes the invoice unpaid again', f.invoices[0].status === 'official' && f.collected === '0.00')
   const cancelled = await a.post(`/api/books/fee-invoices/${inv.id}/cancel`, { reason: 'Start again' })
   f = await fees(a, p1.projectId)
-  record('cancelling the fee invoice puts its site costs back in the preview', cancelled.status === 200 && cancelled.json.status === 'cancelled' && f.preview.lines.length === 2 && f.discounted === '0.00')
+  record('cancelling the fee invoice puts its site costs back in the preview and takes the discount back', cancelled.status === 200 && cancelled.json.status === 'cancelled' && f.preview.lines.length === 2 && f.discounted === '0.00' && Math.round((await balanceOf(A.orgId, '4000')) * 100) === -4167)
   const second = await a.post(`/api/books/projects/${p1.projectId}/fee-invoices`, { issued_on: today, discount_kind: 'amount', discount_amount: 21.67 })
   record('the next fee invoice takes the next number, with a discount as an amount', second.status === 201 && second.json.invoice_number === 'FEE-0002' && second.json.total === '120.00', `${second.json.invoice_number} ${second.json.total}`)
-
-  // ================= fees, income counted when charged =================
-  const receivable = (await post(b, '/api/books/accounts', { code: '1300', name: 'Fees charged, not collected', kind: 'receivable' })).id
-  const chargedMode = await b.put('/api/books/settings', { fee_income_timing: 'charged', contracting_fee_category_id: chartB.cat.contractingFee, design_fee_category_id: chartB.cat.designFee })
-  record('"when charged" is accepted once the receivable account exists', chargedMode.status === 200 && chargedMode.json.fee_income_timing === 'charged' && !!receivable)
-  await moneyIn(b, chartB.acc.safe, chartB.cat.siteMoney, 5000, 'Client money for the site', { project_id: pb.projectId })
-  const costB = await moneyOut(b, chartB.acc.safe, chartB.cat.siteCosts, 1000, 'Tiles', { project_id: pb.projectId })
-  record('when charged: the site cost also posts Dr receivable / Cr fee income', costB.lines.length === 4 && (await balanceOf(B.orgId, '1300')) === 100 && (await balanceOf(B.orgId, '4010')) === -100, JSON.stringify(costB.lines.map((l) => [l.account_code, l.debit, l.credit])))
-  const invB = await b.post(`/api/books/projects/${pb.projectId}/fee-invoices`, { issued_on: today, discount_kind: 'amount', discount_amount: 10 })
-  record('when charged: the discount comes off the fee income (100 - 10)', invB.status === 201 && (await balanceOf(B.orgId, '4010')) === -90 && (await balanceOf(B.orgId, '1300')) === 90)
-  const paidB = await b.post(`/api/books/fee-invoices/${invB.json.id}/pay`, { entry_date: today })
-  record('when charged: taking the fee clears the receivable and is not income a second time', paidB.status === 200 && (await balanceOf(B.orgId, '4010')) === -90 && (await balanceOf(B.orgId, '1300')) === 0)
-  const tb = (await b.get('/api/books/reports/trial-balance')).json
+  const partMove = await a.post('/api/books/fee-moves', { entry_date: today, project_id: p1.projectId, from_account_id: villa, to_account_id: acc.safe, amount: 50 })
+  f = await fees(a, p1.projectId)
+  record('fee due = fees charged - discounts - earned fees moved (141.67 - 21.67 - 50 = 70)', partMove.status === 201 && partMove.json.kind === 'fee_move' && f.collected === '50.00' && f.outstanding === '70.00', `${partMove.status} ${f.outstanding}`)
+  const moveToProject = await a.post('/api/books/fee-moves', { entry_date: today, project_id: p1.projectId, from_account_id: acc.safe, to_account_id: villa, amount: 5 })
+  record("earned fees only move to one of the company's own accounts", moveToProject.status === 400)
+  const tb = (await a.get('/api/books/reports/trial-balance')).json
   record('the trial balance still balances', tb.balanced === true)
 
   // ================= corrections =================

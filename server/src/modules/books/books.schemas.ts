@@ -1,10 +1,10 @@
 import { z } from 'zod'
 import { idString, isoDate, optionalIdString, optionalIsoDate, optionalText, text } from '../../shared'
 
-export const ACCOUNT_KINDS = ['money', 'project', 'income', 'expense', 'partners', 'pass_through', 'equity', 'clearing', 'receivable'] as const
+export const ACCOUNT_KINDS = ['money', 'project', 'income', 'expense', 'partners', 'pass_through', 'equity', 'clearing'] as const
 export const MONEY_TYPES = ['cash', 'wallet', 'bank', 'card'] as const
 export const REPORT_GROUPS = ['fees', 'paid_back', 'other_income', 'staff', 'office', 'sub_consultants', 'client_costs', 'bank', 'other_costs', 'partners'] as const
-export const ENTRY_KINDS = ['money_in', 'money_out', 'transfer', 'fee_from_site', 'opening'] as const
+export const ENTRY_KINDS = ['money_in', 'money_out', 'transfer', 'fee_from_site', 'fee_move', 'fee_adjust', 'correction', 'opening'] as const
 
 // An amount typed into Books: more than 0, at most what a numeric(14,2) column holds
 export function amount(label = 'Amount') {
@@ -52,8 +52,8 @@ export const moneyInBody = z.object({
   entry_date: isoDate('Date'),
   money_account_id: idString('Account'),
   category_id: idString('Category'),
-  // a partners category: which partner's account it goes to (each partner has their own)
-  partner_account_id: optionalIdString('Partner'),
+  // a partners category: the one partner the line belongs to (empty: split between all partners)
+  partner_id: optionalIdString('Partner'),
   amount: amount(),
   project_id: optionalIdString('Project'),
   invoice_id: optionalIdString('Invoice'),
@@ -67,7 +67,7 @@ export const moneyOutBody = z.object({
   entry_date: isoDate('Date'),
   money_account_id: idString('Account'),
   category_id: idString('Category'),
-  partner_account_id: optionalIdString('Partner'),
+  partner_id: optionalIdString('Partner'),
   amount: amount(),
   project_id: optionalIdString('Project'),
   description: text('Description', { max: 500 }),
@@ -124,6 +124,8 @@ export const entriesQuery = z.object({
 })
 
 export const lockMonthBody = z.object({ confirm_unmatched: z.boolean().optional().default(false) })
+// a month is never reopened without a written reason
+export const reopenMonthBody = z.object({ reason: text('Reason', { max: 500 }) })
 // locked_before: the start date of the open books; everything dated before it is locked. null: nothing is locked.
 export const lockedThroughBody = z
   .object({ locked_through: isoDate('Locked through').nullable().optional(), locked_before: isoDate('Start date').nullable().optional() })
@@ -141,6 +143,12 @@ export const correctionBody = z.object({
   employee_id: idString('Employee').nullable().optional(),
   counterparty_name: z.string().trim().min(1).max(200).nullable().optional(),
 })
+// A correction entry in the open month for a line of a locked month: how much more (+) or less (-) it should have been
+export const correctionEntryBody = z.object({
+  entry_date: isoDate('Date'),
+  difference: z.number({ error: 'Enter the difference' }).finite().refine((value) => Math.abs(value) >= 0.01, 'The difference cannot be 0').refine((value) => Math.abs(value) <= 999999999999.99, 'The difference is too large'),
+  description: text('Description', { max: 500 }),
+})
 export const correctionsQuery = z.object({ from: optionalIsoDate('From'), to: optionalIsoDate('To') })
 export const duplicatesQuery = z.object({
   account_id: idString('Account'),
@@ -149,10 +157,13 @@ export const duplicatesQuery = z.object({
 })
 
 // ---- fees on site costs ----
+const voucherPrefix = (label: string) => z.string({ error: `${label} is required` }).trim().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/, `${label}: letters, numbers, - and _ only, at most 20`)
 export const booksSettingsBody = z.object({
-  fee_income_timing: z.enum(['collected', 'charged']),
-  contracting_fee_category_id: optionalIdString('Contracting fee category'),
-  design_fee_category_id: optionalIdString('Design fee category'),
+  receipt_voucher_prefix: voucherPrefix('Receipt prefix').optional(),
+  payment_voucher_prefix: voucherPrefix('Payment voucher prefix').optional(),
+  // both must be sent (empty = none chosen), so a body that forgot them never clears the fee categories
+  contracting_fee_category_id: idString('Contracting fee category').nullable(),
+  design_fee_category_id: idString('Design fee category').nullable(),
 })
 export const projectFeeSettingsBody = z.object({
   fee_percent: z.number().finite().min(0, 'The fee rate must be between 0 and 100').max(100, 'The fee rate must be between 0 and 100'),
@@ -165,10 +176,20 @@ export const feeInvoiceBody = z.object({
   discount_kind: z.enum(['none', 'amount', 'round5']).optional().default('none'),
   discount_amount: z.number().finite().positive().nullable().optional().default(null),
 })
+// "Move earned fees": the fee was already income when charged, so this only moves the cash
+export const feeMoveBody = z.object({
+  entry_date: isoDate('Date'),
+  project_id: idString('Project'),
+  from_account_id: idString('From account'),
+  to_account_id: idString('To account'),
+  amount: amount(),
+  description: optionalText('Description', { max: 500 }),
+  external_ref: optionalText('Reference', { max: 100 }),
+})
 export const feeInvoicePayBody = z.object({
   entry_date: isoDate('Date'),
-  from_account_id: optionalIdString('From account'),
-  to_account_id: optionalIdString('To account'),
+  from_account_id: idString('From account'),
+  to_account_id: idString('To account'),
   description: optionalText('Description', { max: 500 }),
 })
 
@@ -290,14 +311,22 @@ export const documentQuery = z.object({
   to: optionalIsoDate('To'),
   as_of: optionalIsoDate('As of'),
   account_id: optionalIdString('Account'),
+  partner_id: optionalIdString('Partner'),
   supplier_id: optionalIdString('Supplier'),
   employee_id: optionalIdString('Employee'),
   project_id: optionalIdString('Project'),
   format: z.enum(['json', 'pdf']).optional().default('json'),
 })
 
-export const supplierDetailsBody = z.object({
+export const partnerBody = z.object({
+  name: text('Name', { max: 120 }),
   code: optionalText('Code', { max: 40 }),
+  is_active: z.boolean().optional().default(true),
+})
+
+export const supplierDetailsBody = z.object({
+  // must be sent (empty = no code), so a body that forgot everything never wipes what Books keeps about a supplier
+  code: z.string({ error: 'Code is required (it can be empty)' }).trim().max(40, 'Code is too long').nullable().transform((value) => value || null),
   email: z.union([z.literal(''), z.email('Enter a valid email').max(200)]).nullable().optional().transform((value) => value || null),
   is_monthly_provider: z.boolean().optional().default(false),
   monthly_amount: z.number().finite().min(0).nullable().optional().default(null),

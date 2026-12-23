@@ -8,6 +8,7 @@
 // Usage (from the repo root):
 //   node server/tools/test-harness/run-books-more-test.cjs
 
+const path = require('path')
 const { startBooksHarness } = require('./books-harness.cjs')
 
 async function main() {
@@ -26,8 +27,8 @@ async function main() {
     if (res.status !== 201) throw new Error(`${url} failed: ${res.status} ${JSON.stringify(res.json)}`)
     return res.json
   }
-  const partnerA = (await post(a, '/api/books/accounts', { code: '3010', name: 'Example Partner A', kind: 'partners' })).id
-  const partnerB = (await post(a, '/api/books/accounts', { code: '3020', name: 'Example Partner B', kind: 'partners' })).id
+  const partnerA = (await post(a, '/api/books/partners', { name: 'Example Partner A', code: 'P-1' })).id
+  const partnerB = (await post(a, '/api/books/partners', { name: 'Example Partner B', code: 'P-2' })).id
   const landlord = (await post(a, '/api/books/suppliers', { name: 'Example Landlord', trade: 'Rent' })).id
   const cleaner = (await post(a, '/api/books/suppliers', { name: 'Example Cleaning Co', trade: 'Cleaning' })).id
   const architect = String((await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect', 'Architect', 600, $1) returning id", [A.orgId])).rows[0].id)
@@ -35,29 +36,34 @@ async function main() {
   const moneyOut = (account, category, amount, description, extra = {}) => post(a, '/api/books/money-out', { entry_date: today, money_account_id: account, category_id: category, amount, description, ...extra })
 
   // bank: +5000 +1000 +2000 -300 -400 -600 -250 = 6450; safe: +3000 -500 = 2500; wallet: +250. All money: 9200.
-  const fromA = await moneyIn(acc.bank, cat.fromPartners, 5000, 'Partner A puts money in', { partner_account_id: partnerA })
+  const fromA = await moneyIn(acc.bank, cat.fromPartners, 5000, 'Partner A puts money in', { partner_id: partnerA })
   await moneyIn(acc.bank, cat.fromPartners, 1000, 'Partners put money in')
   await moneyIn(acc.bank, cat.designFee, 2000, 'Design fee', { project_id: p1.projectId })
   await moneyIn(acc.safe, cat.siteMoney, 3000, 'Client money for the site', { project_id: p1.projectId })
-  const drawings = await moneyOut(acc.bank, cat.drawings, 300, 'Partner B drawings', { partner_account_id: partnerB })
+  const drawings = await moneyOut(acc.bank, cat.drawings, 300, 'Partner B drawings', { partner_id: partnerB })
   await moneyOut(acc.bank, cat.rent, 400, 'Office rent', { supplier_id: landlord })
   await moneyOut(acc.bank, cat.salaries, 600, 'Salary', { employee_id: architect })
   await moneyOut(acc.safe, cat.siteCosts, 500, 'Tiles for the site', { project_id: p1.projectId })
   await post(a, '/api/books/transfers', { entry_date: today, from_account_id: acc.bank, to_account_id: acc.wallet, amount: 250, description: 'To the wallet' })
 
   // ---- partners ----
-  record('money from a partner posts to that partner\'s own account and names them', fromA.lines.some((l) => l.account_code === '3010' && l.credit === '5000.00') && fromA.who === 'Example Partner A', JSON.stringify(fromA.lines.map((l) => [l.account_code, l.debit, l.credit])))
-  record('drawings post to the partner chosen', drawings.lines.some((l) => l.account_code === '3020' && l.debit === '300.00'))
-  const notPartner = await a.post('/api/books/money-out', { entry_date: today, money_account_id: acc.bank, category_id: cat.rent, amount: 10, description: 'Rent to a partner?', partner_account_id: partnerA })
-  const notAccount = await a.post('/api/books/money-out', { entry_date: today, money_account_id: acc.bank, category_id: cat.drawings, amount: 10, description: 'Drawings', partner_account_id: acc.bank })
-  record('a partner can only be chosen with a partners category, and must be a partner account', notPartner.status === 400 && notAccount.status === 400)
+  record('money from one partner posts to the partners account of its category and is marked with that partner', fromA.lines.some((l) => l.account_code === '3000' && l.credit === '5000.00') && fromA.partner_id === partnerA && fromA.who === 'Example Partner A', JSON.stringify(fromA.lines.map((l) => [l.account_code, l.debit, l.credit])))
+  record('drawings for one partner post to the partners account and are marked with that partner', drawings.lines.some((l) => l.account_code === '3000' && l.debit === '300.00') && drawings.partner_id === partnerB)
+  const notPartner = await a.post('/api/books/money-out', { entry_date: today, money_account_id: acc.bank, category_id: cat.rent, amount: 10, description: 'Rent to a partner?', partner_id: partnerA })
+  const notAccount = await a.post('/api/books/money-out', { entry_date: today, money_account_id: acc.bank, category_id: cat.drawings, amount: 10, description: 'Drawings', partner_id: '999999' })
+  record('a partner can only be chosen with a partners category, and must be a partner', notPartner.status === 400 && notAccount.status === 400)
   const partners = (await a.get('/api/books/partners')).json
-  const rowA = partners.partners.find((p) => p.code === '3010')
-  const rowB = partners.partners.find((p) => p.code === '3020')
-  record('the partners page lists each partner with what they put in and were paid', partners.partners.length === 3 && rowA.put_in === '5000.00' && rowA.balance === '5000.00' && rowB.paid === '300.00' && rowB.balance === '-300.00' && partners.totals.balance === '5700.00', JSON.stringify(partners.totals))
+  const rowA = partners.partners.find((p) => p.code === 'P-1')
+  const rowB = partners.partners.find((p) => p.code === 'P-2')
+  record('no joint account: a line for both partners is split 50/50 between the two statements (5,000 + 500 and 500 - 300)', partners.partners.length === 2 && rowA.put_in === '5500.00' && rowA.balance === '5500.00' && rowB.put_in === '500.00' && rowB.paid === '300.00' && rowB.balance === '200.00' && partners.totals.balance === '5700.00', JSON.stringify(partners.partners.map((p) => [p.code, p.put_in, p.paid, p.balance])))
+  const { splitCents } = require(path.join(__dirname, '..', '..', 'dist', 'modules', 'books', 'partners.service.js'))
+  record('the odd cent of a shared line goes to the last partner (1.01 -> 0.50 + 0.51, either sign)', JSON.stringify(splitCents(101, 2)) === '[50,51]' && JSON.stringify(splitCents(-101, 2)) === '[-50,-51]' && JSON.stringify(splitCents(100, 3)) === '[33,33,34]')
+  const renamed = await a.put(`/api/books/partners/${partnerA}`, { name: 'Example Partner A', code: 'P-1' })
+  const strangerPartner = await b.put(`/api/books/partners/${partnerA}`, { name: 'Taken over', code: 'X' })
+  record("a partner's name and statement code are data the admin edits; another company cannot touch them", renamed.status === 200 && strangerPartner.status === 404 && (await b.get('/api/books/partners')).json.partners.length === 0)
   const corrected = await a.post(`/api/books/entries/${drawings.id}/correct`, { amount: 350 })
   const back = await a.post(`/api/books/entries/${corrected.json.id}/correct`, { amount: 300 })
-  record('a corrected partner line stays with the same partner', back.status === 200 && back.json.lines.some((l) => l.account_code === '3020' && l.debit === '300.00'))
+  record('a corrected partner line stays with the same partner', back.status === 200 && back.json.partner_id === partnerB && back.json.amount === '300.00', `${back.status} ${JSON.stringify(back.json?.error ?? '')}`)
 
   // ---- report documents ----
   const doc = async (name, query = '') => (await a.get(`/api/books/documents/${name}${query}`)).json
@@ -81,7 +87,7 @@ async function main() {
   const bankRow = moneySection.rows.find((r) => r[0] === '1010')
   record('account balances: opening, in, out and closing per account (bank 0 / 8,000 / 1,550 / 6,450)', bankRow[2] === '0.00' && bankRow[3] === '8,000.00' && bankRow[4] === '1,550.00' && bankRow[5] === '6,450.00' && moneySection.total[5] === '9,200.00', JSON.stringify(bankRow))
   const ledger = await doc('general-ledger')
-  record('general ledger: one section per account that moved, each ending on its balance', ledger.sections.length === 10 && ledger.sections.find((s) => s.heading.startsWith('1000')).total[5] === '2,500.00', `${ledger.sections.length}`)
+  record('general ledger: one section per account that moved, each ending on its balance', ledger.sections.length === 9 && ledger.sections.find((s) => s.heading.startsWith('1000')).total[5] === '2,500.00', `${ledger.sections.length}`)
   const statement = await doc('account-statement', `?account_id=${acc.bank}`)
   record('account statement document ends on the bank balance', statement.sections[0].total[5] === '6,450.00' && statement.sections[0].rows[0][1] === 'Opening balance')
   const noAccount = await a.get('/api/books/documents/account-statement')
@@ -89,8 +95,8 @@ async function main() {
   const noSuch = await a.get('/api/books/documents/made-up')
   record('a statement needs its account; another company\'s account and an unknown report are refused', noAccount.status === 400 && strangerAccount.status === 404 && noSuch.status === 400, `${noAccount.status} ${strangerAccount.status} ${noSuch.status}`)
   const partnersDoc = await doc('partners')
-  const onePartner = await doc('partners', `?account_id=${partnerA}`)
-  record('partners statement: all together, then one statement per partner; or one partner alone', partnersDoc.sections.length === 4 && partnersDoc.sections[0].total[5] === '5,700.00' && onePartner.sections.length === 1 && onePartner.sections[0].total[5] === '5,000.00', `${partnersDoc.sections.length} ${onePartner.sections.length}`)
+  const onePartner = await doc('partners', `?partner_id=${partnerA}`)
+  record('partners statement: all together, then one statement per partner; or one partner alone', partnersDoc.sections.length === 3 && partnersDoc.sections[0].total[5] === '5,700.00' && onePartner.sections.length === 1 && onePartner.sections[0].total[5] === '5,500.00' && onePartner.sections[0].rows.some((row) => row[1].endsWith('(share)') && row[3] === '500.00'), `${partnersDoc.sections.length} ${onePartner.sections.length}`)
   const supplierDoc = await doc('supplier-statement', `?supplier_id=${landlord}`)
   const employeeDoc = await doc('employee-statement', `?employee_id=${architect}`)
   record('a statement per supplier and per employee', supplierDoc.sections[0].total[4] === '400.00' && supplierDoc.subtitle.startsWith('Example Landlord') && employeeDoc.sections[0].total[4] === '600.00')
@@ -114,7 +120,7 @@ async function main() {
   const projects = (await a.get('/api/books/dashboard?scope=projects')).json
   const one = (await a.get(`/api/books/dashboard?scope=project&project_id=${p1.projectId}`)).json
   const noProject = await a.get('/api/books/dashboard?scope=project')
-  record('dashboard, all projects and one project: 3,000 client money in, 500 site costs, 2,500 held', projects.money_in === '3000.00' && projects.money_out === '500.00' && projects.now === '2500.00' && one.now === '2500.00' && projects.glance === null && noProject.status === 400)
+  record('dashboard, projects: no project has its own account yet, so nothing is shown; one project needs its id', projects.money_in === '0.00' && projects.now === '0.00' && one.now === '0.00' && projects.glance === null && noProject.status === 400)
   const strangerDash = (await b.get('/api/books/dashboard')).json
   record("another company's dashboard shows none of it", strangerDash.now === '0.00' && strangerDash.money_in === '0.00')
 
@@ -134,6 +140,16 @@ async function main() {
   const cleanerRow = suppliers.find((s) => s.id === cleaner)
   record('the suppliers list carries code, email, the provider mark and this month\'s payment', cleanerRow.code === '4011' && cleanerRow.email === 'cleaning@example.test' && cleanerRow.is_monthly_provider === true && cleanerRow.provider_paid_this_month === true && cleanerRow.paid === '150.00' && suppliers.find((s) => s.id === landlord).provider_paid_this_month === false)
   record('monthly providers are not salaries: the staff cost account is untouched by them', Number((await db.query("select coalesce(sum(l.debit),0) as d from books_entry_lines l join books_accounts a on a.id = l.account_id where a.organization_id = $1 and a.code = '5000'", [A.orgId])).rows[0].d) === 600)
+
+  // ---- a project's own account: client money in, a site cost, and the dashboard of the project ----
+  const companyBefore = (await a.get('/api/books/dashboard')).json
+  const villa = (await post(a, '/api/books/accounts', { code: '1110', name: 'Example Villa account', kind: 'money', money_type: 'cash', project_id: p1.projectId })).id
+  await moneyIn(villa, cat.siteMoney, 800, 'Client money into the project account')
+  await moneyOut(villa, cat.siteCosts, 300, 'Sand')
+  const projectsAfter = (await a.get('/api/books/dashboard?scope=projects')).json
+  const oneAfter = (await a.get(`/api/books/dashboard?scope=project&project_id=${p1.projectId}`)).json
+  const companyAfter = (await a.get('/api/books/dashboard')).json
+  record("dashboard, a project's own account: 800 in, 300 out, 500 left; the company's own money is unchanged", projectsAfter.money_in === '800.00' && projectsAfter.money_out === '300.00' && projectsAfter.now === '500.00' && oneAfter.now === '500.00' && companyAfter.now === companyBefore.now && companyAfter.money_in === companyBefore.money_in, JSON.stringify([projectsAfter.money_in, projectsAfter.money_out, projectsAfter.now, companyAfter.now]))
 
   await h.checkEveryEntryBalances()
   record('the other company has no entries', Number((await db.query('select count(*)::int as n from books_entries where organization_id = $1', [B.orgId])).rows[0].n) === 0 && !!chartB)

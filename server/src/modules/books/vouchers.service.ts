@@ -1,10 +1,10 @@
 import type { z } from 'zod'
 import { lockForNumberingTx, prisma, retryOnUniqueViolation } from '../../db'
-import { HttpError, roundMoney } from '../../shared'
+import { HttpError } from '../../shared'
 import { renderHtmlPdf } from '../documents/documents.pdf'
 import { readReceipt } from '../site-accounts/reader'
 import { detectReceiptMimeType } from '../site-accounts/site-accounts.files'
-import { cents, fromCents } from './books.shared'
+import { cents, fromCents, roundCents } from './books.shared'
 import type { voucherBody } from './books.schemas'
 import { createMoneyInWithinTransaction, createMoneyOutWithinTransaction } from './entries.service'
 import { reverseEntry } from './posting'
@@ -42,7 +42,7 @@ export async function loadVoucher(organizationId: string, id: string) {
 }
 
 export async function createVoucher(organizationId: string, input: VoucherInput, userId: string) {
-  const totalCents = input.items.reduce((sum, item) => sum + cents(roundMoney(item.amount)), 0)
+  const totalCents = input.items.reduce((sum, item) => sum + cents(roundCents(item.amount)), 0)
   const total = Number(fromCents(totalCents))
   const otherPartySignature = drawnSignature(input.other_party_signature, "The other party's signature")
   if (input.company_signer_id && input.company_signature) throw new HttpError(400, 'Sign for the company on the pad or with a stored signature, not both')
@@ -102,7 +102,7 @@ export async function createVoucher(organizationId: string, input: VoucherInput,
             company_signer_id: input.company_signer_id,
             created_by: userId,
           },
-          input.items.map((item) => ({ description: item.description, amount: roundMoney(item.amount) })),
+          input.items.map((item) => ({ description: item.description, amount: roundCents(item.amount) })),
           [
             { party: 'other_party', signer_name: input.other_party_signer_name ?? input.party_name, image: otherPartySignature, mime_type: 'image/png' },
             { party: 'company', ...company },

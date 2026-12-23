@@ -110,8 +110,9 @@ export async function updateAccount(organizationId: string, id: string, input: A
   })
 }
 
-export async function selectProjectAccount(organizationId: string, projectId: string, db: Db = prisma) {
-  return db.books_accounts.findFirst({ where: { organization_id: BigInt(organizationId), kind: 'project', project_id: BigInt(projectId) } })
+// The company's one "client money held" control account
+export async function selectClientMoneyAccount(organizationId: string, db: Db = prisma) {
+  return db.books_accounts.findFirst({ where: { organization_id: BigInt(organizationId), kind: 'project' } })
 }
 
 export async function selectCodeTaken(organizationId: string, code: string, db: Db = prisma) {

@@ -208,7 +208,7 @@ async function main() {
     await a.del(`/api/books/statements/${stId}`),
   ]
   record('in a locked month no statement line can change and the statement cannot be deleted', lockedChanges.every((r) => r.status === 409), lockedChanges.map((r) => r.status).join(','))
-  await a.del(`/api/books/locks/${month}`)
+  await a.post(`/api/books/locks/${month}/reopen`, { reason: 'Reopened for the test' })
 
   // ---- one company never touches another's statements ----
   const b = B.admin

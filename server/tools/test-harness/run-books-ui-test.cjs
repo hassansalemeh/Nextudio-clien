@@ -108,7 +108,7 @@ async function main() {
 
     const pick = async (select, text) => select.selectOption(await select.locator('option', { hasText: text }).first().getAttribute('value'))
 
-    await step('a site cost is charged the project fee by itself, and nothing is collected yet', async () => {
+    await step('a site cost is charged the project fee by itself: income when charged, the cash not moved yet', async () => {
       await field(page, 'Category').locator('select').selectOption({ label: 'Client site money' })
       await field(page, 'Project').locator('select').selectOption({ label: 'Example Villa' })
       await field(page, 'Amount').locator('input').fill('1000')
@@ -139,17 +139,19 @@ async function main() {
       await page.locator('.card', { hasText: 'Corrections' }).locator('button:has-text("Undo")').waitFor()
     })
 
-    await step('the fee invoice is previewed, made official and paid from site money', async () => {
+    await step('the fee invoice is previewed, made official and paid by moving the earned fees', async () => {
       await page.goto(`${h.baseUrl}/books/fees`)
-      await field(page, 'Contracting fees post to').locator('select').selectOption({ label: 'Contracting fee' })
-      await toast(page, 'Fee settings saved')
       await page.locator('label', { hasText: 'Project' }).first().locator('select').selectOption({ label: 'Example Villa' })
       await page.waitForSelector('h2:has-text("Fee invoice: live preview")')
       await page.waitForSelector('strong:has-text("to invoice: $50.00")')
       await page.click('button:has-text("Make it official")')
       await toast(page, 'Fee invoice made official')
+      await field(page, 'Moved from').locator('select').selectOption({ label: 'Example bank' })
+      await field(page, 'To (a company account)').locator('select').selectOption({ label: 'Example safe' })
       await page.locator('tr', { hasText: 'FEE-0001' }).locator('button:has-text("Pay it")').click()
-      await toast(page, 'Fee invoice FEE-0001 paid from site money')
+      await toast(page, 'Fee invoice FEE-0001 paid')
+      const moved = (await db.query("select count(*)::int as n from books_entries where kind = 'fee_move'")).rows[0].n
+      if (moved !== 1) throw new Error(`expected one "move earned fees" transfer, found ${moved}`)
       await page.locator('tr', { hasText: 'FEE-0001' }).locator('.status-paid').waitFor()
     })
 
@@ -279,6 +281,15 @@ async function main() {
     await step('the month-close tab locks last month', async () => {
       await page.locator('tr', { hasText: pastMonth(1).month }).locator('button:has-text("Lock")').click()
       await toast(page, 'is locked')
+    })
+
+    await step('reopening a month asks for a written reason and shows in the lock log', async () => {
+      await page.locator('tr', { hasText: pastMonth(1).month }).locator('button:has-text("Reopen")').click()
+      await page.locator('.modal textarea, .modal input[type="text"], .modal input:not([type])').first().fill('A line was entered in the wrong month')
+      await page.click('.modal button:has-text("Reopen the month")')
+      await toast(page, 'is open again')
+      await page.waitForSelector('[data-lock-log] td:has-text("A line was entered in the wrong month")')
+      await page.waitForSelector(`[data-lock-log] td:has-text("Reopened ${pastMonth(1).month}")`)
     })
 
     const offPage = await openPage()

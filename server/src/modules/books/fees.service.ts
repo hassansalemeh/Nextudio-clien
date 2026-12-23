@@ -1,16 +1,17 @@
 import type { z } from 'zod'
 import { lockForNumberingTx, prisma, retryOnUniqueViolation } from '../../db'
-import { HttpError, roundMoney } from '../../shared'
+import { HttpError } from '../../shared'
 import * as accountsRepository from './accounts.repository'
-import { cents, dateInput, fromCents } from './books.shared'
+import { cents, dateInput, fromCents, roundCents } from './books.shared'
 import type { booksSettingsBody, feeInvoiceBody, feeInvoicePayBody, projectFeeSettingsBody } from './books.schemas'
-import { createFeeFromSiteWithinTransaction } from './entries.service'
+import { clientMoneyAccount } from './accounts.service'
+import { createFeeMoveWithinTransaction } from './entries.service'
 import * as feesRepository from './fees.repository'
 import { postEntry, reverseEntry } from './posting'
 
-// Fees on site costs. Every site cost is charged the project's rate when it is entered (entries.service); here the
-// charges are gathered into the project's fee invoice: a live preview, made official under a number, then paid by
-// one "fee taken from site money".
+// Fees on site costs. Every site cost is charged the project's rate when it is entered (entries.service), and the
+// fee is income from that moment. Here the charges are gathered into the project's cumulative fee invoice: a live
+// preview, made official under a number, then paid by one "Move earned fees" transfer (cash only).
 
 const FEE_INVOICE_PREFIX = 'FEE'
 
@@ -23,9 +24,6 @@ export async function saveSettings(organizationId: string, input: z.infer<typeof
     if (!id) continue
     const category = await accountsRepository.selectCategoryRow(organizationId, id)
     if (!category || category.direction !== 'in' || category.account?.kind !== 'income') throw new HttpError(400, `The ${label} fee category must be a money-in category that posts to an income account`)
-  }
-  if (input.fee_income_timing === 'charged' && !(await feesRepository.selectReceivableAccount(organizationId))) {
-    throw new HttpError(400, 'Add a "fees charged, not collected" account (kind: receivable) before counting fee income when charged')
   }
   await feesRepository.upsertSettings(organizationId, input)
   return feesRepository.selectSettings(organizationId)
@@ -51,8 +49,11 @@ export async function projectFees(organizationId: string, projectId: string) {
     fees_count_as: await feesRepository.selectFeesCountAs(organizationId, projectId),
     charged: fromCents(totals.charged),
     discounted: fromCents(totals.discounted),
-    collected: fromCents(totals.collected),
-    outstanding: fromCents(totals.charged - totals.discounted - totals.collected),
+    // already moved to the company with "Move earned fees"
+    collected: fromCents(totals.moved),
+    outstanding: fromCents(totals.charged - totals.discounted - totals.moved),
+    // the cumulative invoice: fees on earlier invoices, then this period's
+    invoiced_before: fromCents(totals.invoiced),
     preview: { lines: preview, total: fromCents(previewTotal), rounded_down_to_5: fromCents(Math.floor(previewTotal / 500) * 500) },
     invoices: await feesRepository.selectFeeInvoices(organizationId, projectId),
   }
@@ -73,25 +74,22 @@ export async function makeFeeInvoice(organizationId: string, projectId: string, 
       const lines = await feesRepository.selectUninvoicedCharges(organizationId, projectId, input.through, tx)
       const charged = lines.reduce((sum, line) => sum + cents(line.fee_amount), 0)
       if (charged <= 0) throw new HttpError(400, 'There is no charged fee to invoice for this project yet')
-      const discount = input.discount_kind === 'round5' ? charged - Math.floor(charged / 500) * 500 : input.discount_kind === 'amount' ? cents(roundMoney(input.discount_amount ?? 0)) : 0
+      const discount = input.discount_kind === 'round5' ? charged - Math.floor(charged / 500) * 500 : input.discount_kind === 'amount' ? cents(roundCents(input.discount_amount ?? 0)) : 0
       if (input.discount_kind === 'amount' && discount <= 0) throw new HttpError(400, 'Enter the discount amount')
       if (discount >= charged) throw new HttpError(400, 'The discount must be less than the fee')
 
-      // Fees already counted as income when charged: the discount comes off that income now
+      // A discount is a negative fee: it comes off the fee income and goes back to what is held for the client
       let discountEntryId: string | null = null
-      const owed = await feesRepository.selectReceivableCents(organizationId, projectId, tx)
-      const offIncome = Math.min(discount, Math.max(owed, 0))
-      if (offIncome > 0) {
+      if (discount > 0) {
         const feeCategory = await feesRepository.selectFeeCategory(organizationId, projectId, tx)
-        const receivable = await feesRepository.selectReceivableAccount(organizationId, tx)
-        if (!feeCategory?.account || !receivable) throw new HttpError(400, 'Choose the fee categories in Settings first')
+        if (!feeCategory?.account || feeCategory.account.kind !== 'income') throw new HttpError(400, 'Choose the fee categories on the Fees page first')
         discountEntryId = await postEntry(
           tx,
           organizationId,
-          { entry_date: input.issued_on, kind: 'fee_adjust', amount: offIncome / 100, description: 'Fee discount', project_id: projectId, created_by: userId },
+          { entry_date: input.issued_on, kind: 'fee_adjust', amount: discount / 100, description: 'Fee discount', project_id: projectId, created_by: userId },
           [
-            { account_id: feeCategory.account.id.toString(), debit: offIncome / 100, project_id: projectId },
-            { account_id: receivable, credit: offIncome / 100, project_id: projectId },
+            { account_id: feeCategory.account.id.toString(), debit: discount / 100, project_id: projectId },
+            { account_id: await clientMoneyAccount(tx, organizationId), credit: discount / 100, project_id: projectId },
           ]
         )
       }
@@ -121,7 +119,7 @@ export async function makeFeeInvoice(organizationId: string, projectId: string, 
   return (await feesRepository.selectFeeInvoice(organizationId, id))!
 }
 
-// "Pay it": one fee taken from site money for the invoice's total
+// "Pay it": one "Move earned fees" transfer for the invoice's total, from the project's account to the company
 export async function payFeeInvoice(organizationId: string, id: string, input: z.infer<typeof feeInvoicePayBody>, userId: string) {
   await prisma.$transaction(async (tx) => {
     const locked = await tx.$queryRaw<{ id: bigint }[]>`SELECT id FROM books_fee_invoices WHERE id = ${BigInt(id)} AND organization_id = ${BigInt(organizationId)} FOR UPDATE`
@@ -129,19 +127,15 @@ export async function payFeeInvoice(organizationId: string, id: string, input: z
     const invoice = (await feesRepository.selectFeeInvoice(organizationId, id, tx))!
     if (invoice.status === 'cancelled') throw new HttpError(400, 'This fee invoice is cancelled')
     if (invoice.status === 'paid') throw new HttpError(400, 'This fee invoice is already paid')
-    const entryId = await createFeeFromSiteWithinTransaction(
+    const entryId = await createFeeMoveWithinTransaction(
       tx,
       organizationId,
       {
         entry_date: input.entry_date,
         project_id: invoice.project_id,
-        category_id: null,
-        amount: Number(invoice.total),
-        fee_percent: null,
-        parent_entry_id: null,
         from_account_id: input.from_account_id,
         to_account_id: input.to_account_id,
-        invoice_id: null,
+        amount: Number(invoice.total),
         description: input.description ?? `Fee invoice ${invoice.invoice_number}`,
         external_ref: invoice.invoice_number,
       },
@@ -159,7 +153,7 @@ export async function cancelFeeInvoice(organizationId: string, id: string, userI
     if (locked.length === 0) throw new HttpError(404, 'Fee invoice not found')
     const invoice = (await feesRepository.selectFeeInvoice(organizationId, id, tx))!
     if (invoice.status === 'cancelled') throw new HttpError(400, 'This fee invoice is already cancelled')
-    if (invoice.status === 'paid') throw new HttpError(400, 'This fee invoice is paid. Reverse the fee taken from site money first')
+    if (invoice.status === 'paid') throw new HttpError(400, 'This fee invoice is paid. Reverse its "Move earned fees" transfer first')
     if (invoice.discount_entry_id) await reverseEntry(tx, organizationId, invoice.discount_entry_id, userId, `Fee invoice ${invoice.invoice_number} cancelled`)
     await tx.books_fee_invoice_entries.deleteMany({ where: { organization_id: BigInt(organizationId), fee_invoice_id: BigInt(id) } })
     await tx.books_fee_invoices.update({ where: { id: BigInt(id) }, data: { cancelled_at: new Date(), cancelled_by: BigInt(userId), cancel_reason: reason } })

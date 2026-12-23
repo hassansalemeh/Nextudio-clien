@@ -5,7 +5,11 @@ import { useToast } from '../../../shared/components/Toast'
 import { booksPost } from '../api'
 import { KIND_LABELS, money, rowsFromLines } from '../format'
 import type { BooksData, Entry } from '../types'
+import { useLoadData } from '../../../shared/hooks/useLoadData'
+import { booksGet } from '../api'
+import type { Locks } from '../types'
 import CorrectDialog from './CorrectDialog'
+import CorrectionEntryDialog from './CorrectionEntryDialog'
 import PostingLines from './PostingLines'
 
 // data: when given, money in and money out lines of the open period can be corrected from the list
@@ -18,6 +22,10 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
   const [open, setOpen] = useState<string[]>([])
   const [reversing, setReversing] = useState<Entry | null>(null)
   const [correcting, setCorrecting] = useState<Entry | null>(null)
+  const [fixing, setFixing] = useState<Entry | null>(null)
+  // a line in a locked period never changes: it gets a correction entry in the open month instead
+  const locks = useLoadData(() => (data ? booksGet<Locks>('/locks') : Promise.resolve(null)), [Boolean(data)], 'Could not load the locks.')
+  const isLocked = (date: string) => locks.data !== null && locks.data !== undefined && ((locks.data.locked_through !== null && date <= locks.data.locked_through) || locks.data.months.some((m) => m.month === date.slice(0, 7)))
 
   if (entries.length === 0) return <EmptyState message={emptyMessage} />
 
@@ -62,6 +70,7 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
                     {entry.reversed_at && <span className="status-badge status-rejected" title={entry.reverse_reason ?? ''}>Reversed</span>}
                     {entry.reversal_of_id && <span className="status-badge status-draft">Reversal</span>}
                     {entry.imported && <span className="status-badge">Imported</span>}
+                    {entry.corrects_entry_id && <span className="status-badge status-draft" title="Corrects a line of a locked month; that line itself is unchanged.">Correction entry</span>}
                     {entry.edited && <span className="status-badge status-draft" title="This line was corrected. The line first entered is kept; see Month close.">Edited</span>}
                   </td>
                   <td data-label="Project">{entry.project_name ?? '—'}</td>
@@ -70,8 +79,9 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
                     <button type="button" className="btn-sm btn-ghost" aria-expanded={open.includes(entry.id)} onClick={() => toggle(entry.id)}>
                       {open.includes(entry.id) ? 'Hide posting' : 'Posting'}
                     </button>
-                    {data && !dead && !entry.voucher && !entry.imported && (entry.kind === 'money_in' || entry.kind === 'money_out') && <button type="button" className="btn-sm btn-ghost" onClick={() => setCorrecting(entry)}>Correct</button>}
-                    {!dead && !entry.voucher && <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setReversing(entry)}>Reverse</button>}
+                    {data && !dead && !isLocked(entry.entry_date) && !entry.voucher && (entry.kind === 'money_in' || entry.kind === 'money_out') && <button type="button" className="btn-sm btn-ghost" onClick={() => setCorrecting(entry)}>Correct</button>}
+                    {data && !dead && isLocked(entry.entry_date) && entry.kind !== 'opening' && <button type="button" className="btn-sm btn-ghost" onClick={() => setFixing(entry)}>Correction entry</button>}
+                    {!dead && !entry.voucher && !isLocked(entry.entry_date) && <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setReversing(entry)}>Reverse</button>}
                   </td>
                 </tr>
                 {open.includes(entry.id) && (
@@ -84,6 +94,7 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
           })}
         </tbody>
       </table>
+      {fixing && <CorrectionEntryDialog entry={fixing} onClose={() => setFixing(null)} onSaved={() => { setFixing(null); onChanged() }} />}
       {correcting && data && <CorrectDialog entry={correcting} data={data} onClose={() => setCorrecting(null)} onSaved={() => { setCorrecting(null); onChanged() }} />}
       {reversing && (
         <CancelWithReasonDialog

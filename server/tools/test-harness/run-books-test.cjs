@@ -23,7 +23,8 @@ async function main() {
   const C = await h.seedCompany('Example Studio C', { books: false })
   const a = A.admin
 
-  const p1 = await h.seedProject(A.orgId, 'Example Client One', 'Example Villa', 10)
+  // no automatic fee rate here: charging fees on site costs has its own test (run-books-fees-test.cjs)
+  const p1 = await h.seedProject(A.orgId, 'Example Client One', 'Example Villa', 0)
   const p2 = await h.seedProject(A.orgId, 'Example Client Two', 'Example Office', 0)
 
   // ---- chart of accounts: neutral example codes only ----
@@ -92,7 +93,7 @@ async function main() {
     entry_date: today, money_account_id: siteBox, category_id: catSiteMoney, amount: 10000, project_id: p1.projectId, description: 'Client paid for site works',
   })
   const projectAccount = siteMoney.json?.lines.find((l) => l.account_kind === 'project')
-  record('client site money posts Dr site cash box / Cr the project account', siteMoney.status === 201 && !!projectAccount && projectAccount.credit === '10000.00', `status=${siteMoney.status}`)
+  record('client site money posts Dr the project\'s account / Cr client money held', siteMoney.status === 201 && !!projectAccount && projectAccount.credit === '10000.00', `status=${siteMoney.status}`)
   record('client site money is not saved as a payment', siteMoney.json?.payment_id === null && (await a.get(`/api/payments?project_id=${p1.projectId}`)).json.length === 1)
 
   const suggestion = await a.get(`/api/books/fee-suggestion?project_id=${p1.projectId}&amount=10000`)
@@ -120,7 +121,7 @@ async function main() {
   const siteCost = await a.post('/api/books/money-out', {
     entry_date: today, money_account_id: siteBox, category_id: catSiteCost, amount: 2000, project_id: p1.projectId, counterparty_name: 'Example Contractor', description: 'Paid for site works',
   })
-  record('a site cost posts Dr project account / Cr site cash box', siteCost.status === 201 && siteCost.json.lines.some((l) => l.account_kind === 'project' && l.debit === '2000.00'), `status=${siteCost.status}`)
+  record('a site cost posts Dr client money held / Cr the project\'s account', siteCost.status === 201 && siteCost.json.lines.some((l) => l.account_kind === 'project' && l.debit === '2000.00'), `status=${siteCost.status}`)
   const rent = await a.post('/api/books/money-out', { entry_date: today, money_account_id: safe, category_id: catRent, amount: 300, counterparty_name: 'Example Landlord', description: 'Office rent' })
   record('rent posts Dr rent / Cr safe', rent.status === 201 && linesOf(rent.json) === '1000:0.00/300.00 5000:300.00/0.00', linesOf(rent.json ?? { lines: [] }))
   const transfer = await a.post('/api/books/transfers', { entry_date: today, from_account_id: safe, to_account_id: bank, amount: 200, description: 'Safe to bank' })
@@ -128,11 +129,11 @@ async function main() {
   const sameAccount = await a.post('/api/books/transfers', { entry_date: today, from_account_id: safe, to_account_id: safe, amount: 1, description: 'Same' })
   record('a transfer to the same account is refused', sameAccount.status === 400)
   const mixed = await a.post('/api/books/transfers', { entry_date: today, from_account_id: safe, to_account_id: projectAccount.account_id, amount: 1, description: 'Mixed' })
-  record('a transfer between a money account and a project account is refused', mixed.status === 400)
+  record('a transfer to the client money control account is refused: it is not a place money sits', mixed.status === 400)
 
   let bal = await balances()
   record(
-    'account balances add up: safe 1000, bank 1200, site box 7000, project account 7000',
+    'account balances add up: safe 1000, bank 1200, project\'s account 7000, client money held 7000',
     bal['1000'] === '1000.00' && bal['1010'] === '1200.00' && bal['1020'] === '7000.00' && bal[projectAccount.account_code] === '7000.00',
     JSON.stringify(bal)
   )
@@ -270,10 +271,18 @@ async function main() {
   record('a payment entered late into a locked month is listed as locked', toPost.some((p) => p.id === latePayment.json.id && p.locked === true))
   const postLate = await a.post(`/api/books/payments-to-post/${latePayment.json.id}`, { money_account_id: safe, category_id: catDesign })
   record('...and cannot be posted while the month is locked', postLate.status === 409)
-  const unlock = await a.del(`/api/books/locks/${lastMonth.month}`)
-  record('unlocking keeps a record that the month was reopened', unlock.status === 200 && unlock.json.months.length === 0 && unlock.json.reopened.some((m) => m.month === lastMonth.month))
+  const reopenNoReason = await a.post(`/api/books/locks/${lastMonth.month}/reopen`, { reason: '   ' })
+  record('a month is not reopened without a written reason', reopenNoReason.status === 400 && (await a.get("/api/books/locks")).json.months.some((m) => m.month === lastMonth.month), `status=${reopenNoReason.status}`)
+  const unlock = await a.post(`/api/books/locks/${lastMonth.month}/reopen`, { reason: 'A payment was entered on the wrong day' })
+  record('reopening keeps a record that the month was reopened, with the reason', unlock.status === 200 && unlock.json.months.length === 0 && unlock.json.reopened.some((m) => m.month === lastMonth.month && m.reason === 'A payment was entered on the wrong day'), `status=${unlock.status}`)
+  const log = unlock.json.log ?? []
+  record('the lock log has the lock and the reopening, with who and why', log.some((l) => l.action === 'lock' && l.month === lastMonth.month) && log.some((l) => l.action === 'reopen' && l.month === lastMonth.month && l.reason === 'A payment was entered on the wrong day' && !!l.by && !!l.at), JSON.stringify(log.map((l) => l.action)))
+  const tamper = async (sql) => db.query(sql, [A.orgId]).then(() => 'allowed', (err) => String(err.message))
+  const changed = await tamper("update books_lock_log set reason = 'rewritten' where organization_id = $1")
+  const removed = await tamper('delete from books_lock_log where organization_id = $1')
+  record('the database itself refuses to change or delete the lock log', changed.includes('BOOKS_IMMUTABLE') && removed.includes('BOOKS_IMMUTABLE') && (await db.query('select count(*)::int as n from books_lock_log where organization_id = $1', [A.orgId])).rows[0].n === log.length, `${changed} | ${removed}`)
   const afterUnlock = await a.post(`/api/books/entries/${inLastMonth.json.id}/reverse`, { reason: 'Now allowed' })
-  record('once unlocked, the month can change again', afterUnlock.status === 200)
+  record('once reopened, the month can change again', afterUnlock.status === 200)
 
   // ---- one company never sees or uses another's books ----
   const b = B.admin

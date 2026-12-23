@@ -14,6 +14,8 @@ import {
   idParams,
   lockedThroughBody,
   lockMonthBody,
+  reopenMonthBody,
+  feeMoveBody,
   moneyInBody,
   moneyOutBody,
   monthParams,
@@ -23,6 +25,7 @@ import {
 } from './books.schemas'
 import {
   createFeeFromSite,
+  createFeeMove,
   createMoneyIn,
   createMoneyOut,
   createTransfer,
@@ -34,7 +37,7 @@ import {
 } from './entries.service'
 import { registerBooksFeeRoutes } from './fees.routes'
 import { registerBooksPeopleRoutes } from './people.routes'
-import { loadLocks, lockMonth, moveLockedThrough, unlockMonth } from './locks.service'
+import { loadLocks, lockMonth, moveLockedThrough, reopenMonth } from './locks.service'
 import { registerBooksReportRoutes } from './reports.routes'
 import { registerBooksStatementRoutes } from './statements.routes'
 import { registerBooksVoucherRoutes } from './vouchers.routes'
@@ -143,6 +146,14 @@ export function registerBooksRoutes(app: Express) {
     }
   })
 
+  app.post('/api/books/fee-moves', allow(Role.Admin), booksEnabled, validate({ body: feeMoveBody }), async (req, res) => {
+    try {
+      res.status(201).json(await createFeeMove(organizationIdOf(req), req.body, req.user!.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to move the fees')
+    }
+  })
+
   app.post('/api/books/fees-from-site', allow(Role.Admin), booksEnabled, validate({ body: feeFromSiteBody }), async (req, res) => {
     try {
       res.status(201).json(await createFeeFromSite(organizationIdOf(req), req.body, req.user!.id))
@@ -196,11 +207,12 @@ export function registerBooksRoutes(app: Express) {
     }
   })
 
-  app.delete('/api/books/locks/:month', allow(Role.Admin), booksEnabled, validate({ params: monthParams }), async (req, res) => {
+  // Only an admin reopens a month, and never without a written reason. It is kept in the lock log.
+  app.post('/api/books/locks/:month/reopen', allow(Role.Admin), booksEnabled, validate({ params: monthParams, body: reopenMonthBody }), async (req, res) => {
     try {
-      res.json(await unlockMonth(organizationIdOf(req), req.params.month, req.user!.id))
+      res.json(await reopenMonth(organizationIdOf(req), req.params.month, req.user!.id, req.body.reason))
     } catch (err) {
-      sendBooksError(res, err, 'Failed to unlock the month')
+      sendBooksError(res, err, 'Failed to reopen the month')
     }
   })
 
@@ -209,7 +221,7 @@ export function registerBooksRoutes(app: Express) {
       // locked_before is the start date of the open books: everything up to the day before it is locked
       const { locked_before, locked_through } = req.body as { locked_before?: string | null; locked_through?: string | null }
       const through = locked_before ? new Date(Date.parse(`${locked_before}T00:00:00Z`) - 86400000).toISOString().slice(0, 10) : locked_before === null ? null : (locked_through ?? null)
-      res.json(await moveLockedThrough(organizationIdOf(req), through))
+      res.json(await moveLockedThrough(organizationIdOf(req), through, req.user!.id))
     } catch (err) {
       sendBooksError(res, err, 'Failed to move the lock date')
     }

@@ -222,6 +222,8 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
       partners: await account({ code: '3000', name: 'Partners', kind: 'partners' }),
       equity: await account({ code: '3900', name: 'Opening balance equity', kind: 'equity' }),
       clearing: await account({ code: '1900', name: 'Transfers on the way', kind: 'clearing' }),
+      // the one control account for client money held (every line on it carries the project)
+      clientMoney: await account({ code: '2100', name: 'Client money held', kind: 'project' }),
     }
     const cat = {
       designFee: await category({ name: 'Design fee', direction: 'in', account_id: acc.designIncome, needs_project: true, records_payment: true }),
@@ -237,6 +239,9 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
       drawings: await category({ name: "Partners' drawings", direction: 'out', account_id: acc.partners }),
       siteCosts: await category({ name: 'Site costs', direction: 'out', to_project_account: true, needs_project: true }),
     }
+    // a site cost is charged the project fee, which is income when charged: the fee categories must be chosen
+    const settings = await client.put('/api/books/settings', { contracting_fee_category_id: cat.contractingFee, design_fee_category_id: cat.designFee })
+    if (settings.status !== 200) throw new Error('fee settings not saved: ' + settings.status + ' ' + JSON.stringify(settings.json))
     return { acc, cat }
   }
 

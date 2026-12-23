@@ -58,6 +58,8 @@ function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
     open_item_ref: row.open_item?.external_ref ?? null,
     payment_id: idText(row.payment_id),
     parent_entry_id: idText(row.parent_entry_id),
+    corrects_entry_id: idText(row.corrects_entry_id),
+    partner_id: idText(row.partner_id),
     fee_percent: row.fee_percent === null ? null : row.fee_percent.toFixed(2),
     fee_amount: row.fee_amount === null ? null : moneyText(row.fee_amount),
     // a correction replaced the line first entered: this is the corrected version

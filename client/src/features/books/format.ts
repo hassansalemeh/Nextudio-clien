@@ -8,20 +8,21 @@ export const KIND_LABELS: Record<string, string> = {
   money_out: 'Money out',
   transfer: 'Transfer',
   fee_from_site: 'Fee from site money',
-  fee_adjust: 'Fee discount',
+  fee_adjust: 'Fee charged or discounted',
+  fee_move: 'Earned fees moved',
+  correction: 'Correction entry',
   opening: 'Opening balance',
 }
 
 export const ACCOUNT_KIND_LABELS: Record<string, string> = {
-  money: 'Money (safe, Whish, bank, card)',
-  project: 'Project account (client money held)',
+  money: "Money (safe, Whish, bank, card, or a project's own account)",
+  project: 'Client money held (the one control account)',
   income: 'Income',
   expense: 'Cost',
   partners: 'Partners',
   pass_through: 'Money passed on for others',
-  receivable: 'Fees charged, not collected',
   equity: 'Opening balance equity',
-  clearing: 'Transfers on the way',
+  clearing: 'Money in transit (transfers pass through it)',
 }
 
 export const MONEY_TYPE_LABELS: Record<string, string> = { cash: 'Cash', wallet: 'Whish / wallet', bank: 'Bank', card: 'Card' }
