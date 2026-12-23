@@ -5,17 +5,19 @@
 // - official_name is one of the names of the export's "Projects and clients" sheet, spelled the same.
 // - live_app_project is the name the project has in the app today, when it is already there.
 // - action: map (another spelling of an official project), rename_live (the app's project gets the official
-//   name, only when the import is asked to rename) or create (the official project is not in the app).
-// A row that still asks the admin something (its note says ASK), or that has no official name, stops the import.
+//   name, only when the import is asked to rename), create (the official project is not in the app) or by_line
+//   (a name that is no single project: the export puts each of its lines on a project, and never uses the name).
+// A row that still waits for the admin (its note says ASK or PENDING), or that has no official name, stops the
+// import. Only the demo on a throw-away database may run with such rows.
 
 export type ProjectMapRow = { line: number; name: string; official: string; live: string; action: string; note: string }
 export type ProjectMap = { rows: ProjectMapRow[]; problems: string[] }
 
 const COLUMNS = ['name_in_files', 'official_name', 'live_app_project', 'action', 'confidence', 'note']
-const ACTIONS = ['map', 'rename_live', 'create']
+const ACTIONS = ['map', 'rename_live', 'create', 'by_line']
 
 export const mapKey = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase()
-const stillAsks = (row: ProjectMapRow) => /\bASK\b/.test(row.note)
+const waitsFor = (row: ProjectMapRow) => /\b(ASK|PENDING)\b/.exec(row.note)?.[1]
 
 // a small CSV reader: commas, quotes ("" inside quotes), line breaks inside quotes
 function csvRecords(text: string): string[][] {
@@ -66,7 +68,9 @@ export function parseProjectMap(text: string): ProjectMap {
   const problems: string[] = []
   const label = (row: ProjectMapRow) => `project map line ${row.line} ("${row.name || row.live}")`
   for (const row of rows) {
-    if (stillAsks(row)) problems.push(`${label(row)} still says ASK: answer it, then clear the note`)
+    const waiting = waitsFor(row)
+    if (waiting) problems.push(`${label(row)} still says ${waiting}: it waits for the admin's answer (then clear the note)`)
+    else if (row.action === 'by_line' && row.official === '') continue
     else if (row.official === '') problems.push(`${label(row)} has no official name`)
     else if (!ACTIONS.includes(row.action)) problems.push(`${label(row)}: the action must be one of ${ACTIONS.join(', ')}`)
     else if (row.action === 'rename_live' && row.live === '') problems.push(`${label(row)}: rename_live needs the name the project has in the app`)

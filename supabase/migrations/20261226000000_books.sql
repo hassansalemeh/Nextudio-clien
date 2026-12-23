@@ -463,6 +463,8 @@ create table books_project_settings (
     organization_id bigint not null references organizations(id) on delete restrict,
     project_id      bigint not null,
     fees_count_as   text not null default 'contracting' check (fees_count_as in ('contracting', 'design')),
+    -- the kind of project (empty: not said yet)
+    project_type    text check (project_type in ('design', 'contracting', 'design_build', 'project_management')),
     primary key (organization_id, project_id),
     constraint books_project_settings_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete cascade
 );
@@ -527,6 +529,16 @@ create table books_supplier_details (
     constraint books_supplier_details_category_same_org foreign key (organization_id, category_id) references books_categories(organization_id, id) on delete restrict
 );
 alter table books_supplier_details enable row level security;
+
+-- ---- what Books knows about a customer, beside the shared clients table: its class in the chart of accounts.
+-- A client who is also a supplier has one card of each (a client and a supplier); the two are never merged.
+create table books_customer_details (
+    client_id       bigint primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    code            text,
+    constraint books_customer_details_client_same_org foreign key (organization_id, client_id) references clients(organization_id, id) on delete cascade
+);
+alter table books_customer_details enable row level security;
 
 -- ---- corrections: the original entry is reversed, never overwritten, and a replacement is posted ----
 create table books_corrections (

@@ -5,6 +5,10 @@
 // until Ctrl+C. Everything is gone when it stops: nothing is written to disk, and nothing here reads server/.env or
 // opens a real database connection.
 //
+// What still waits for the admin's answer (a line of the project map that says ASK or PENDING, two invoices that
+// share a number) is loaded here so that it can be looked at, and listed when the script starts. The real import
+// refuses to run with any of it.
+//
 // The admin's files are read from a folder OUTSIDE the repository (by default "books-import" next to the repo
 // folder) and are never copied anywhere. The project map (project-map.csv) is used for every name it has settled;
 // names it has not settled yet go to one stand-in project called "Unmapped", in memory only.
@@ -87,7 +91,7 @@ async function main() {
   const projectMap = hasMap ? parseProjectMap(fs.readFileSync(mapFile, 'utf8')) : { rows: [], problems: [] }
   const lockedThrough = args['--locked-through'] ?? lockDate(book)
   h.log(`loading the export into the in-memory database (locked through ${lockedThrough})...`)
-  const result = await runImport(book, { organizationId: company.orgId, lockedThrough, label: 'demo', apply: true, createMissingProjects: true, projectMap, unmappedProject: UNMAPPED })
+  const result = await runImport(book, { organizationId: company.orgId, lockedThrough, label: 'demo', apply: true, createMissingProjects: true, projectMap, unmappedProject: UNMAPPED, allowPending: true })
 
   for (const check of result.checks) if (!check.ok) h.log(`${check.required ? 'FAIL' : 'look'}: ${check.check}: ${check.workbook} / ${check.books}`)
   if (!result.applied) {
@@ -98,7 +102,14 @@ async function main() {
   const unmapped = await h.db.query('select count(*)::int as lines from books_entries e join projects p on p.id = e.project_id where p.organization_id = $1 and p.name = $2', [company.orgId, UNMAPPED])
   const { counts } = result
   console.log('')
-  console.log(`Loaded ${counts.entries} entries on ${counts.accounts} accounts, ${counts.invoices ?? 0} invoices, ${counts.projects_added} projects. Every required check passed.`)
+  console.log(`Loaded ${counts.entries} entries on ${counts.accounts} accounts, ${counts.invoices ?? 0} invoices, ${counts.customers ?? 0} customers, ${counts.projects_added} projects. Every required check passed.`)
+  // what still waits for the admin: loaded here so that it can be looked at, refused by the real import
+  const pending = [...projectMap.problems, ...result.notes.filter((note) => note.startsWith('PENDING'))]
+  if (pending.length > 0) {
+    console.log(`\nStill waiting for the admin (${pending.length}). The real import refuses to run until these are settled:`)
+    for (const item of pending) console.log(`  - ${item}`)
+    console.log('')
+  }
   if (!hasMap) console.log(`No project map at ${mapFile}: every project name went to "${UNMAPPED}".`)
   else if (projectMap.problems.length > 0) console.log(`The project map still has ${projectMap.problems.length} open line(s): ${unmapped.rows[0].lines} entries are on the stand-in project "${UNMAPPED}" for now.`)
   else if (unmapped.rows[0].lines > 0) console.log(`${unmapped.rows[0].lines} entries name a project the map does not have: they are on the stand-in project "${UNMAPPED}".`)

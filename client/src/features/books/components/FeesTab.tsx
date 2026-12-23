@@ -10,7 +10,8 @@ import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, booksPost, booksPut } from '../api'
 import styles from '../Books.module.css'
 import { money } from '../format'
-import type { BooksData, FeeInvoice, FeeSettings, ProjectFees } from '../types'
+import { PROJECT_TYPE_LABELS } from '../types'
+import type { BooksData, FeeInvoice, FeeSettings, ProjectFees, ProjectSetting, ProjectType } from '../types'
 
 // Fees on site costs. Every site cost is charged the project's rate when it is entered; the fee stays in the
 // project account until it is taken. Here: the rate, the running fee invoice (preview, make official, pay),
@@ -23,6 +24,10 @@ function FeesTab({ data }: { data: BooksData }) {
   const [error, setError] = useState('')
   const [rate, setRate] = useState('')
   const [countAs, setCountAs] = useState<'contracting' | 'design'>('contracting')
+  const [projectType, setProjectType] = useState<ProjectType | ''>('')
+  const [typeFilter, setTypeFilter] = useState<ProjectType | ''>('')
+  const types = useLoadData(() => booksGet<ProjectSetting[]>('/project-settings'), [], 'Could not load the project types.')
+  const typeOf = new Map((types.data ?? []).map((row) => [row.project_id, row.project_type]))
   const [issuedOn, setIssuedOn] = useState(localDateString())
   const [discountKind, setDiscountKind] = useState<'none' | 'amount' | 'round5'>('none')
   const [discount, setDiscount] = useState('')
@@ -38,6 +43,7 @@ function FeesTab({ data }: { data: BooksData }) {
     setFees(result)
     setRate(String(Number(result.fee_percent)))
     setCountAs(result.fees_count_as)
+    setProjectType(result.project_type ?? '')
   }
 
   async function choose(id: string) {
@@ -69,7 +75,7 @@ function FeesTab({ data }: { data: BooksData }) {
     }
   }
 
-  const saveRate = () => run('rate', () => booksPut(`/projects/${projectId}/fee-settings`, { fee_percent: Number(rate) || 0, fees_count_as: countAs }), 'Fee rate saved. It applies to site costs entered from now on.')
+  const saveRate = () => run('rate', () => booksPut(`/projects/${projectId}/fee-settings`, { fee_percent: Number(rate) || 0, fees_count_as: countAs, project_type: projectType || null }).then(() => types.reload()), 'Saved. The fee rate applies to site costs entered from now on.')
   const makeOfficial = () =>
     run('official', () => booksPost(`/projects/${projectId}/fee-invoices`, { issued_on: issuedOn, discount_kind: discountKind, discount_amount: discountKind === 'amount' ? Number(discount) : null }), 'Fee invoice made official.')
   const pay = (invoice: FeeInvoice) =>
@@ -102,10 +108,17 @@ function FeesTab({ data }: { data: BooksData }) {
         <p className="empty-state">Every site cost is charged the project's fee rate when it is entered (rate x cost, rounded to cents). The fee is income from that moment. It is charged, not collected: the cash stays in the project's account until "Move earned fees" moves it to the company (paying a fee invoice does exactly that).</p>
         <div className={styles.toolbar}>
           <label>
+            Type
+            <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as ProjectType | '')}>
+              <option value="">All types</option>
+              {Object.entries(PROJECT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label>
             Project
             <select value={projectId} onChange={(e) => choose(e.target.value)}>
               <option value="">Select a project</option>
-              {data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {data.projects.filter((p) => !typeFilter || typeOf.get(String(p.id)) === typeFilter || String(p.id) === projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
         </div>
@@ -119,6 +132,13 @@ function FeesTab({ data }: { data: BooksData }) {
             <h2>{fees.project_name}</h2>
             <div className="form-grid">
               <label className="form-field">Fee rate (%)<input type="number" min="0" max="100" step="0.01" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
+              <label className="form-field">
+                Type
+                <select value={projectType} onChange={(e) => setProjectType(e.target.value as ProjectType | '')}>
+                  <option value="">Not said</option>
+                  {Object.entries(PROJECT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
               <label className="form-field">
                 Its fees count as
                 <select value={countAs} onChange={(e) => setCountAs(e.target.value as 'contracting' | 'design')}>

@@ -61,6 +61,7 @@ export async function projectFees(organizationId: string, projectId: string) {
     project_name: project.name,
     fee_percent: project.nextudio_share_percent.toFixed(2),
     fees_count_as: await feesRepository.selectFeesCountAs(organizationId, projectId),
+    project_type: await feesRepository.selectProjectType(organizationId, projectId),
     charged: fromCents(totals.charged),
     discounted: fromCents(totals.discounted),
     // already moved to the company with "Move earned fees"
@@ -72,6 +73,8 @@ export async function projectFees(organizationId: string, projectId: string) {
     invoices: await feesRepository.selectFeeInvoices(organizationId, projectId),
   }
 }
+
+export const projectSettings = (organizationId: string) => feesRepository.selectProjectSettings(organizationId)
 
 export async function saveProjectFeeSettings(organizationId: string, projectId: string, input: z.infer<typeof projectFeeSettingsBody>) {
   await projectOrThrow(organizationId, projectId)

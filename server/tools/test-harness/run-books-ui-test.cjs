@@ -84,7 +84,7 @@ async function main() {
 
     await step('the menu shows Books for a company that has it on', async () => {
       await page.click('.nav-link:has-text("Books")')
-      await page.waitForSelector('text=Money in all accounts')
+      await page.waitForSelector("text=The company's own money")
     })
 
     await step('money in: the form shows the posting before saving, then records it', async () => {
@@ -141,7 +141,7 @@ async function main() {
 
     await step('the fee invoice is previewed, made official and paid by moving the earned fees', async () => {
       await page.goto(`${h.baseUrl}/books/fees`)
-      await page.locator('label', { hasText: 'Project' }).first().locator('select').selectOption({ label: 'Example Villa' })
+      await page.locator('label', { hasText: /^\s*Project/ }).first().locator('select').selectOption({ label: 'Example Villa' })
       await page.waitForSelector('h2:has-text("Fee invoice: live preview")')
       await page.waitForSelector('strong:has-text("to invoice: $50.00")')
       await page.click('button:has-text("Make it official")')
@@ -261,6 +261,9 @@ async function main() {
       await page.waitForSelector('h2:has-text("by category")')
       await page.locator('label', { hasText: 'Show' }).locator('select').selectOption('projects')
       await page.waitForSelector('h2:has-text("Client money held for all projects")')
+      // client money has its own table, apart from the company's money
+      await page.waitForSelector('h2:has-text("How the project accounts get to today")')
+      await page.waitForSelector('td:has-text("Moved to the company")')
     })
 
     await step('company details and the company signature are saved once; a receipt is made for a line already in the books', async () => {
@@ -327,7 +330,7 @@ async function main() {
       await page.waitForSelector('[data-document="account-statement"]')
     })
 
-    for (const [tab, text] of [['overview', 'Client money held'], ['money-out', 'Record money out'], ['transfers', 'Transfer between accounts'], ['to-collect', 'Still to collect'], ['suppliers', 'Add a supplier'], ['partners', 'Combined statement'], ['settings', 'Chart of accounts'], ['month-close', 'Start date']]) {
+    for (const [tab, text] of [['overview', 'Client money held'], ['money-out', 'Record money out'], ['transfers', 'Transfer between accounts'], ['to-collect', 'Still to collect'], ['customers', 'Only with something still to pay'], ['suppliers', 'Add a supplier'], ['partners', 'Combined statement'], ['settings', 'Chart of accounts'], ['month-close', 'Start date']]) {
       await step(`the ${tab} tab opens`, async () => {
         await page.goto(`${h.baseUrl}/books/${tab}`)
         await page.waitForSelector(`text=${text}`, { timeout: 15000 })

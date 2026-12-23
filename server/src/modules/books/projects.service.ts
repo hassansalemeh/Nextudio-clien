@@ -24,7 +24,7 @@ export async function createLinkedProject(organizationId: string, input: z.infer
     : (input.client_id as string)
   const project = await createProject(organizationId, { client_id: clientId, name: input.name, description: null, start_date: input.start_date, status: 'in_progress', fee_status: 'pending', total_fee: null })
   const projectId = String(project.id)
-  await saveProjectFeeSettings(organizationId, projectId, { fee_percent: input.fee_percent, fees_count_as: input.fees_count_as })
+  await saveProjectFeeSettings(organizationId, projectId, { fee_percent: input.fee_percent, fees_count_as: input.fees_count_as, project_type: input.project_type })
   const account = input.site_account
     ? await createAccount(organizationId, { code: input.site_account.code, name: input.site_account.name, kind: 'money', money_type: input.site_account.money_type, report_group: null, project_id: projectId, external_number: null, is_active: true })
     : null

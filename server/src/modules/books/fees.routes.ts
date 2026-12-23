@@ -9,7 +9,7 @@ import { booksSettingsBody, companyDetailsBody, linkedProjectBody, numberPattern
 import { correctEntry, correctionEntry, listCorrections, undoCorrection } from './corrections.service'
 import { possibleDuplicates } from './entries.service'
 import { createLinkedProject } from './projects.service'
-import { cancelFeeInvoice, loadCompanyDetails, loadSettings, saveCompanyDetails, makeFeeInvoice, payFeeInvoice, projectFees, saveProjectFeeSettings, saveSettings } from './fees.service'
+import { cancelFeeInvoice, loadCompanyDetails, loadSettings, saveCompanyDetails, makeFeeInvoice, payFeeInvoice, projectFees, projectSettings, saveProjectFeeSettings, saveSettings } from './fees.service'
 
 // Books settings, the fees charged on site costs with each project's fee invoice, corrections, and the
 // "this looks like a duplicate" check. Admin only, like the rest of Books.
@@ -73,6 +73,15 @@ export function registerBooksFeeRoutes(app: Express) {
       res.status(201).json(await createLinkedProject(organizationIdOf(req), req.body))
     } catch (err) {
       sendBooksError(res, err, 'Failed to create the project')
+    }
+  })
+
+  // the type of each project (design, contracting, design & build, project management)
+  app.get('/api/books/project-settings', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await projectSettings(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the projects')
     }
   })
 

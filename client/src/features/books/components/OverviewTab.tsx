@@ -15,9 +15,8 @@ function OverviewTab() {
   return (
     <>
       <dl className="dashboard-metrics">
-        <div><dt>Money in all accounts</dt><dd>{money(data.money_total)}<span>Safe, Whish, banks and cards</span></dd></div>
-        <div><dt>Client money held</dt><dd>{money(data.client_money_held)}<span>For site work, not the company's</span></dd></div>
-        <div><dt>The company's own money</dt><dd className={negative(data.company_money)}>{money(data.company_money)}<span>All accounts less client money</span></dd></div>
+        <div><dt>The company's own money</dt><dd className={negative(data.company_money)}>{money(data.company_money)}<span>Safe, Whish, banks and cards, without client money</span></dd></div>
+        <div><dt>Client money held</dt><dd className={negative(data.client_money_held)}>{money(data.client_money_held)}<span>For site work, not the company's. Never added to the company's money</span></dd></div>
         <div><dt>Still to collect</dt><dd>{money(data.to_collect)}<span><Link to="/books/to-collect">Invoices to collect</Link></span></dd></div>
       </dl>
 
@@ -29,22 +28,28 @@ function OverviewTab() {
         </div>
       )}
 
-      <div className="card">
-        <h2>Accounts</h2>
-        <table className="data-table">
-          <thead><tr><th>Code</th><th>Account</th><th>Type</th><th className="num">Balance</th></tr></thead>
-          <tbody>
-            {data.money_accounts.map((account) => (
-              <tr key={account.id} className={account.is_active ? undefined : 'row-cancelled'}>
-                <td data-label="Code">{account.code}</td>
-                <td data-label="Account"><Link to={`/books/reports?account=${account.id}`}>{account.name}</Link></td>
-                <td data-label="Type">{MONEY_TYPE_LABELS[account.money_type ?? ''] ?? '—'}</td>
-                <td data-label="Balance" className={'num ' + (negative(account.balance) ?? '')}>{money(account.balance)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      {[
+        { title: "The company's accounts", accounts: data.money_accounts.filter((account) => account.project_id === null), total: data.company_accounts_total },
+        { title: 'Project accounts (client money)', accounts: data.money_accounts.filter((account) => account.project_id !== null), total: data.project_accounts_total },
+      ].filter((group) => group.accounts.length > 0).map((group) => (
+        <div className="card" key={group.title}>
+          <h2>{group.title}</h2>
+          <table className="data-table">
+            <thead><tr><th>Code</th><th>Account</th><th>Type</th><th className="num">Balance</th></tr></thead>
+            <tbody>
+              {group.accounts.map((account) => (
+                <tr key={account.id} className={account.is_active ? undefined : 'row-cancelled'}>
+                  <td data-label="Code">{account.code}</td>
+                  <td data-label="Account"><Link to={`/books/reports?account=${account.id}`}>{account.name}</Link></td>
+                  <td data-label="Type">{MONEY_TYPE_LABELS[account.money_type ?? ''] ?? '—'}</td>
+                  <td data-label="Balance" className={'num ' + (negative(account.balance) ?? '')}>{money(account.balance)}</td>
+                </tr>
+              ))}
+              <tr><td></td><td><strong>Total</strong></td><td></td><td className={'num ' + (negative(group.total) ?? '')}><strong>{money(group.total)}</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+      ))}
 
       <div className="card">
         <h2>Result</h2>

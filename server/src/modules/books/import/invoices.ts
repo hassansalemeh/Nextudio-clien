@@ -40,7 +40,7 @@ export async function loadInvoices(
   tx: Tx,
   organizationId: string,
   data: ExportData,
-  options: { lockedThrough: string; createMissing: boolean },
+  options: { lockedThrough: string; createMissing: boolean; allowPending?: boolean },
   projectIds: Map<string, string | null>,
   problems: string[],
   notes: string[]
@@ -49,7 +49,11 @@ export async function loadInvoices(
   const org = BigInt(organizationId)
   const numbers = invoiceNumbers(data.invoices)
   const repeated = numbers.filter((number, index) => number !== data.invoices[index].number).length
-  if (repeated > 0) notes.push(`${repeated} invoice(s) share a number with another one in the export: they are loaded with "(2)" after the number`)
+  // Two different invoices under one number: which of them gets a new number is the admin's decision, and the import
+  // never renumbers an invoice by itself. Only the demo on a throw-away database loads them, with "(2)".
+  const shared = [...new Set(numbers.map((number, index) => (number !== data.invoices[index].number ? data.invoices[index].number : null)).filter((number): number is string => number !== null))]
+  if (repeated > 0 && !options.allowPending) problems.push(`${shared.length} invoice number(s) are used by two different invoices in the export (${shared.join(', ')}): PENDING the admin's decision on which one gets a new number. The import does not renumber either`)
+  else if (repeated > 0) notes.push(`PENDING: ${repeated} invoice(s) share a number with another one in the export (${shared.join(', ')}): here they are loaded with "(2)" after the number; the real import waits for the admin's decision`)
 
   const existing = new Set((await tx.invoices.findMany({ where: { organization_id: org, invoice_number: { in: numbers } }, select: { invoice_number: true } })).map((row) => row.invoice_number))
   const clients = await tx.clients.findMany({ where: { organization_id: org }, select: { id: true, name: true } })

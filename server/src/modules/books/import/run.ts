@@ -2,8 +2,8 @@ import type { Prisma } from '../../../generated/prisma/client'
 import { prisma } from '../../../db'
 import { dateInput, dateOnly, fromCents } from '../books.shared'
 import { postEntry } from '../posting'
-import { type CheckRow, computeChecks } from './checks'
-import { invoiceChecks, loadInvoices } from './invoices'
+import { type CheckRow, computeChecks, customerChecks } from './checks'
+import { invoiceChecks, invoiceNumbers, loadInvoices } from './invoices'
 import { buildPlan, type Plan } from './plan'
 import { mapKey, type ProjectMap, settledNames } from './projectMap'
 import { type ExportData, key, parseExport, type Sheets } from './workbook'
@@ -41,6 +41,9 @@ export type ImportOptions = {
   renameProjects?: boolean
   // ONLY for a demo on a throw-away database: names the map has not settled go to one project of this name
   unmappedProject?: string
+  // ONLY for a demo on a throw-away database: load what still waits for the admin's decision (two invoices that
+  // share a number). The real import refuses, and decides nothing by itself.
+  allowPending?: boolean
 }
 
 export type ImportResult = {
@@ -50,7 +53,7 @@ export type ImportResult = {
   problems: string[]
   notes: string[]
   checks: CheckRow[]
-  counts: { postings: number; entries: number; accounts: number; categories: number; suppliers_added: number; projects_added: number; projects_renamed?: number; partners: number; fee_rates: number; invoices?: number }
+  counts: { postings: number; entries: number; accounts: number; categories: number; suppliers_added: number; projects_added: number; projects_renamed?: number; partners: number; fee_rates: number; invoices?: number; customers?: number; customers_added?: number }
 }
 
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
@@ -65,6 +68,16 @@ export function prepare(exportBook: Sheets, options: Pick<ImportOptions, 'locked
 }
 
 const emptyCounts = (plan: Plan) => ({ postings: plan.ledger.rows, entries: plan.entries.length, accounts: plan.accounts.length, categories: plan.categories.length, suppliers_added: 0, projects_added: 0, partners: 0, fee_rates: 0 })
+
+// how the export writes a project's type -> how Books keeps it
+const PROJECT_TYPES: Record<string, 'design' | 'contracting' | 'design_build' | 'project_management'> = {
+  design: 'design',
+  contracting: 'contracting',
+  'design & build': 'design_build',
+  'design and build': 'design_build',
+  'design + contracting': 'design_build',
+  'project management': 'project_management',
+}
 
 class RolledBack extends Error {
   constructor(public result: ImportResult) {
@@ -105,10 +118,59 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
   const projectIds = new Map<string, string | null>()
   const projects = await tx.projects.findMany({ where: { organization_id: org }, select: { id: true, name: true } })
   const clients = await tx.clients.findMany({ where: { organization_id: org }, select: { id: true, name: true } })
+
+  // ---- customers: the app's clients, each with its own code. A customer who is also a supplier keeps one card of
+  // each: nothing here reads or changes the suppliers. What the app already says about a client is never changed. ----
+  if (data.customers) {
+    const codes = new Map<string, string>()
+    const seenNames = new Set<string>()
+    for (const row of data.customers) {
+      if (row.name === '') problems.push(`Customers row ${row.row}: a customer needs a name`)
+      else if (seenNames.has(key(row.name))) problems.push(`Customers row ${row.row}: "${row.name}" is on the sheet twice`)
+      else if (row.code !== '' && codes.has(row.code)) problems.push(`Customers row ${row.row}: the code ${row.code} is already used by "${codes.get(row.code)}"`)
+      seenNames.add(key(row.name))
+      if (row.code !== '' && !codes.has(row.code)) codes.set(row.code, row.name)
+    }
+    if (problems.length > 0) stop()
+    const select = { id: true, name: true, contact_name: true, email: true, phone: true, address: true } as const
+    const cards = await tx.clients.findMany({ where: { organization_id: org }, select })
+    let known = 0
+    let added = 0
+    const notAdded: string[] = []
+    for (const row of data.customers) {
+      let card = cards.find((client) => key(client.name) === key(row.name))
+      if (!card && !options.createMissingProjects) {
+        notAdded.push(row.name)
+        continue
+      }
+      if (!card) {
+        card = await tx.clients.create({ data: { organization_id: org, name: row.name, contact_name: row.contact || null, email: row.email || null, phone: row.phone || null, address: row.address || null }, select })
+        cards.push(card)
+        clients.push({ id: card.id, name: card.name })
+        added++
+      } else {
+        const fill = { contact_name: card.contact_name || row.contact || null, email: card.email || row.email || null, phone: card.phone || row.phone || null, address: card.address || row.address || null }
+        if (fill.contact_name !== card.contact_name || fill.email !== card.email || fill.phone !== card.phone || fill.address !== card.address) await tx.clients.updateMany({ where: { organization_id: org, id: card.id }, data: fill })
+      }
+      known++
+      const details = await tx.books_customer_details.findUnique({ where: { client_id: card.id } })
+      if (!details) await tx.books_customer_details.create({ data: { client_id: card.id, organization_id: org, code: row.code || null } })
+      else if (!details.code && row.code !== '') await tx.books_customer_details.update({ where: { client_id: card.id }, data: { code: row.code } })
+    }
+    result.counts.customers = known
+    result.counts.customers_added = added
+    if (notAdded.length > 0) problems.push(`${notAdded.length} customer(s) of the export are not clients of the app: ${notAdded.map((name) => `"${name}"`).join(', ')}. Add them on the Clients page, or run with --create-missing-projects`)
+  }
+  // the client of a project is the customer whose card names the project, when exactly one does
+  const cardsOf = new Map<string, string[]>()
+  for (const row of data.customers ?? []) for (const project of row.projects) cardsOf.set(key(project), [...(cardsOf.get(key(project)) ?? []), row.name])
+  const shared = [...cardsOf.entries()].filter(([, names]) => names.length > 1)
+  if (shared.length > 0) result.notes.push(`${shared.length} project(s) are named on the cards of two customers: their client is taken from "Projects and clients" instead`)
   const clientOf = new Map<string, string>([
     ...data.invoices.filter((invoice) => invoice.project !== '' && invoice.client !== '').map((invoice) => [key(invoice.project), invoice.client] as const),
     ...data.projects.map((row) => [key(row.project), row.client] as const),
     ...plan.accounts.filter((account) => account.project && account.client).map((account) => [key(account.project!), account.client!] as const),
+    ...[...cardsOf.entries()].filter(([, names]) => names.length === 1).map(([project, names]) => [project, names[0]] as const),
   ])
   const wanted = [...new Set([...plan.accounts.map((account) => account.project), ...plan.entries.map((entry) => entry.project), ...data.invoices.map((invoice) => invoice.project)].filter((name): name is string => name !== null && name !== ''))]
   const missingProjects: string[] = []
@@ -167,8 +229,9 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
       const found = await projectFor(demo && mapped !== undefined && !official.has(mapped) ? options.unmappedProject! : mapped!, name)
       if (found) projectIds.set(name, found.id.toString())
     }
+    // official projects the files never name are still wanted in the app
+    if (demo) for (const row of data.projects) await projectFor(row.project, row.project)
     if (!demo) {
-      // official projects the files never name are still wanted in the app
       for (const row of map.rows) if (row.official !== '' && (row.action === 'create' || row.action === 'rename_live')) await projectFor(row.official, row.official)
       const others = projects.filter((project) => !official.has(project.name))
       if (others.length > 0) result.notes.push(`${others.length} project(s) of the app do not have an official name: ${others.map((project) => `"${project.name}"`).join(', ')}`)
@@ -319,6 +382,24 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
       update: { fees_count_as: 'design' },
     })
   }
+  // ---- the type (and fee rate) of the projects that say one: the projects added in the demo ----
+  for (const row of data.projectTypes) {
+    const project = projects.find((entry) => key(entry.name) === key(row.project))
+    if (!project) continue
+    const type = PROJECT_TYPES[key(row.type)]
+    if (row.type !== '' && !type) {
+      problems.push(`the project "${row.project}" has a type the import does not know: "${row.type}"`)
+      continue
+    }
+    if (row.feePercent !== null && (row.feePercent < 0 || row.feePercent > 100)) problems.push(`the fee rate of "${row.project}" is not between 0 and 100`)
+    else if (row.feePercent !== null) await tx.projects.updateMany({ where: { organization_id: org, id: project.id }, data: { nextudio_share_percent: row.feePercent } })
+    if (!type) continue
+    await tx.books_project_settings.upsert({
+      where: { organization_id_project_id: { organization_id: org, project_id: project.id } },
+      create: { organization_id: org, project_id: project.id, project_type: type, fees_count_as: type === 'design' ? 'design' : 'contracting' },
+      update: { project_type: type },
+    })
+  }
 
   // ---- company details, kept as they are when already typed in settings ----
   const company = data.company
@@ -378,10 +459,10 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
   }
 
   // ---- the invoices: into the app's own invoices, nothing posted ----
-  result.counts.invoices = await loadInvoices(tx, organizationId, data, { lockedThrough: options.lockedThrough, createMissing: options.createMissingProjects === true }, projectIds, problems, result.notes)
+  result.counts.invoices = await loadInvoices(tx, organizationId, data, { lockedThrough: options.lockedThrough, createMissing: options.createMissingProjects === true, allowPending: options.allowPending === true }, projectIds, problems, result.notes)
 
   // ---- the books must now say what the export says, or nothing is kept ----
-  result.checks = [...(await computeChecks(tx, organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(tx, organizationId, data))]
+  result.checks = [...(await computeChecks(tx, organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(tx, organizationId, data)), ...(await customerChecks(tx, organizationId, data, invoiceNumbers(data.invoices)))]
   for (const check of result.checks) {
     if (check.ok) continue
     const lines = [`${check.check}: the export says ${check.workbook}, the books say ${check.books}`, ...(check.differences ?? []).slice(0, 15).map((difference) => `    ${difference}`)]
@@ -406,6 +487,6 @@ export async function runCheck(exportBook: Sheets, options: Pick<ImportOptions, 
   const batch = await prisma.books_import_batches.findFirst({ where: { organization_id: org, label: options.label }, select: { id: true } })
   if (!batch) return { ...result, problems: [`no import named "${options.label}" has been loaded for this company`] }
   const reversed = await prisma.books_entries.count({ where: { organization_id: org, import_batch_id: batch.id, reversed_at: { not: null } } })
-  const checks: CheckRow[] = [{ check: 'imported entries reversed since', workbook: '0', books: String(reversed), ok: reversed === 0, required: true }, ...(await computeChecks(prisma, options.organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(prisma, options.organizationId, data))]
+  const checks: CheckRow[] = [{ check: 'imported entries reversed since', workbook: '0', books: String(reversed), ok: reversed === 0, required: true }, ...(await computeChecks(prisma, options.organizationId, plan, data, batch.id, options.names?.employees)), ...(await invoiceChecks(prisma, options.organizationId, data)), ...(await customerChecks(prisma, options.organizationId, data, invoiceNumbers(data.invoices)))]
   return { ...result, checks, ok: checks.every((check) => check.ok || !check.required) }
 }

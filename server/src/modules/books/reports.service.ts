@@ -329,8 +329,10 @@ export async function overview(organizationId: string) {
     result_after_partners: report.result_after_partners,
   })
   return {
-    money_accounts: money.map((account) => ({ id: account.id, code: account.code, name: account.name, money_type: account.money_type, balance: account.balance, is_active: account.is_active })),
-    money_total: fromCents(moneyTotal),
+    money_accounts: money.map((account) => ({ id: account.id, code: account.code, name: account.name, money_type: account.money_type, balance: account.balance, is_active: account.is_active, project_id: account.project_id })),
+    // the company's own accounts and the projects' accounts (client money) each have their total; they are never added
+    company_accounts_total: fromCents(sumOf(money.filter((account) => account.project_id === null).map((account) => centsOf(account.balance)))),
+    project_accounts_total: fromCents(sumOf(money.filter((account) => account.project_id !== null).map((account) => centsOf(account.balance)))),
     // client money held for site work sits inside the accounts above but is not the company's
     client_money_held: fromCents(held),
     company_money: fromCents(moneyTotal - held),

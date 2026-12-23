@@ -486,7 +486,7 @@ The official project names are exactly the names of the "Projects and clients" s
 
 **What the import does with it** (`--project-map`, required for a dry run or a load; `server/src/modules/books/import/projectMap.ts`):
 
-- It refuses to start, before reading anything into the books, while any line says `ASK`, has no official name or has an unknown action. It also refuses an official name that is not on the sheet, an official project given two different app projects (that would make a duplicate), an app project given two official names, a project name of the export that has no line, and a `rename_live` whose app project does not exist.
+- It refuses to start, before reading anything into the books, while any line says `ASK` or `PENDING`, has no official name or has an unknown action. (A line with the action `by_line` is a name that is no single project: the export puts each of its lines on a project and never uses the name alone, so it needs no official name.) It also refuses an official name that is not on the sheet, an official project given two different app projects (that would make a duplicate), an app project given two official names, a project name of the export that has no line, and a `rename_live` whose app project does not exist.
 - Every project name of the export (accounts, ledger lines, invoices) becomes its official project.
 - An official project the app does not have is added with its official name and the client the sheet gives it.
 - An app project is renamed to its official name **only** with `--rename-projects`. Without it the project is used under its present name, and the import lists each one it would rename.
@@ -509,3 +509,49 @@ Notes:
 - The lock date is the closing day the export's "Money accounts" sheet names (or `--locked-through <YYYY-MM-DD>`).
 - Employees are added in memory from the export so that salaries link to them. On the real system employees are added by hand before the import.
 - Port 4000 must be free: stop the normal dev server first.
+
+## 17. Version 2 of the admin's files (23 Dec 2026)
+
+The admin's v2 notes (`answers-and-changes-v2.md`, and "Added in version 2" in the rules summary) change five things. Nothing below copies a name, code or amount from those files.
+
+**17.1 One name per project.** The official names are the 23 names of "Projects and clients", now without the client in brackets. The export uses only those names in its project columns; older spellings are listed on its "Project name map" sheet. `project-map.csv` (section 15) was rebuilt from scratch: an older spelling gets its official name from that sheet, never from a guess. Two things are new in the map:
+
+- A note that says `PENDING` stops the real import exactly like `ASK`. It is for a line the admin has answered "very likely" but not confirmed.
+- The action `by_line`, for a name that is no single project (see section 15).
+
+**17.2 What waits for the admin is never decided by the import.** Three kinds of thing can be pending: a line of the project map (`ASK` / `PENDING`), two different invoices that share one number, and a split the owner has not confirmed (carried as a `PENDING` line of the project map under the old combined name). The real import (`import-books.js`) refuses to run with any of them, and renumbers no invoice by itself. Only `run-books-demo.cjs`, on its in-memory database, loads them (`allowPending`, `unmappedProject`): the export is used as it is, a shared invoice number is loaded with "(2)", and the script lists everything that is pending when it starts.
+
+**17.3 Customers.** Customers are the app's clients (`clients`), with their class in the chart kept beside them in the new table `books_customer_details (client_id, organization_id, code)`, the same way `books_supplier_details` sits beside `suppliers`. A client who is also a supplier has one card of each and the two are never merged: nothing in the customers code reads or writes a supplier; the Customers list only says "also a supplier" when a supplier has the same name.
+
+- Import ("Customers" sheet): each customer is matched to a client by name. A client that exists keeps what the app already says and only gets its code and its empty details filled. A customer the app does not have stops the load unless `--create-missing-projects` is given, which adds it. Two customers with one code, or one name twice, are refused.
+- The client of a project is the customer whose card names that project, when exactly one card does; otherwise it is the client "Projects and clients" gives.
+- Checks: "customers with their code" is required. "invoiced per customer" and "still to pay per customer" are shown to look at, not required: the export works them out from its own invoices list, and an invoice billed under another spelling of the customer's name is only on the right card when its project says so.
+- API and page: `GET /api/books/customers` (code, contact, projects, invoiced, paid, written off, still to pay, also a supplier), `PUT /api/books/customers/:id/details` (the code), and a "Customers" tab with search, sort and "only with something still to pay".
+
+**17.4 Project types.** `books_project_settings.project_type`: `design`, `contracting`, `design_build`, `project_management`, or empty (not said). It is set on the project's fee panel and on the "New project" form, the Fees tab can be filtered by it, and `GET /api/books/project-settings` lists it. The import sets it (and the fee rate) for the projects the export gives a type: the ones added in the demo ("DB projects"). The older spelling "Design + contracting" is read as Design & build. The type does not decide by itself what a project's fees count as: that stays its own setting (a new Design project defaults to design fees, every other type to contracting fees).
+
+**17.5 Client money is never added to the company's money.** Every place that showed one figure for all money accounts now shows two, and none adds them:
+
+- Overview: "The company's own money" and "Client money held"; the accounts are listed as two tables with two totals (`company_accounts_total`, `project_accounts_total`; the old `money_total` is gone).
+- Dashboard: the client-money views have their own table, "how the project accounts get to today's money": opening + received − paid out − moved to the company + put back = today (`client_money`).
+- Account balances: "The company's money accounts" and "Project accounts (client money)" are two sections.
+- Cash flow: one cash flow for the company's accounts and one for the project accounts.
+- Balance sheet: the two kinds of money are two sections, and the closing table shows each side's parts without a combined figure. It still says whether it balances.
+
+**17.6 Smaller things.** A fee rate written as text in the export ("Project accounts", "DB projects") is read as a number. In the demo, every official project is created even when no line names it.
+
+**17.7 Decisions made without the admin (v2)**
+
+52. **A pending item blocks the real import instead of being loaded "as the file has it".** Safest: nothing unconfirmed enters the locked history. Changed by clearing the note in the project map, or by the admin giving one of the two invoices a new number in the export.
+53. **Customers are added only with `--create-missing-projects`**, the switch that already adds missing clients and projects, so a plain run never fills the Clients page.
+54. **Customers are matched to the app's clients by exact name** (capitals and spaces apart). A client the app already has under another spelling would be added a second time: before the real import the admin should compare the Clients page with the "Customers" sheet (a customer map like the project map can be added if there are many).
+55. **The per-customer amounts are not required checks** (see 17.3).
+56. **A project's type does not change what its fees count as** for a project that already exists.
+
+**17.8 Pending, for the admin**
+
+- The two project-map lines marked `PENDING` (two projects of the app that are "very likely" two official projects).
+- The split of one bank withdrawal over two projects (v2 notes, answer b): 4 lines of the export, not confirmed by the owner. Balances and report totals are the same either way.
+- Two invoices under one number (v2 notes, "Also worth knowing"): which one gets a new number.
+- One official project is named on the cards of two customers: which card its invoices belong to.
+- The three checks that were already "to look at" (section 14.6, Q-2).

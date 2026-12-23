@@ -14,6 +14,7 @@ import MoneyTab from '../components/MoneyTab'
 import MonthCloseTab from '../components/MonthCloseTab'
 import OverviewTab from '../components/OverviewTab'
 import PartnersTab from '../components/PartnersTab'
+import CustomersTab from '../components/CustomersTab'
 import { EmployeesTab, SuppliersTab } from '../components/PeopleTabs'
 import ReportsTab from '../components/ReportsTab'
 import SettingsTab from '../components/SettingsTab'
@@ -34,6 +35,7 @@ const TABS = [
   { key: 'statements', label: 'Statements' },
   { key: 'to-collect', label: 'To collect' },
   { key: 'partners', label: 'Partners' },
+  { key: 'customers', label: 'Customers' },
   { key: 'suppliers', label: 'Suppliers' },
   { key: 'employees', label: 'Employees' },
   { key: 'reports', label: 'Reports' },
@@ -99,6 +101,7 @@ function BooksPage() {
           {tab === 'vouchers' && <VouchersTab data={data} />}
           {tab === 'statements' && <StatementsTab data={data} />}
           {tab === 'to-collect' && <ToCollectTab data={data} />}
+          {tab === 'customers' && <CustomersTab />}
           {tab === 'suppliers' && <SuppliersTab data={data} />}
           {tab === 'employees' && <EmployeesTab data={data} />}
           {tab === 'reports' && <ReportsTab data={data} />}

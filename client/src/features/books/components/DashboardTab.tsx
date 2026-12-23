@@ -73,6 +73,23 @@ function DashboardTab({ data }: { data: BooksData }) {
             {scope === 'company' && <p className="stat-note">Money in is what came into the company's own accounts, plus the fees charged on site costs. Transfers between accounts and earned fees moved are neither money in nor money out. Income and costs are just below.</p>}
           </div>
 
+          {d.client_money && (
+            <div className="card">
+              <h2>How the project accounts get to today's money</h2>
+              <table className="data-table">
+                <tbody>
+                  <tr><td>Opening</td><td className={'num ' + (negative(d.client_money.opening) ?? '')}>{money(d.client_money.opening)}</td></tr>
+                  <tr><td>+ Received from clients</td><td className="num">{money(d.client_money.received)}</td></tr>
+                  <tr><td>&minus; Paid out for the site</td><td className="num">{money(d.client_money.paid_out)}</td></tr>
+                  <tr><td>&minus; Moved to the company (fees, payments to the company)</td><td className="num">{money(d.client_money.moved_to_company)}</td></tr>
+                  <tr><td>+ Put back</td><td className="num">{money(d.client_money.put_back)}</td></tr>
+                  <tr><td><strong>= Today</strong></td><td className={'num ' + (negative(d.client_money.today) ?? '')}><strong>{money(d.client_money.today)}</strong></td></tr>
+                </tbody>
+              </table>
+              <p className="stat-note">Client money is never added to the company's own money: it has its own figures here.</p>
+            </div>
+          )}
+
           {d.glance && (
             <div className="card">
               <h2>{d.year} at a glance</h2>

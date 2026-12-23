@@ -65,5 +65,6 @@ prints its checks and exits 1 if any fails. Set `BOOKS_TEST_SKIP_BUILD=1` to ski
 - `run-books-fees-test.cjs`: fees charged on site costs, fee invoices, corrections and undo, duplicates, start date.
 - `run-books-import-test.cjs`: the import of the demo's export and its checks, on the invented export built by `make-books-fixture.cjs`.
 - `run-books-invoices-test.cjs`: VAT per line, estimate statuses, invoice kinds, paid before and written off, number patterns.
+- `run-books-v2-test.cjs`: client money never added to the company's money (overview, dashboard, reports), customers with their own cards and codes, project types.
 - `run-books-ui-test.cjs`: the Books pages in a real browser.
 - `run-books-demo.cjs`: not a test. Starts the server on port 4000 on the in-memory database, loads the admin's export (read from outside the repo) and keeps running, to try Books by hand. See "How to try Books" in `docs/books-design.md`.

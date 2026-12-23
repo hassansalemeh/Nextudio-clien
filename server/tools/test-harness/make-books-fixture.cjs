@@ -75,7 +75,8 @@ function exportSheets() {
     'Project accounts': [
       ['The project accounts.'],
       ['id', 'name', 'code', 'client', 'opening Jan 1 2024', 'closing Jun 30 2024 (locked books)', 'balance today (demo)', 'contracting fee %', 'statement sheet'],
-      [VILLA.id, VILLA.name, VILLA.code, 'Example Client One', 200, 1749.45, 1449.45, 10, 'Villa'],
+      // the rate is written as text, as the demo's export writes it
+      [VILLA.id, VILLA.name, VILLA.code, 'Example Client One', 200, 1749.45, 1449.45, '10', 'Villa'],
       [OFFICE.id, OFFICE.name, OFFICE.code, 'Example Client Two', 0, 0, 0, null, 'Office'],
     ],
     'Partner accounts': [
@@ -151,6 +152,21 @@ function exportSheets() {
       ['S-001', 'Example Builder', 'Building', 'Example Villa', 1250.55, 300, 'yes', 'yes', 'builder@example.test', 1],
       ['S-002', 'Example Landlord', 'Rent', null, 400, 0, 'no', 'yes', null, 2],
       ['S-003', 'Example Surveyor', 'Surveying', null, 150, 0, 'no', 'yes', null, 3],
+    ],
+    // The customers: their own cards and codes. One of them is also a supplier, and keeps both cards.
+    Customers: [
+      ['The customers. Totals come from the Invoices sheet.'],
+      ['code', 'name', 'projects', 'contact', 'email', 'phone', 'address', 'in Wave', 'invoiced', 'paid', 'still to pay', 'also a supplier'],
+      ['C-001', 'Example Client One', 'Example Villa', 'Mr One', 'one@example.test', '000-111', '1 Example Road', 'yes', 3000, 3000, 0, null],
+      ['C-002', 'Example Client Two', 'Example Office', 'Ms Two', 'two@example.test', null, null, 'yes', 3110, 2000, 1060, null],
+      ['C-003', 'Example Client Three', 'Example Shop', null, null, null, null, 'no', 0, 0, 0, null],
+      ['C-004', 'Example Builder', null, null, null, null, null, 'no', 0, 0, 0, 'yes'],
+    ],
+    // The projects added in the demo itself, with their type
+    'DB projects': [
+      ['Projects added in the demo.'],
+      ['doc id', 'version', 'updated at', 'client', 'created', 'fee', 'id', 'name', 'pct', 'phone', 'site', 'type'],
+      ['d1', 1, '2024-06-01', 'Example Client Three', '2024-06-01', null, 'p1', 'Example Shop', '7.5', null, 'no', 'Design & build'],
     ],
     'Employees 2026': [
       ['Employees on fixed salaries.'],

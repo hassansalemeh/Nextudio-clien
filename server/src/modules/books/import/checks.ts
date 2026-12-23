@@ -80,3 +80,26 @@ export async function computeChecks(db: Db, organizationId: string, plan: Plan, 
   }
   return rows
 }
+
+// The customers of the export: each one is a client of the app with its code. The amounts per customer are shown
+// to look at: the export works them out from its own invoices list, by the name each invoice was billed to.
+export async function customerChecks(db: Db, organizationId: string, data: ExportData, invoiceNumbers: string[]): Promise<CheckRow[]> {
+  if (!data.customers) return []
+  const org = BigInt(organizationId)
+  const rows = await db.$queryRaw<{ name: string; code: string | null; invoiced: Prisma.Decimal | null; open: Prisma.Decimal | null }[]>`
+    SELECT c.name, d.code, sum(i.total) AS invoiced, sum(greatest(i.total - i.paid_before - i.written_off, 0)) AS open
+    FROM clients c
+    LEFT JOIN books_customer_details d ON d.client_id = c.id
+    LEFT JOIN invoices i ON i.client_id = c.id AND i.organization_id = c.organization_id AND i.invoice_number IN (${invoiceNumbers.length > 0 ? Prisma.join(invoiceNumbers) : Prisma.sql`NULL`})
+    WHERE c.organization_id = ${org}
+    GROUP BY c.id, c.name, d.code`
+  const wanted = data.customers.filter((row) => row.name !== '' && row.code !== '')
+  const codeOf = new Map(rows.map((row) => [key(row.name), row.code ?? '']))
+  const wrongCode = wanted.filter((row) => codeOf.get(key(row.name)) !== row.code).map((row) => `Customers row ${row.row}: ${codeOf.has(key(row.name)) ? 'the app has another code for this client' : 'not a client of the app'}`)
+  const named = data.customers.filter((row) => row.name !== '')
+  return [
+    { check: 'customers with their code', workbook: `${wanted.length} agree`, books: `${wanted.length - wrongCode.length} agree`, ok: wrongCode.length === 0, required: true, differences: wrongCode },
+    listCheck('invoiced per customer', false, named.map((row) => ({ name: row.name, cents: row.invoiced })), new Map(rows.map((row) => [key(row.name), cents(row.invoiced ?? 0)]))),
+    listCheck('still to pay per customer', false, named.map((row) => ({ name: row.name, cents: row.open })), new Map(rows.map((row) => [key(row.name), cents(row.open ?? 0)]))),
+  ]
+}

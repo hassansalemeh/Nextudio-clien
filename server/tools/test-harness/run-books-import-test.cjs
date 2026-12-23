@@ -32,11 +32,16 @@ async function main() {
   const LOCK = '2024-06-30'
   const PAIRS = ledgerPairs().length
   const names = { projects: { 'Example Shop': null }, employees: { 'Example Architect': 'Example Architect Senior' } }
+  // the customers of the export that are not yet clients of a company (customers are never added unless asked)
+  const seedCustomers = async (orgId) => db.query("insert into clients (name, organization_id) values ('Example Client Three', $1), ('Example Builder', $1)", [orgId])
+  await seedCustomers(A.orgId)
+  // what the app already says about a client is kept
+  await db.query("update clients set email = 'kept@example.test' where organization_id = $1 and name = 'Example Client Two'", [A.orgId])
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'books-import-'))
   let folder = 0
   const file = async (change) => readWorkbook(await makeBooksFixture(h.SERVER_DIR, path.join(tmp, String(++folder)), change))
-  const run = (book, options = {}) => runImport(book, { organizationId: String(A.orgId), lockedThrough: LOCK, label: 'invented', apply: false, names, ...options })
+  const run = (book, options = {}) => runImport(book, { organizationId: String(A.orgId), lockedThrough: LOCK, label: 'invented', apply: false, names, allowPending: true, ...options })
   const count = async (table, orgId = A.orgId) => (await db.query(`select count(*)::int as n from ${table} where organization_id = $1`, [orgId])).rows[0].n
   const untouched = async () => (await count('books_entries')) === 0 && (await count('books_accounts')) === 0 && (await count('books_import_batches')) === 0 && (await count('books_partners')) === 0 && (await count('projects')) === 2
   const has = (result, text) => result.problems.some((problem) => problem.includes(text))
@@ -100,8 +105,27 @@ async function main() {
   const r2 = await run(wrongMonth)
   record('a monthly dashboard figure that differs is shown to look at, without refusing the load', r2.ok === true && r2.notes.some((note) => note.includes('money in per month') && note.includes('2024-01')) && (await untouched()), r2.problems.join(' | '))
 
+  // ---- what waits for the admin is never decided by the import ----
+  const shared = await run(good, { apply: true, allowPending: false })
+  record('two invoices under one number stop the real import: it renumbers neither', (await refused(shared, 'PENDING')) && has(shared, 'EX_INV_24_002'))
+  const newCustomer = await file((sheets) => rowsOf(sheets, 'Customers').push(['C-009', 'Example Client Nine', null, null, null, null, null, 'no', 0, 0, 0, null]))
+  record('a customer the app does not have stops the load, by name', await refused(await run(newCustomer, { apply: true }), '"Example Client Nine"'))
+  const sameCode = await file((sheets) => (rowsOf(sheets, 'Customers')[4][0] = 'C-001'))
+  record('two customers with one code are refused', await refused(await run(sameCode, { apply: true }), 'the code C-001 is already used'))
+  const oddType = await file((sheets) => (rowsOf(sheets, 'DB projects')[2][11] = 'Gardening') && (rowsOf(sheets, 'DB projects')[2][7] = 'Example Villa'))
+  record('a project type the import does not know is refused', await refused(await run(oddType, { apply: true }), 'a type the import does not know'))
+
   // ---- the real load ----
   const applied = await run(good, { apply: true })
+  const cardsA = (await db.query('select c.name, c.email, c.contact_name, d.code from clients c left join books_customer_details d on d.client_id = c.id where c.organization_id = $1 order by c.name', [A.orgId])).rows
+  const cardA = (name) => cardsA.find((row) => row.name === name)
+  record('customers: each client gets its code; empty details are filled, and what the app already says is kept', applied.counts.customers === 4 && applied.counts.customers_added === 0 && cardsA.length === 4 && cardA('Example Client One').code === 'C-001' && cardA('Example Client One').email === 'one@example.test' && cardA('Example Client Two').email === 'kept@example.test' && cardA('Example Client Two').contact_name === 'Ms Two', JSON.stringify(cardsA))
+  const builderCards = (await db.query("select (select count(*)::int from clients where organization_id = $1 and name = 'Example Builder') as clients, (select count(*)::int from suppliers where organization_id = $1 and name = 'Example Builder') as suppliers, (select code from books_customer_details d join clients c on c.id = d.client_id where c.organization_id = $1 and c.name = 'Example Builder') as customer_code, (select code from books_supplier_details d join suppliers s on s.id = d.supplier_id where s.organization_id = $1 and s.name = 'Example Builder') as supplier_code", [A.orgId])).rows[0]
+  record('a customer who is also a supplier keeps one card of each, each with its own code: never merged', builderCards.clients === 1 && builderCards.suppliers === 1 && builderCards.customer_code === 'C-004' && builderCards.supplier_code === 'S-001', JSON.stringify(builderCards))
+  record('the customer checks ran: the codes are required, the amounts per customer agree', applied.checks.some((c) => c.check === 'customers with their code' && c.ok && c.required) && applied.checks.some((c) => c.check === 'invoiced per customer' && c.ok && !c.required) && applied.checks.some((c) => c.check === 'still to pay per customer' && c.ok))
+  const customersApi = (await a.get('/api/books/customers')).json
+  const cardTwo = customersApi.find((row) => row.name === 'Example Client Two')
+  record('the Customers list shows the code, what was invoiced, paid and is still to pay (3110 / 2000 / 1060)', customersApi.length === 4 && cardTwo.code === 'C-002' && cardTwo.invoiced === '3110.00' && cardTwo.paid === '2000.00' && cardTwo.written_off === '50.00' && cardTwo.to_pay === '1060.00' && cardTwo.projects === 'Example Office' && customersApi.find((row) => row.name === 'Example Builder').also_supplier_id !== null, JSON.stringify(cardTwo))
   record('the load is applied with every check passing', applied.applied === true && applied.ok === true && applied.checks.every((c) => c.ok), applied.problems.join(' | '))
   record(`${PAIRS} entries; 3 suppliers and no project added; 2 partners; 1 fee rate`, (await count('books_entries')) === PAIRS && applied.counts.suppliers_added === 3 && applied.counts.projects_added === 0 && applied.counts.partners === 2 && applied.counts.fee_rates === 1, JSON.stringify(applied.counts))
   await h.checkEveryEntryBalances()
@@ -174,7 +198,7 @@ async function main() {
   const fourItems = await itemsOf('EX_INV_24_004')
   record('a site-works invoice goes on its project; an invoice without lines gets one line for its total', four.invoice_type === 'client_funds' && four.project_name === 'Example Villa' && fourItems.length === 1 && fourItems[0].amount === '3000.00')
   const five = invoice('EX_INV_24_002 (2)')
-  record('a number used twice is loaded with "(2)"; without any full date the first day of its year is used', five !== undefined && five.total === '200.00' && day(five.invoice_date) === '2024-01-01' && applied.notes.some((note) => note.includes('share a number')) && applied.notes.some((note) => note.includes('no full date')) && applied.notes.some((note) => note.includes('one line for its total')))
+  record('a number used twice is loaded with "(2)"; without any full date the first day of its year is used', five !== undefined && five.total === '200.00' && day(five.invoice_date) === '2024-01-01' && applied.notes.some((note) => note.includes('PENDING') && note.includes('share a number')) && applied.notes.some((note) => note.includes('no full date')) && applied.notes.some((note) => note.includes('one line for its total')))
   record('the invoice checks ran and agree', ['total of each invoice', 'still to collect on each invoice', 'still to collect on all invoices'].every((name) => applied.checks.some((c) => c.check === name && c.ok && c.required)))
   const collect = (await a.get('/api/books/to-collect')).json
   record('Books shows what is still to collect: 610 + 250 + 200, the retention apart, site works apart', collect.total_to_collect === '1060.00' && collect.retention_to_collect === '250.00' && collect.site_works_to_collect === '0.00' && collect.invoices.find((row) => row.invoice_number === 'EX_INV_24_002').paid === '500.00', `${collect.total_to_collect}/${collect.retention_to_collect}/${collect.site_works_to_collect}`)
@@ -187,6 +211,10 @@ async function main() {
   record('the same import cannot be loaded twice', again.applied === false && has(again, 'was already loaded') && (await count('books_entries')) >= PAIRS)
   const check = await runCheck(good, { organizationId: String(A.orgId), lockedThrough: LOCK, label: 'invented', names })
   record('the check script agrees: the books equal the export', check.ok === true && check.checks.every((c) => c.ok), check.problems.concat(check.checks.filter((c) => !c.ok).map((c) => c.check)).join(' | '))
+  await db.query("update books_customer_details set code = 'C-777' where organization_id = $1 and code = 'C-003'", [A.orgId])
+  const checkCode = await runCheck(good, { organizationId: String(A.orgId), lockedThrough: LOCK, label: 'invented', names })
+  record('the check script fails when a customer no longer has the code of the export', checkCode.ok === false && checkCode.checks.some((c) => !c.ok && c.check === 'customers with their code'))
+  await db.query("update books_customer_details set code = 'C-003' where organization_id = $1 and code = 'C-777'", [A.orgId])
   const checkWrong = await runCheck(wrongBalance, { organizationId: String(A.orgId), lockedThrough: LOCK, label: 'invented' })
   record('the check script fails when a balance of the export differs', checkWrong.ok === false && checkWrong.checks.some((c) => !c.ok && c.check.includes('balance of 1010')))
   const tiles = siteCosts.find((e) => e.description === 'Roof tiles')
@@ -202,9 +230,15 @@ async function main() {
 
   // ---- a second company: projects added on request ----
   await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect', 'Architect', 600, $1)", [B.orgId])
-  const created = await runImport(good, { organizationId: String(B.orgId), lockedThrough: LOCK, label: 'invented', apply: true, createMissingProjects: true })
+  const created = await runImport(good, { organizationId: String(B.orgId), lockedThrough: LOCK, label: 'invented', apply: true, createMissingProjects: true, allowPending: true })
   const made = (await db.query('select p.name, c.name as client from projects p join clients c on c.id = p.client_id where p.organization_id = $1 order by p.name', [B.orgId])).rows
   record('with --create-missing-projects the projects and their clients are added from the export', created.applied === true && created.counts.projects_added === 3 && made.length === 3 && made.find((row) => row.name === 'Example Shop').client === 'Example Client Three' && made.find((row) => row.name === 'Example Villa').client === 'Example Client One', created.problems.join(' | ') + JSON.stringify(made))
+
+  const shopB = (await db.query("select p.nextudio_share_percent as rate, s.project_type, s.fees_count_as from projects p left join books_project_settings s on s.project_id = p.id where p.organization_id = $1 and p.name = 'Example Shop'", [B.orgId])).rows[0]
+  const villaRateB = (await db.query("select nextudio_share_percent as rate from projects where organization_id = $1 and name = 'Example Villa'", [B.orgId])).rows[0].rate
+  record('a project added in the demo keeps its type (Design & build) and its rate; a rate written as text is read', shopB.project_type === 'design_build' && shopB.rate === '7.50' && shopB.fees_count_as === 'contracting' && villaRateB === '10.00', JSON.stringify([shopB, villaRateB]))
+  const cardsB = (await db.query('select c.name, d.code from clients c left join books_customer_details d on d.client_id = c.id where c.organization_id = $1 order by c.name', [B.orgId])).rows
+  record('with --create-missing-projects the customers are added as clients, once each, and a project is on the card that names it', created.counts.customers_added === 4 && cardsB.length === 4 && cardsB.every((row) => row.code !== null) && made.find((row) => row.name === 'Example Villa').client === 'Example Client One', JSON.stringify(cardsB))
 
   const madeInvoices = (await db.query('select i.invoice_number, c.name as client from invoices i join clients c on c.id = i.client_id where i.organization_id = $1', [B.orgId])).rows
   record('its invoices are loaded too, on the clients just added', created.counts.invoices === 5 && madeInvoices.length === 5 && madeInvoices.every((row) => row.client.startsWith('Example Client')))
@@ -213,8 +247,9 @@ async function main() {
   const C = await h.seedCompany('Example Studio C')
   await h.seedProject(C.orgId, 'Example Client One', 'Example Villa', 0)
   const officeC = await h.seedProject(C.orgId, 'Example Client Two', 'Example Office', 0)
+  await seedCustomers(C.orgId)
   await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect Senior', 'Architect', 600, $1)", [C.orgId])
-  const runC = (book, options = {}) => runImport(book, { organizationId: String(C.orgId), lockedThrough: LOCK, label: 'invented', apply: true, names, ...options })
+  const runC = (book, options = {}) => runImport(book, { organizationId: String(C.orgId), lockedThrough: LOCK, label: 'invented', apply: true, names, allowPending: true, ...options })
   const nothingC = async () => (await count('invoices', C.orgId)) === 0 && (await count('books_entries', C.orgId)) === 0
   const spoiled = async (label, change, text) => {
     const result = await runC(await file(change))
@@ -238,13 +273,14 @@ async function main() {
   // the app spells one project in capitals and calls another by a longer name; the third is not in the app
   const villaD = await h.seedProject(D.orgId, 'Example Client One', 'EXAMPLE VILLA', 0)
   const officeD = await h.seedProject(D.orgId, 'Example Client Two', 'Example Office Tower', 0)
+  await seedCustomers(D.orgId)
   await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect', 'Architect', 600, $1)", [D.orgId])
   // the export names the third project with its client, as the admin's files do
   const variant = await file((sheets) => {
     for (const row of rowsOf(sheets, 'General ledger')) for (let i = 0; i < row.length; i++) if (row[i] === 'Example Shop') row[i] = 'Example Shop (Example Client Three)'
   })
   const READY = ['Example Villa,Example Villa,EXAMPLE VILLA,rename_live,high,', 'Example Office,Example Office,Example Office Tower,rename_live,high,', '"Example Shop (Example Client Three)",Example Shop,,map,high,official name plus its client', 'Example Shop,Example Shop,,create,high,']
-  const runD = (projectMap, options = {}) => runImport(variant, { organizationId: String(D.orgId), lockedThrough: LOCK, label: 'invented', apply: true, projectMap, ...options })
+  const runD = (projectMap, options = {}) => runImport(variant, { organizationId: String(D.orgId), lockedThrough: LOCK, label: 'invented', apply: true, projectMap, allowPending: true, ...options })
   const namesD = async () => (await db.query('select name from projects where organization_id = $1 order by id', [D.orgId])).rows.map((row) => row.name).join(' | ')
   const nothingD = async () => (await count('books_entries', D.orgId)) === 0 && (await namesD()) === 'EXAMPLE VILLA | Example Office Tower'
   const stopped = async (label, projectMap, text, options) => {
@@ -254,6 +290,9 @@ async function main() {
   const quoted = mapOf('"Example, Shop ""A""",Example Shop,,map,high,"two\nlines"')
   record('the project map is read as a spreadsheet saves it: quotes, commas and line breaks inside a cell', quoted.problems.length === 0 && quoted.rows[0].name === 'Example, Shop "A"' && quoted.rows[0].note === 'two\nlines')
   await stopped('a line of the map that still says ASK stops the import', mapOf(...READY.slice(0, 3), 'Example Shop,Example Shop,,create,low,ASK ADMIN: which one?'), 'still says ASK')
+  await stopped('a line of the map that says PENDING stops the import too', mapOf(...READY.slice(0, 3), 'Example Shop,Example Shop,,create,low,PENDING admin confirmation'), 'still says PENDING')
+  const byLine = mapOf(...READY, 'Example Host,,,by_line,high,each line is on its own project')
+  record('a name that is no single project (by_line) needs no official name and does not stop the import', byLine.problems.length === 0 && byLine.rows.length === 5)
   await stopped('a line of the map without an official name stops the import', mapOf(...READY.slice(0, 3), 'Example Shop,,,create,low,'), 'has no official name')
   await stopped('an official name that is not in the export\'s list stops the import', mapOf(...READY.slice(0, 3), 'Example Shop,Example Shop,,create,high,', 'Example Kiosk,Example Kiosk,,create,high,'), 'is not a name of the export')
   await stopped('a project name of the export that the map does not have stops the import', mapOf(...READY.slice(0, 2), 'Example Shop,Example Shop,,create,high,'), 'is not in the project map')
@@ -270,9 +309,9 @@ async function main() {
   // ---- only for the demo on a throw-away database: unsettled names go to one stand-in project ----
   const E = await h.seedCompany('Example Studio E')
   await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect', 'Architect', 600, $1)", [E.orgId])
-  const demo = await runImport(variant, { organizationId: String(E.orgId), lockedThrough: LOCK, label: 'invented', apply: true, createMissingProjects: true, projectMap: mapOf('Example Villa,Example Villa,,create,high,', 'Example Office,Example Office,,create,high,', '"Example Shop (Example Client Three)",,,,low,ASK: candidates: Example Shop'), unmappedProject: 'Unmapped' })
+  const demo = await runImport(variant, { organizationId: String(E.orgId), lockedThrough: LOCK, label: 'invented', apply: true, createMissingProjects: true, projectMap: mapOf('Example Villa,Example Villa,,create,high,', 'Example Office,Example Office,,create,high,', '"Example Shop (Example Client Three)",,,,low,PENDING: candidates: Example Shop'), unmappedProject: 'Unmapped', allowPending: true })
   const projectsE = (await db.query('select name from projects where organization_id = $1 order by name', [E.orgId])).rows.map((row) => row.name).join(' | ')
-  record('the demo loads with an unfinished map: settled names get their official project, the rest go to "Unmapped"', demo.applied === true && projectsE === 'Example Office | Example Villa | Unmapped', demo.problems.join(' | ') + ' ' + projectsE)
+  record('the demo loads with an unfinished map: settled names get their official project, the rest go to "Unmapped", and every official project is there', demo.applied === true && projectsE === 'Example Office | Example Shop | Example Villa | Unmapped' && demo.notes.some((note) => note.includes('PENDING')), demo.problems.join(' | ') + ' ' + projectsE)
 
   fs.rmSync(tmp, { recursive: true, force: true })
   await h.finish("the import loads the invented export all or nothing, equals its totals, refuses what it cannot explain, cannot run twice, and locks the history.")

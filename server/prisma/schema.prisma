@@ -1422,6 +1422,7 @@ model books_project_settings {
   organization_id BigInt
   project_id      BigInt
   fees_count_as   String @default("contracting")
+  project_type    String?
 
   @@id([organization_id, project_id])
 }
@@ -1469,6 +1470,12 @@ model books_supplier_details {
   is_monthly_provider Boolean  @default(false)
   monthly_amount      Decimal? @db.Decimal(14, 2)
   category_id         BigInt?
+}
+
+model books_customer_details {
+  client_id       BigInt  @id
+  organization_id BigInt
+  code            String?
 }
 
 model books_corrections {

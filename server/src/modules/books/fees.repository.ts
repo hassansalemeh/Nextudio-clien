@@ -1,4 +1,5 @@
 import { Prisma } from '../../generated/prisma/client'
+import { PROJECT_TYPES, type ProjectType } from './books.schemas'
 import { prisma } from '../../db'
 import { cents, dateInput, dateOnly, type Db, LIVE_ENTRY, moneyText } from './books.shared'
 
@@ -48,13 +49,26 @@ export async function selectFeesCountAs(organizationId: string, projectId: strin
   return row?.fees_count_as === 'design' ? 'design' : 'contracting'
 }
 
-export async function upsertProjectFeeSettings(tx: Db, organizationId: string, projectId: string, input: { fee_percent: number; fees_count_as: 'contracting' | 'design' }) {
+const isProjectType = (value: string | null | undefined): value is ProjectType => (PROJECT_TYPES as readonly string[]).includes(value ?? '')
+
+export async function selectProjectType(organizationId: string, projectId: string, db: Db = prisma): Promise<ProjectType | null> {
+  const row = await db.books_project_settings.findUnique({ where: { organization_id_project_id: { organization_id: BigInt(organizationId), project_id: BigInt(projectId) } } })
+  return isProjectType(row?.project_type) ? row.project_type : null
+}
+
+// the type and what the fees count as, of every project that has said either
+export async function selectProjectSettings(organizationId: string) {
+  const rows = await prisma.books_project_settings.findMany({ where: { organization_id: BigInt(organizationId) } })
+  return rows.map((row) => ({ project_id: row.project_id.toString(), project_type: isProjectType(row.project_type) ? row.project_type : null, fees_count_as: row.fees_count_as === 'design' ? 'design' : 'contracting' }))
+}
+
+export async function upsertProjectFeeSettings(tx: Db, organizationId: string, projectId: string, input: { fee_percent: number; fees_count_as: 'contracting' | 'design'; project_type?: ProjectType | null }) {
   const org = BigInt(organizationId)
   await tx.projects.updateMany({ where: { organization_id: org, id: BigInt(projectId) }, data: { nextudio_share_percent: input.fee_percent } })
   await tx.books_project_settings.upsert({
     where: { organization_id_project_id: { organization_id: org, project_id: BigInt(projectId) } },
-    create: { organization_id: org, project_id: BigInt(projectId), fees_count_as: input.fees_count_as },
-    update: { fees_count_as: input.fees_count_as },
+    create: { organization_id: org, project_id: BigInt(projectId), fees_count_as: input.fees_count_as, project_type: input.project_type ?? null },
+    update: { fees_count_as: input.fees_count_as, ...(input.project_type !== undefined ? { project_type: input.project_type } : {}) },
   })
 }
 

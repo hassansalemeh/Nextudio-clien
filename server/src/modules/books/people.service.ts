@@ -1,8 +1,9 @@
 import type { z } from 'zod'
+import type { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
 import { HttpError } from '../../shared'
 import { fromCents, moneyText, roundCents } from './books.shared'
-import type { payProviderBody, supplierDetailsBody } from './books.schemas'
+import type { customerDetailsBody, payProviderBody, supplierDetailsBody } from './books.schemas'
 import { createMoneyOutWithinTransaction, loadEntry } from './entries.service'
 import { accountBalances, FLOW_LABELS, selectFlows } from './reportdocs.service'
 import * as reportsRepository from './reports.repository'
@@ -36,6 +37,52 @@ export async function saveSupplierDetails(organizationId: string, supplierId: st
   }
   await prisma.books_supplier_details.upsert({ where: { supplier_id: BigInt(supplierId) }, create: { supplier_id: BigInt(supplierId), organization_id: org, ...data }, update: data })
   return { id: supplierId, ...input }
+}
+
+// ---- customers: the app's clients, each with its code in the chart, what was invoiced, paid and is still to pay.
+// A customer who is also a supplier has a card of each: the two are only pointed at each other, never merged. ----
+export async function customers(organizationId: string) {
+  const org = BigInt(organizationId)
+  const rows = await prisma.$queryRaw<{ id: bigint; name: string; contact_name: string | null; email: string | null; phone: string | null; code: string | null; projects: string | null; invoiced: Prisma.Decimal; paid: Prisma.Decimal; written_off: Prisma.Decimal; open: Prisma.Decimal; supplier_id: bigint | null }[]>`
+    SELECT c.id, c.name, c.contact_name, c.email, c.phone, d.code,
+           (SELECT string_agg(p.name, ', ' ORDER BY p.name) FROM projects p WHERE p.client_id = c.id AND p.organization_id = c.organization_id) AS projects,
+           coalesce(sum(i.total), 0) AS invoiced,
+           coalesce(sum(i.paid_before + i.paid), 0) AS paid,
+           coalesce(sum(i.written_off), 0) AS written_off,
+           coalesce(sum(greatest(i.total - i.paid_before - i.paid - i.written_off, 0)), 0) AS open,
+           (SELECT min(s.id) FROM suppliers s WHERE s.organization_id = c.organization_id AND lower(trim(s.name)) = lower(trim(c.name))) AS supplier_id
+    FROM clients c
+    LEFT JOIN books_customer_details d ON d.client_id = c.id
+    LEFT JOIN (
+      SELECT v.client_id, v.total, v.paid_before, v.written_off,
+             coalesce((SELECT sum(amount) FROM payments WHERE payments.invoice_id = v.id AND payments.cancelled_at IS NULL), 0) AS paid
+      FROM invoices v WHERE v.organization_id = ${org}
+    ) i ON i.client_id = c.id
+    WHERE c.organization_id = ${org}
+    GROUP BY c.id, c.name, c.contact_name, c.email, c.phone, d.code
+    ORDER BY d.code NULLS LAST, c.name`
+  return rows.map((row) => ({
+    id: row.id.toString(),
+    name: row.name,
+    code: row.code,
+    contact_name: row.contact_name,
+    email: row.email,
+    phone: row.phone,
+    projects: row.projects ?? '',
+    invoiced: moneyText(row.invoiced),
+    paid: moneyText(row.paid),
+    written_off: moneyText(row.written_off),
+    to_pay: moneyText(row.open),
+    also_supplier_id: row.supplier_id === null ? null : row.supplier_id.toString(),
+  }))
+}
+
+// Only the code Books keeps for the customer. The shared client record is not changed here.
+export async function saveCustomerDetails(organizationId: string, clientId: string, input: z.infer<typeof customerDetailsBody>) {
+  const org = BigInt(organizationId)
+  if ((await prisma.clients.count({ where: { organization_id: org, id: BigInt(clientId) } })) === 0) throw new HttpError(404, 'Customer not found')
+  await prisma.books_customer_details.upsert({ where: { client_id: BigInt(clientId) }, create: { client_id: BigInt(clientId), organization_id: org, code: input.code }, update: { code: input.code } })
+  return { id: clientId, code: input.code }
 }
 
 const providerReference = (supplierId: string, month: string) => `SVC-${supplierId}-${month}`
@@ -138,6 +185,22 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
     byCategory.set(label, { in: sum.in + flow.in, out: sum.out + flow.out })
   }
   const glance = query.scope === 'company' ? await profitAndLoss(organizationId, { from, to }) : null
+  // Client money has its own table: opening + received - paid out - moved to the company + put back = today.
+  // An opening balance entered inside the year belongs to the opening.
+  const sumFlows = (side: 'in' | 'out', kinds: (kind: string) => boolean) => sumOf(everyFlow.filter((flow) => kinds(flow.kind)).map((flow) => flow[side]))
+  const startedWith = sumOf(balances.map((row) => row.opening)) + sumFlows('in', (kind) => kind === 'opening') - sumFlows('out', (kind) => kind === 'opening')
+  const other = (kind: string) => kind !== 'money_in' && kind !== 'money_out' && kind !== 'opening'
+  const clientMoney =
+    query.scope === 'company'
+      ? null
+      : {
+          opening: fromCents(startedWith),
+          received: fromCents(sumFlows('in', (kind) => kind === 'money_in')),
+          paid_out: fromCents(sumFlows('out', (kind) => kind === 'money_out')),
+          moved_to_company: fromCents(sumFlows('out', other)),
+          put_back: fromCents(sumFlows('in', other)),
+          today: fromCents(sumOf(balances.map((row) => row.closing))),
+        }
   return {
     year,
     scope: query.scope,
@@ -150,6 +213,7 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
     money_out: fromCents(sumOf(flows.map((flow) => flow.out))),
     now: fromCents(sumOf(balances.map((row) => row.closing))),
     accounts: balances.filter((row) => row.opening !== 0 || row.in !== 0 || row.out !== 0).map((row) => ({ account_id: row.id, code: row.code, name: row.name, opening: fromCents(row.opening), in: fromCents(row.in), out: fromCents(row.out), now: fromCents(row.closing) })),
+    client_money: clientMoney,
     months,
     month,
     categories: [...byCategory.entries()].map(([label, sum]) => ({ label, in: fromCents(sum.in), out: fromCents(sum.out) })).sort((x, y) => Number(y.in) + Number(y.out) - Number(x.in) - Number(x.out)),

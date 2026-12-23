@@ -5,10 +5,11 @@ import { getErrorMessage } from '../../../shared/lib/apiError'
 import { fetchClients } from '../../clients/api'
 import type { Client } from '../../clients/types'
 import { booksPost } from '../api'
+import { PROJECT_TYPE_LABELS } from '../types'
 import type { BooksData } from '../types'
 
 const NEW_CLIENT = 'new'
-const empty = () => ({ clientId: '', clientName: '', clientEmail: '', clientPhone: '', name: '', startDate: '', feePercent: '', countsAs: 'contracting', ownAccount: false, code: '', accountName: '', moneyType: 'cash' })
+const empty = () => ({ clientId: '', clientName: '', clientEmail: '', clientPhone: '', name: '', startDate: '', feePercent: '', countsAs: 'contracting', projectType: '', ownAccount: false, code: '', accountName: '', moneyType: 'cash' })
 
 // One form for a new project: its client (existing or new), its fee rate, and its own account when the client's
 // site money is kept apart. The project then shows everywhere in the app, not only in Books.
@@ -47,6 +48,7 @@ function NewProjectCard({ data }: { data: BooksData }) {
           start_date: form.startDate || null,
           fee_percent: fee,
           fees_count_as: form.countsAs,
+          project_type: form.projectType || null,
           site_account: form.ownAccount ? { code: form.code.trim(), name: form.accountName.trim() || form.name.trim(), money_type: form.moneyType } : null,
         },
         'Could not create the project.'
@@ -88,6 +90,13 @@ function NewProjectCard({ data }: { data: BooksData }) {
             <label className="form-field">Project name<input maxLength={200} value={form.name} onChange={set('name')} /></label>
             <label className="form-field">Start date (optional)<input type="date" value={form.startDate} onChange={set('startDate')} /></label>
             <label className="form-field">Fee rate on site costs, %<input type="number" min="0" max="100" step="any" placeholder="0" value={form.feePercent} onChange={set('feePercent')} /></label>
+            <label className="form-field">
+              Type
+              <select value={form.projectType} onChange={(e) => setForm({ ...form, projectType: e.target.value, countsAs: e.target.value === 'design' ? 'design' : e.target.value ? 'contracting' : form.countsAs })}>
+                <option value="">Not said</option>
+                {Object.entries(PROJECT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
             <label className="form-field">
               Fees count as
               <select value={form.countsAs} onChange={set('countsAs')}>

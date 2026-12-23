@@ -88,6 +88,10 @@ export type ExportData = {
   partners: { name: string; code: string; lines: number; taken: number; putIn: number }[]
   partnerLines: { partner: string; date: string; accountId: string; description: string; cents: number }[]
   projects: { project: string; client: string }[]
+  // the type of the projects that say one ("DB projects"), as the export writes it
+  projectTypes: { project: string; type: string; feePercent: number | null }[]
+  // the customers (their own cards and codes, apart from the suppliers); null when the export has no such sheet
+  customers: { row: number; code: string; name: string; projects: string[]; contact: string; email: string; phone: string; address: string; invoiced: number; paid: number; open: number }[] | null
   company: Record<string, string>
   suppliers: { code: string; name: string; service: string; email: string; paid: number }[]
   employees: { code: string; name: string; paid: number }[]
@@ -109,6 +113,9 @@ const INVOICE_KINDS = [
   ['site', 'site_works'],
 ] as const
 
+// a rate written as a number or as text ("10"); anything else (empty, a note) is no rate
+const percent = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' && /^\d+(\.\d+)?$/.test(value.trim()) ? Number(value.trim()) : null)
+
 export function parseExport(sheets: Sheets): { data: ExportData; problems: string[] } {
   const problems: string[] = []
   const rows = (name: string, columns: string[], optional: string[] = []) => table(sheets, name, columns, problems, optional)
@@ -122,7 +129,7 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
       code: row.text('code'),
       client: row.text('client'),
       balance: row.cents('balance today'),
-      feePercent: typeof row.value('contracting fee %') === 'number' ? (row.value('contracting fee %') as number) : null,
+      feePercent: percent(row.value('contracting fee %')),
     })),
     ledgerCodes: rows('Ledger codes', ['key', 'code', 'name']).map((row) => ({ key: row.text('key'), code: row.text('code'), name: row.text('name') })),
     inTypes: rows('Money-in types', ['type', 'account code']).map((row) => ({ name: row.text('type'), code: row.text('account code') })),
@@ -130,6 +137,10 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
     partners: rows('Partner accounts', ['partner', 'code', 'lines', 'taken', 'put in']).map((row) => ({ name: row.text('partner'), code: row.text('code'), lines: Number(row.value('lines') ?? 0), taken: row.cents('taken'), putIn: row.cents('put in') })),
     partnerLines: rows('Partner lines', ['partner', 'date', 'account id', 'description', 'amount']).map((row) => ({ partner: row.text('partner'), date: row.text('date'), accountId: row.text('account id'), description: row.text('description'), cents: row.cents('amount') })),
     projects: rows('Projects and clients', ['project', 'client']).map((row) => ({ project: row.text('project'), client: row.text('client') })),
+    projectTypes: has('DB projects') ? rows('DB projects', ['name'], ['type', 'pct']).map((row) => ({ project: row.text('name'), type: row.text('type'), feePercent: percent(row.value('pct')) })).filter((row) => row.project !== '') : [],
+    customers: has('Customers')
+      ? rows('Customers', ['code', 'name', 'invoiced', 'paid', 'still to pay'], ['contact', 'email', 'phone', 'address', 'projects']).map((row) => ({ row: row.number, code: row.text('code'), name: row.text('name'), projects: row.text('projects').split(',').map((name) => name.trim()).filter((name) => name !== ''), contact: row.text('contact'), email: row.text('email'), phone: row.text('phone'), address: row.text('address'), invoiced: row.cents('invoiced'), paid: row.cents('paid'), open: row.cents('still to pay') }))
+      : null,
     company: Object.fromEntries(rows('Company details', ['field', 'value']).map((row) => [key(row.text('field')), row.text('value')])),
     suppliers: rows('Suppliers 2026', ['code', 'name', 'service', 'paid in 2026', 'paid since'], ['email']).map((row) => ({ code: row.text('code'), name: row.text('name'), service: row.text('service'), email: row.text('email'), paid: row.cents('paid in 2026') + row.cents('paid since') })),
     employees: rows('Employees 2026', ['code', 'name', 'paid in 2026', 'paid since']).map((row) => ({ code: row.text('code'), name: row.text('name'), paid: row.cents('paid in 2026') + row.cents('paid since') })),

@@ -125,7 +125,7 @@ async function main() {
 
   // ---- overview ----
   const ov = (await a.get('/api/books/overview')).json
-  record("the overview separates the company's money from client money held", ov.money_total === '10500.00' && ov.client_money_held === '5700.00' && ov.company_money === '4800.00', `${ov.money_total} ${ov.client_money_held} ${ov.company_money}`)
+  record("the overview separates the company's money from client money held", ov.money_total === undefined && ov.company_accounts_total === '10500.00' && ov.project_accounts_total === '0.00' && ov.client_money_held === '5700.00' && ov.company_money === '4800.00', `${ov.company_accounts_total} ${ov.client_money_held} ${ov.company_money}`)
   record('it lists each money account with its balance', ov.money_accounts.find((m) => m.id === acc.bank).balance === '10000.00' && ov.money_accounts.find((m) => m.id === acc.safe).balance === '500.00')
 
   // ---- suppliers ----
@@ -161,7 +161,7 @@ async function main() {
   const bPl = (await b.get(`/api/books/reports/profit-and-loss?from=${PM}-01&to=${today}`)).json
   const bTb = (await b.get('/api/books/reports/trial-balance')).json
   const bOv = (await b.get('/api/books/overview')).json
-  record("another company's reports are empty", bPl.income_total === '0.00' && bPl.costs_total === '0.00' && bTb.accounts.length === 0 && bOv.money_total === '0.00' && bOv.to_collect === '0.00')
+  record("another company's reports are empty", bPl.income_total === '0.00' && bPl.costs_total === '0.00' && bTb.accounts.length === 0 && bOv.company_accounts_total === '0.00' && bOv.to_collect === '0.00')
   record("another company cannot read this company's account statement", (await b.get(`/api/books/reports/account-statement?account_id=${acc.bank}`)).status === 404)
   record("another company's lists show none of this company's people or invoices", (await b.get('/api/books/suppliers')).json.suppliers.length === 0 && (await b.get(`/api/books/employees?month=${LM}`)).json.employees.length === 0 && (await b.get('/api/books/to-collect')).json.invoices.length === 0)
   const bSalary = await b.post('/api/books/pay-salary', { employee_id: employee, month: LM, entry_date: today, money_account_id: acc.bank })

@@ -134,8 +134,10 @@ export type Statement = {
 }
 
 export type Overview = {
-  money_accounts: { id: string; code: string; name: string; money_type: string | null; balance: string; is_active: boolean }[]
-  money_total: string
+  money_accounts: { id: string; code: string; name: string; money_type: string | null; balance: string; is_active: boolean; project_id: string | null }[]
+  // two totals that are never added together: the company's own accounts, and the projects' accounts (client money)
+  company_accounts_total: string
+  project_accounts_total: string
   client_money_held: string
   company_money: string
   month: string
@@ -222,11 +224,19 @@ export type FeeInvoice = {
   lines: FeeLine[]
 }
 
+export type ProjectType = 'design' | 'contracting' | 'design_build' | 'project_management'
+export const PROJECT_TYPE_LABELS: Record<ProjectType, string> = { design: 'Design', contracting: 'Contracting', design_build: 'Design & build', project_management: 'Project management' }
+export type ProjectSetting = { project_id: string; project_type: ProjectType | null; fees_count_as: 'contracting' | 'design' }
+
+// A customer: a client of the app with its code in the chart. Never the same card as a supplier.
+export type CustomerRow = { id: string; name: string; code: string | null; contact_name: string | null; email: string | null; phone: string | null; projects: string; invoiced: string; paid: string; written_off: string; to_pay: string; also_supplier_id: string | null }
+
 export type ProjectFees = {
   project_id: string
   project_name: string
   fee_percent: string
   fees_count_as: 'contracting' | 'design'
+  project_type: ProjectType | null
   charged: string
   discounted: string
   collected: string
@@ -267,5 +277,7 @@ export type Dashboard = {
   months: { month: string; in: string; out: string }[]
   month: string
   categories: { label: string; in: string; out: string }[]
+  // only for client money (all projects, or one): how the project accounts get to today's money
+  client_money: { opening: string; received: string; paid_out: string; moved_to_company: string; put_back: string; today: string } | null
   glance: { income: string; costs: string; result_before_partners: string; paid_to_partners: string; result_after_partners: string; to_collect: string } | null
 }

@@ -14,7 +14,8 @@
 // - A second load with the same label is refused.
 // - Every project name goes through the project map (a CSV kept with the admin's files). Missing projects are added
 //   with their official name; the app's own projects are renamed only with --rename-projects. A line of the map
-//   that still says ASK, or has no official name, stops the import before anything is read into the books.
+//   that still says ASK or PENDING, or has no official name, stops the import before anything is read into the
+//   books. Two invoices that share a number stop it too: the import never renumbers one by itself.
 import fs from 'fs'
 import { pool } from '../db'
 import { parseProjectMap } from '../modules/books/import/projectMap'

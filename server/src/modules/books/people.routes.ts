@@ -4,9 +4,9 @@ import { validate } from '../../middleware/validate'
 import { Role } from '../../shared'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
-import { dashboardQuery, documentParams, documentQuery, idParams, partnerBody, payProviderBody, rangeQuery, supplierDetailsBody } from './books.schemas'
+import { customerDetailsBody, dashboardQuery, documentParams, documentQuery, idParams, partnerBody, payProviderBody, rangeQuery, supplierDetailsBody } from './books.schemas'
 import { createPartner, listPartners, updatePartner } from './partners.service'
-import { dashboard, type DashboardQuery, payProvider, saveSupplierDetails } from './people.service'
+import { customers, dashboard, type DashboardQuery, payProvider, saveCustomerDetails, saveSupplierDetails } from './people.service'
 import { type DocumentName, type DocumentQuery, reportDocument, reportPdf } from './reportdocs.service'
 
 // Printable report documents (as rows, or as a PDF of the same rows), partners, supplier details, monthly
@@ -58,6 +58,22 @@ export function registerBooksPeopleRoutes(app: Express) {
       res.json(await saveSupplierDetails(organizationIdOf(req), req.params.id, req.body))
     } catch (err) {
       sendBooksError(res, err, 'Failed to save the supplier')
+    }
+  })
+
+  app.get('/api/books/customers', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await customers(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the customers')
+    }
+  })
+
+  app.put('/api/books/customers/:id/details', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: customerDetailsBody }), async (req, res) => {
+    try {
+      res.json(await saveCustomerDetails(organizationIdOf(req), req.params.id, req.body))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to save the customer')
     }
   })
 

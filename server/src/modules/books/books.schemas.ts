@@ -194,6 +194,10 @@ const numberPattern = z
   .nullable()
 export const numberPatternsBody = z.object({ invoice: numberPattern, estimate: numberPattern })
 // A new project with its client, fee rate and (optionally) its own account for the client's site money
+// the kinds of project
+export const PROJECT_TYPES = ['design', 'contracting', 'design_build', 'project_management'] as const
+export type ProjectType = (typeof PROJECT_TYPES)[number]
+
 export const linkedProjectBody = z.object({
   client_id: optionalIdString('Client'),
   new_client: z
@@ -205,6 +209,7 @@ export const linkedProjectBody = z.object({
   start_date: optionalIsoDate('Start date'),
   fee_percent: z.number().finite().min(0, 'The fee rate must be between 0 and 100').max(100, 'The fee rate must be between 0 and 100').optional().default(0),
   fees_count_as: z.enum(['contracting', 'design']).optional().default('contracting'),
+  project_type: z.enum(PROJECT_TYPES).nullable().optional().default(null),
   site_account: z
     .object({ code: text('Code', { max: 40 }), name: text('Account name', { max: 200 }), money_type: z.enum(MONEY_TYPES).optional().default('cash') })
     .nullable()
@@ -214,6 +219,8 @@ export const linkedProjectBody = z.object({
 export const projectFeeSettingsBody = z.object({
   fee_percent: z.number().finite().min(0, 'The fee rate must be between 0 and 100').max(100, 'The fee rate must be between 0 and 100'),
   fees_count_as: z.enum(['contracting', 'design']),
+  // left out: the type is kept as it is
+  project_type: z.enum(PROJECT_TYPES).nullable().optional(),
 })
 export const feeInvoiceBody = z.object({
   issued_on: isoDate('Date'),
@@ -391,6 +398,10 @@ export const supplierDetailsBody = z.object({
   is_monthly_provider: z.boolean().optional().default(false),
   monthly_amount: z.number().finite().min(0).nullable().optional().default(null),
   category_id: optionalIdString('Category'),
+})
+
+export const customerDetailsBody = z.object({
+  code: z.string({ error: 'Code is required (it can be empty)' }).trim().max(40, 'Code is too long').nullable().transform((value) => value || null),
 })
 
 export const payProviderBody = z.object({
