@@ -353,3 +353,61 @@ The workbook will be provided again at import time and may differ slightly (proj
 - **OQ-A4:** which projects are design-type. The app's service types are free text per company, so Books asks per project instead of guessing; default contracting.
 - **OQ-A5:** the fee invoice is numbered in its own series inside Books. Whether it should instead be a normal invoice in the Invoices module is the admin's call; it can be changed later without touching the entries.
 - **OQ-A6:** a line with a signed voucher cannot be corrected, because the signed paper states the old values. Cancel the voucher and enter it again.
+
+## 14. Final rules (23 Dec 2026): the rules summary wins
+
+The admin declared the demo final and gave four files, kept outside the repo in the `books-import` folder: the final workbook, the final export of the demo (`demo-final-export.xlsx`), `accounting-rules-summary.md` and `changelog-since-dec-22.md`. **The rules summary is the authoritative spec: Books must give exactly the same results.** Where it differs from anything above (sections 3.4, 8, 11, 12, 13), this section wins. The files hold real names, codes and amounts, so this document only refers to them by file and section.
+
+### 14.1 What changes in the model
+
+| Rule (rules summary section) | What Books does | What it replaces |
+|---|---|---|
+| Accounts (1, 2) | **One** "client money held" control account for the company (account kind `project`, no project on the account). Every line on it carries the project, so what is held per project is read from the lines. The spec's "project accounts" are money accounts that belong to a project (`books_accounts.project_id`), each with its own code. | One client-money account per project (section 3.4). |
+| Transfers (2) | A transfer posts through the "money in transit" account (kind `clearing`) when the chart has one: two balanced pairs. Balances are the same either way. | Two lines only. |
+| Contracting fee (3) | Income **when charged**. A site cost posts its own two lines plus the fee: debit client money held, credit the fee income account (rate x cost, rounded to cents). No setting. The fee is "charged, not collected": the cash stays in the project account. | The `fee_income_timing` setting, the `receivable` account kind and everything that cleared it (13.1). |
+| Move earned fees (3) | A new entry kind `fee_move`: a cash-only transfer from the project's account to a company account, carrying the project. "Pay it" on a fee invoice makes this transfer. Fee due = fees charged - discounts - fees moved. | Paying a fee invoice with "fee taken from site money". |
+| Fee discount (3) | A negative fee: debit fee income, credit client money held (`fee_adjust`). | Posting against the receivable. |
+| Fee taken from site money (2, 3) | Kept for projects without an automatic rate: income at the moment it is taken, as a design fee or a contracting fee per the project's setting. | - |
+| Rounding (intro) | One function, `roundCents`: 2 decimals at every step, half away from zero. Used for every Books amount, fee, discount, VAT and split. | `Math.round`, which rounds negative halves the other way. |
+| Partners (7) | A `books_partners` table (name, statement code, order), filled by the import or by hand. Partner categories post to their own chart accounts as the spec's table says; **the statement per partner is a view**: a line marked with one partner goes fully to that partner, a line with no partner is split equally, each partner but the last getting the amount divided by the number of partners truncated to cents and the last partner the rest (for two partners: the odd cent goes to the second). No joint account, no combined account. | One chart account per partner chosen at entry (phase 12 as first built). |
+| Month close (6) | Reopening a month needs a written reason. Every lock, reopen and change of the start date is written to `books_lock_log`; a database trigger refuses any UPDATE or DELETE on that table, for every caller. Admin only, like all of Books. | Unlock without a reason; the lock rows themselves as the only record. |
+| Corrections (6) | Open period: as built (13.1). **Locked month:** the locked line is never touched; "Correction entry" on it posts a new entry in the open month on the same accounts, for the difference (more, or less with the sides swapped), marked with `corrects_entry_id` so both lines show the link. | - |
+| Invoices and estimates (4) | The app's existing estimates and invoices modules are extended (14.3). | A Books-only invoice editor. |
+| Receipts (5) | Receipt vouchers and payment vouchers are numbered apart, each with a prefix kept per company. A receipt made for a line already in the books points at that entry and posts nothing. A combined receipt covers several money-in lines of one project and one account. | One counter; a voucher always recording its own money. |
+| Company details (changelog 13) | Kept per company and printed on every document (14.4). | - |
+| Profit and loss (changelog 8) | Inside Reports only (already so). | - |
+
+### 14.2 Import of the locked history (replaces 8.2, 8.3, 8.5 and 13.3)
+
+The export already contains the double-entry postings of every 2026 line (sheet "General ledger"), so the import **does not derive postings any more**. It loads, in one transaction, dry run by default:
+
+1. **Chart of accounts**: every code on the "General ledger" sheet with its name, typed from the export's own sheets: "Money accounts" (company money), "Project accounts" (money accounts of a project, with their fee rate), "Ledger codes" (the control accounts: client money held, money in transit, opening balances, partners, costs paid for clients, the fee income accounts), "Money-in types" and "Money-out categories" (income and cost accounts, and the categories themselves). A code the sheets do not explain stops the import.
+2. **Projects and clients** ("Projects and clients", "DB projects"): matched to the app's projects by name; a missing one is listed and stops the import unless `--create-missing-projects` is given.
+3. **Suppliers** ("Suppliers 2026", with code, service, email), **service providers** ("Service providers"), **employees** ("Employees 2026", matched by name; a missing employee stops the import, per answer 13), **partners** ("Partner accounts"), **fee rates** ("Fee rates"), **company details** ("Company details").
+4. **The postings**: the rows of "General ledger" are grouped into balanced entries. A debit row and a credit row with the same date, amount, description and mirrored account / counter codes make one entry; rows that cannot be paired are grouped per day and per description, and a group that does not balance stops the import. Each entry keeps its date, project, who, type and description, is marked `import_batch_id`, and is written with the lock bypass only for dates up to the locked-through date given on the command line.
+5. **Invoices** ("Wave invoices", "Wave invoice lines", "Invoices"): into the existing invoices tables with their lines, discount, VAT ticks, kind, what was paid before and what was written off. Existing live invoices are never renumbered; an invoice whose number already exists is skipped and listed.
+
+**Checks, all of which must pass before anything is written** (and again by the check script afterwards): total debits equal total credits; the closing balance of every money and project account equals the export's own column for it; the totals per partner equal "Partner accounts"; paid per supplier and per employee equal "Suppliers 2026" and "Employees 2026"; money in and out per month equal "Monthly 2026"; the open amount per invoice and the total still to collect equal "Open invoices"; the number of postings equals the count the rules summary states. Because the checks read the export's own totals, a new version of the export needs no mapping file: the sheet and column names are the contract, and a renamed sheet or column stops the import with a message naming it.
+
+The scripts are tested only on PGlite, with an invented export of the same shape made by the test fixture. They are never run against the live database from this branch.
+
+### 14.3 Invoices and estimates (extends the existing modules)
+
+- **Lines**: description, quantity, unit price; line amount = quantity x price, rounded. Subtotal = sum of the lines. Discount: an amount, or a percent of the subtotal, rounded.
+- **VAT**: ticked per line, fixed rate, after the discount, by the formula in the rules summary section 4. The company's VAT number prints only when the document has VAT.
+- **Total** = subtotal - discount + VAT. **Paid** = paid before (import) + every money-in entry linked to the invoice. **Open** = total - paid - written off.
+- **Still to collect** = open amounts of normal invoices and retentions. Site-works contracts are listed apart. Estimates never count and never post.
+- **Kinds**: normal, retention, site-works contract. **Estimate statuses**: Draft, Sent, Accepted, Declined, Invoiced. "Turn into invoice" opens a new invoice filled from the estimate; saving it marks the estimate Invoiced with the invoice number.
+- **Numbers**: a pattern per company and per document type with the two-digit year and a counter (for example `PREFIX_{YY}_{NNN}`), and an editable next number. Existing documents keep their numbers.
+
+### 14.4 Company details
+
+Name, address lines, phone, mobile, website, VAT number, footer and bank details, per company, editable by the admin in settings. What the app already stores for the company is reused; only the missing fields are added. The import fills them from the export's "Company details" sheet, so none of it is in the code.
+
+### 14.5 Decisions made without the admin (final rules)
+
+25. **Partners when there are not exactly two**: the 50/50 rule is generalised as described in 14.1 (equal shares, the last partner takes the remainder). With two partners it is exactly the spec.
+26. **Imported lines in the open period** (after the locked-through date) are ordinary entries: they can be corrected or reversed like lines typed in Books.
+27. **Automatic fee and the start of the open period**: nothing can be entered before the start date, so every site cost typed in Books is charged the fee; the history's fees arrive as postings from the export.
+28. **Correction entries for locked lines are not counted in "paid to supplier / employee" totals**, which sum the money-out lines themselves; they do count in every ledger report.
+29. **VAT rate**: fixed in the code at the legal rate, not editable, so issued invoices never change.
