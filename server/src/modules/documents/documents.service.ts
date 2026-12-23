@@ -1,5 +1,6 @@
 import { HttpError } from '../../shared'
 import { labelsFor } from '../../shared/i18n/documentLabels'
+import { prisma } from '../../db'
 import { selectCompanyDetails } from '../books/fees.repository'
 import { loadEstimate, VAT_RATE_PERCENT } from '../estimates/estimates.service'
 import { loadInvoice } from '../invoices/invoices.service'
@@ -12,6 +13,24 @@ import { DocumentData, DocItem } from './documents.layout'
 export { renderPdf, checkPdfEngine } from './documents.pdf'
 
 // ---- Data -> document ----
+
+// The company's own details for the top of every document, once it has saved them in its settings (Books,
+// "Company details"). A company that has saved none gets undefined, and its documents print exactly as before.
+async function companyOf(organizationId: string): Promise<DocumentData['company']> {
+  const saved = await prisma.books_company_details.findUnique({ where: { organization_id: BigInt(organizationId) }, select: { organization_id: true } })
+  if (!saved) return undefined
+  const company = await selectCompanyDetails(organizationId)
+  if (!company.name) return undefined
+  return {
+    name: company.name,
+    addressLines: (company.address ?? '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+    phone: company.phone,
+    mobile: company.mobile,
+    website: company.website,
+    footer: company.footer,
+    bankDetails: company.bank_details,
+  }
+}
 
 // The VAT lines of a document: nothing at all when no line carries VAT, so documents without VAT print
 // exactly as before; the company's VAT number is only looked up (and printed) when VAT is used.
@@ -40,6 +59,7 @@ export async function quotationDocument(organizationId: string, estimateId: stri
   const t = labelsFor(estimate.document_language)
   return {
     kind: 'quotation',
+    company: await companyOf(organizationId),
     language: estimate.document_language,
     heading: t.quotation,
     subtitle: estimate.summary || estimate.title,
@@ -85,6 +105,7 @@ export async function invoiceDocument(organizationId: string, invoiceId: string)
   const t = labelsFor(invoice.document_language)
   return {
     kind: 'invoice',
+    company: await companyOf(organizationId),
     invoiceType: invoice.invoice_type,
     language: invoice.document_language,
     heading: isClientFunds ? t.clientFunds : t.invoice,
@@ -142,6 +163,7 @@ export async function receiptDocument(organizationId: string, receiptId: string)
 
   return {
     kind: 'receipt',
+    company: await companyOf(organizationId),
     language: receipt.document_language,
     heading: t.receipt,
     subtitle: t.receiptSubtitle,
@@ -187,6 +209,7 @@ export async function letterDocument(organizationId: string, letterId: string): 
   const t = labelsFor(letter.document_language)
   return {
     kind: 'letter',
+    company: await companyOf(organizationId),
     language: letter.document_language,
     heading: t.letter,
     // The admin's own subject line, shown where a quotation shows its summary/title - not a fixed label.

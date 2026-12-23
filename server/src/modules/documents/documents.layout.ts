@@ -125,6 +125,8 @@ export type DocumentData = {
   discount: string
   discountType: string
   discountValue: string
+  // The company's own details, when it has saved them in its settings; without them the block above is printed
+  company?: { name: string; addressLines: string[]; phone: string | null; mobile: string | null; website: string | null; footer: string | null; bankDetails: string | null }
   // VAT on the ticked lines, after the discount; the company's VAT number is printed only with it
   vat?: string
   vatRate?: number
@@ -157,6 +159,7 @@ export type DocumentData = {
 export const headerHtml = (doc: DocumentData) => {
   const t = labelsFor(doc.language)
   const dir = DIRECTION[doc.language]
+  const company = doc.company ?? { ...COMPANY, website: COMPANY.website as string | null }
   return `
 <div dir="${dir}" style="width:100%;font-family:${fontStack(doc.language)};padding:0 12mm;box-sizing:border-box;">
   <table style="width:100%;border-collapse:collapse;"><tr>
@@ -167,12 +170,12 @@ export const headerHtml = (doc: DocumentData) => {
       <div style="font-size:30px;font-weight:300;letter-spacing:0.5px;line-height:1;text-transform:uppercase;">${escapeHtml(doc.heading)}</div>
       <div style="font-size:9px;color:#888;text-transform:uppercase;margin:3px 0 8px;">${escapeHtml(doc.subtitle)}</div>
       <div style="font-size:8.5px;line-height:1.35;color:#111;">
-        <b>${escapeHtml(COMPANY.name)}</b><br>
-        ${COMPANY.addressLines.map(escapeHtml).join('<br>')}<br>
+        <b>${escapeHtml(company.name)}</b><br>
+        ${company.addressLines.map(escapeHtml).join('<br>')}<br>
         <span style="display:inline-block;height:4px;"></span><br>
-        ${escapeHtml(t.phone)}: <bdi dir="ltr">${escapeHtml(COMPANY.phone)}</bdi><br>
-        ${escapeHtml(t.mobile)}: <bdi dir="ltr">${escapeHtml(COMPANY.mobile)}</bdi><br>
-        ${escapeHtml(COMPANY.website)}
+        ${company.phone ? `${escapeHtml(t.phone)}: <bdi dir="ltr">${escapeHtml(company.phone)}</bdi><br>` : ''}
+        ${company.mobile ? `${escapeHtml(t.mobile)}: <bdi dir="ltr">${escapeHtml(company.mobile)}</bdi><br>` : ''}
+        ${escapeHtml(company.website ?? '')}
       </div>
     </td>
   </tr></table>
@@ -289,6 +292,7 @@ function receiptBodyHtml(doc: DocumentData, t: DocumentLabels, dir: 'ltr' | 'rtl
     ${doc.paidStampDataUri ? `<div class="paid-stamp"><img src="${doc.paidStampDataUri}" alt="" /></div>` : ''}
     <div class="notes"><h4>${escapeHtml(t.reasonForPayment)}</h4><div class="text">${formatText(doc.reason ?? '')}</div></div>
     <div class="thanks">${escapeHtml(t.thankYou)}</div>
+    ${doc.company?.footer ? `<div class="notes"><div class="text">${formatText(doc.company.footer)}</div></div>` : ''}
     ${receiptSignatureSectionHtml(doc)}
   </body></html>`
 }
@@ -409,7 +413,9 @@ export function bodyHtml(doc: DocumentData) {
     ${itemsHtml}
     <div class="totals"><table>${totals}</table></div>
     ${doc.sections.map((section) => `<div class="notes"><h4>${escapeHtml(t[section.key])}</h4><div class="text">${formatText(section.text)}</div></div>`).join('')}
+    ${doc.kind === 'invoice' && doc.company?.bankDetails ? `<div class="notes"><div class="text">${formatText(doc.company.bankDetails)}</div></div>` : ''}
     <div class="thanks">${escapeHtml(t.thankYou)}</div>
+    ${doc.company?.footer ? `<div class="notes"><div class="text">${formatText(doc.company.footer)}</div></div>` : ''}
     ${signatures}
   </body></html>`
 }

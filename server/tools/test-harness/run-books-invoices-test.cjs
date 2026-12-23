@@ -106,6 +106,15 @@ async function main() {
   record('an invoice with VAT prints the VAT line and the company VAT number', htmlVat.includes('VAT 11%') && htmlVat.includes('EX-000111') && htmlVat.includes('99.00'))
   const htmlPlain = bodyHtml(await quotationDocument(A.orgId, plain.id))
   record('a document without VAT prints neither', !htmlPlain.includes('VAT') && !htmlPlain.includes('EX-000111'))
+  const { headerHtml } = require(path.join(h.SERVER_DIR, 'dist', 'modules', 'documents', 'documents.layout.js'))
+  const docBefore = await invoiceDocument(B.orgId, await h.seedInvoice(B.orgId, pb.clientId, pb.projectId, 'EX-B-001', 100))
+  record('a company that saved no details prints the document as before', docBefore.company === undefined && !headerHtml(docBefore).includes('Example Studio'))
+  await a.put('/api/books/company', { name: 'Example Studio A', address: '1 Example Street\nExample City', phone: '+000 0 000 000', mobile: '', website: 'www.example.test', vat_number: 'EX-000111', footer: 'Registered in Example City', bank_details: 'Example Bank, account 000' })
+  const docAfter = await invoiceDocument(A.orgId, invoiceId)
+  const top = headerHtml(docAfter)
+  const page = bodyHtml(docAfter)
+  record('a company that saved its details gets them on the document: name, address, phone, website', top.includes('Example Studio A') && top.includes('1 Example Street') && top.includes('Example City') && top.includes('+000 0 000 000') && top.includes('www.example.test'))
+  record('an invoice prints the bank details and the footer; an estimate prints the footer only', page.includes('Example Bank, account 000') && page.includes('Registered in Example City') && !bodyHtml(await quotationDocument(A.orgId, plain.id)).includes('Example Bank') && bodyHtml(await quotationDocument(A.orgId, plain.id)).includes('Registered in Example City'))
 
   // ================= kinds, paid before, written off =================
   const pay = await a.post('/api/payments', { project_id: String(invoice.project_id), invoice_id: invoiceId, payment_date: today, amount: 449, reason: 'First payment', method: 'bank_transfer', reference: null })
