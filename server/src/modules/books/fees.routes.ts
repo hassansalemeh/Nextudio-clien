@@ -5,9 +5,10 @@ import { Role } from '../../shared'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
 import { selectNumberPatterns, saveNumberPattern } from '../invoices/numberPatterns'
-import { booksSettingsBody, companyDetailsBody, numberPatternsBody, correctionBody, correctionEntryBody, correctionsQuery, duplicatesQuery, feeInvoiceBody, feeInvoicePayBody, idParams, projectFeeSettingsBody, reverseBody } from './books.schemas'
+import { booksSettingsBody, companyDetailsBody, linkedProjectBody, numberPatternsBody, correctionBody, correctionEntryBody, correctionsQuery, duplicatesQuery, feeInvoiceBody, feeInvoicePayBody, idParams, projectFeeSettingsBody, reverseBody } from './books.schemas'
 import { correctEntry, correctionEntry, listCorrections, undoCorrection } from './corrections.service'
 import { possibleDuplicates } from './entries.service'
+import { createLinkedProject } from './projects.service'
 import { cancelFeeInvoice, loadCompanyDetails, loadSettings, saveCompanyDetails, makeFeeInvoice, payFeeInvoice, projectFees, saveProjectFeeSettings, saveSettings } from './fees.service'
 
 // Books settings, the fees charged on site costs with each project's fee invoice, corrections, and the
@@ -63,6 +64,15 @@ export function registerBooksFeeRoutes(app: Express) {
       res.json(await saveSettings(organizationIdOf(req), req.body))
     } catch (err) {
       sendBooksError(res, err, 'Failed to save the settings')
+    }
+  })
+
+  // A new project with its client, fee rate and site-money account, in one form
+  app.post('/api/books/projects', allow(Role.Admin), booksEnabled, validate({ body: linkedProjectBody }), async (req, res) => {
+    try {
+      res.status(201).json(await createLinkedProject(organizationIdOf(req), req.body))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to create the project')
     }
   })
 

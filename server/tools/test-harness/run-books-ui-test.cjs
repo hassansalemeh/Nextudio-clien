@@ -283,6 +283,42 @@ async function main() {
       if (after !== before) throw new Error(`the receipt recorded money again: ${before} -> ${after} entries`)
     })
 
+    await step('the number pattern is saved, a new project with its client is added, and an estimate shows VAT', async () => {
+      await page.goto(`${h.baseUrl}/books/settings`)
+      await page.fill('[data-numbering] input[aria-label="Estimates pattern"]', 'EX-{YY}-{NNN}')
+      await page.fill('[data-numbering] input[aria-label="Estimates next number"]', '12')
+      await page.waitForSelector(`[data-numbering] strong:has-text("EX-${String(new Date().getFullYear() % 100).padStart(2, '0')}-012")`)
+      await page.click('button:has-text("Save numbering")')
+      await toast(page, 'Numbering saved.')
+
+      await page.click('[data-new-project] button:has-text("Add a project and its client")')
+      await page.selectOption('[data-new-project] select[aria-label="Client"]', 'new')
+      await page.locator('[data-new-project] label', { hasText: 'New client name' }).locator('input').fill('Example Client Nine')
+      await page.locator('[data-new-project] label', { hasText: 'Project name' }).locator('input').fill('Example Garden')
+      await page.locator('[data-new-project] label', { hasText: 'Fee rate' }).locator('input').fill('8')
+      await page.click('[data-new-project] button:has-text("Add project")')
+      await toast(page, 'Project added.')
+      const made = (await h.db.query("select p.nextudio_share_percent as rate, c.name as client from projects p join clients c on c.id = p.client_id where p.name = 'Example Garden' and p.organization_id = $1", [A.orgId])).rows
+      if (made.length !== 1 || made[0].client !== 'Example Client Nine' || Number(made[0].rate) !== 8) throw new Error(`the project was not saved as typed: ${JSON.stringify(made)}`)
+
+      const client = (await h.db.query("select id from clients where name = 'Example Client Nine' and organization_id = $1", [A.orgId])).rows[0]
+      const estimate = await A.admin.post('/api/estimates', { estimate_number: null, title: 'Design Services', client_id: String(client.id), estimate_date: h.today, items: [{ name: 'Concept design', quantity: 1, unit: 'ls', unit_price: 200, vat: true }] })
+      if (estimate.status !== 201) throw new Error(`the estimate was not saved: ${estimate.status}`)
+      await page.goto(`${h.baseUrl}/estimates/${estimate.json.id}`)
+      await page.waitForSelector('input[aria-label="VAT"]:checked', { timeout: 15000 })
+      await page.waitForFunction(() => /VAT\s*11%/.test(document.querySelector('.doc-totals')?.textContent ?? ''), null, { timeout: 10000 }).catch(async () => {
+        throw new Error(`no VAT row in the totals: ${(await page.locator('.doc-totals').innerText()).replace(/\s+/g, ' ').slice(0, 200)}`)
+      })
+      const totals = (await page.locator('.doc-totals').innerText()).replace(/\s+/g, ' ')
+      // a brand-new estimate offers the VAT tick on each line it gets
+      await page.goto(`${h.baseUrl}/estimates/new`)
+      await page.click('button:has-text("Add item")')
+      await page.fill('input[aria-label="Unit price"]', '200')
+      await page.check('input[aria-label="VAT"]')
+      await page.waitForFunction(() => /VAT\s*11%\s*\$22\.00/.test(document.querySelector('.doc-totals')?.textContent ?? ''), null, { timeout: 10000 })
+      if (!totals.includes('$22.00') || !totals.includes('$222.00')) throw new Error(`the totals do not show the VAT and the total: ${totals.slice(0, 200)}`)
+    })
+
     await step('the accounts tab shows opening, in, out and closing, and one statement', async () => {
       await page.goto(`${h.baseUrl}/books/accounts`)
       await page.waitForSelector('[data-document="account-balances"] th:has-text("Closing")')

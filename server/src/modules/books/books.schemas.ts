@@ -193,6 +193,24 @@ const numberPattern = z
   })
   .nullable()
 export const numberPatternsBody = z.object({ invoice: numberPattern, estimate: numberPattern })
+// A new project with its client, fee rate and (optionally) its own account for the client's site money
+export const linkedProjectBody = z.object({
+  client_id: optionalIdString('Client'),
+  new_client: z
+    .object({ name: text('Client name', { max: 200 }), email: z.string().trim().email('The client email is not valid').max(200).nullable().optional().default(null), phone: optionalText('Phone', { max: 50 }) })
+    .nullable()
+    .optional()
+    .default(null),
+  name: text('Project name', { max: 200 }),
+  start_date: optionalIsoDate('Start date'),
+  fee_percent: z.number().finite().min(0, 'The fee rate must be between 0 and 100').max(100, 'The fee rate must be between 0 and 100').optional().default(0),
+  fees_count_as: z.enum(['contracting', 'design']).optional().default('contracting'),
+  site_account: z
+    .object({ code: text('Code', { max: 40 }), name: text('Account name', { max: 200 }), money_type: z.enum(MONEY_TYPES).optional().default('cash') })
+    .nullable()
+    .optional()
+    .default(null),
+})
 export const projectFeeSettingsBody = z.object({
   fee_percent: z.number().finite().min(0, 'The fee rate must be between 0 and 100').max(100, 'The fee rate must be between 0 and 100'),
   fees_count_as: z.enum(['contracting', 'design']),

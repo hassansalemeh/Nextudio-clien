@@ -7,6 +7,7 @@ import { booksPost, booksPut } from '../api'
 import { ACCOUNT_KIND_LABELS, money, MONEY_TYPE_LABELS, REPORT_GROUP_LABELS } from '../format'
 import type { Account, BooksData, Category } from '../types'
 import CompanyDetailsCard from './CompanyDetailsCard'
+import NewProjectCard from './NewProjectCard'
 import NumberingCard from './NumberingCard'
 
 const INCOME_GROUPS = ['fees', 'paid_back', 'other_income']
@@ -97,6 +98,7 @@ function SettingsTab({ data }: { data: BooksData }) {
     <>
       <CompanyDetailsCard />
       <NumberingCard />
+      <NewProjectCard data={data} />
       <div className="card entry-panel">
         <h2>{accountId ? 'Change account' : 'Add an account'}</h2>
         <form onSubmit={saveAccount} noValidate>

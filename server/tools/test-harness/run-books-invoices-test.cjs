@@ -10,6 +10,7 @@
 // - the company's VAT number is printed only on a document with VAT;
 // - number patterns per company for new invoices and estimates: existing numbers are never changed, used numbers
 //   are skipped, the next number is editable, and removing the pattern goes back to the app's own numbering;
+// - one form makes a project with its client, fee rate and own account, visible in the whole app;
 // - company isolation and roles.
 //
 // Usage (from the repo root):
@@ -190,7 +191,33 @@ async function main() {
   const forbiddenPut = await employee.client.put(`/api/invoices/${invoiceId}/collection`, { is_retention: false, written_off: 0 })
   record('an employee can neither see the numbering nor change an invoice', forbiddenGet.status === 403 && forbiddenPut.status === 403, `${forbiddenGet.status}/${forbiddenPut.status}`)
 
-  await h.finish('VAT per line after the discount, the accepted status, invoice kinds with paid-before and written-off, the VAT number printed only with VAT, and per-company number patterns that never renumber an existing document.')
+  // ================= a new project with its client, in one form =================
+  const countOf = async (table) => (await db.query(`select count(*)::int as n from ${table} where organization_id = $1`, [A.orgId])).rows[0].n
+  const made = await a.post('/api/books/projects', { client_id: null, new_client: { name: 'Example Client Five', email: 'five@example.test', phone: null }, name: 'Example Warehouse', fee_percent: 12.5, fees_count_as: 'design', site_account: { code: '1150', name: 'Example Warehouse site money' } })
+  record('a project is made with a new client, its fee rate and its own account', made.status === 201 && made.json.project.client_name === 'Example Client Five' && made.json.account.code === '1150', `status=${made.status} ${JSON.stringify(made.json).slice(0, 160)}`)
+  const newProjectId = made.json.project.id
+  const inProjects = (await a.get('/api/projects')).json.find((row) => String(row.id) === newProjectId)
+  const inClients = (await a.get('/api/clients')).json.find((row) => row.name === 'Example Client Five')
+  const inBooks = (await a.get('/api/books/projects')).json?.find?.((row) => row.id === newProjectId)
+  const madeFees = (await a.get(`/api/books/projects/${newProjectId}/fees`)).json
+  const madeAccount = (await a.get('/api/books/accounts')).json.find((row) => row.code === '1150')
+  record('it shows in Projects and Clients, with its fee rate and account in Books', !!inProjects && inProjects.name === 'Example Warehouse' && !!inClients && inClients.email === 'five@example.test' && Number(madeFees.fee_percent) === 12.5 && madeFees.fees_count_as === 'design' && madeAccount.kind === 'money' && String(madeAccount.project_id) === newProjectId, `${JSON.stringify(madeFees).slice(0, 120)} books=${inBooks === undefined ? 'n/a' : 'listed'}`)
+  const estimateOnIt = await a.post('/api/estimates', { estimate_number: null, title: 'Design Services', client_id: String(inClients.id), project_id: newProjectId, estimate_date: today, items: [{ name: 'Concept design', quantity: 1, unit: 'ls', unit_price: 100 }] })
+  record('an estimate can be written for the new project at once', estimateOnIt.status === 201, `status=${estimateOnIt.status}`)
+  const annex = await a.post('/api/books/projects', { client_id: String(inClients.id), name: 'Example Warehouse Annex' })
+  record('a project is made for an existing client, with no rate and no account', annex.status === 201 && annex.json.account === null && annex.json.project.client_name === 'Example Client Five', `status=${annex.status}`)
+  const countsBefore = [await countOf('projects'), await countOf('clients'), await countOf('books_accounts')].join()
+  const both = await a.post('/api/books/projects', { client_id: String(inClients.id), new_client: { name: 'Example Client Six' }, name: 'Example Barn' })
+  const neither = await a.post('/api/books/projects', { client_id: null, name: 'Example Barn' })
+  const codeTaken = await a.post('/api/books/projects', { client_id: null, new_client: { name: 'Example Client Six' }, name: 'Example Barn', site_account: { code: '1150', name: 'Example Barn site money' } })
+  const foreign = await a.post('/api/books/projects', { client_id: pb.clientId, name: 'Example Barn' })
+  const badRate = await a.post('/api/books/projects', { client_id: String(inClients.id), name: 'Example Barn', fee_percent: 101 })
+  record('a client and a new client together, neither, a used account code, another company\'s client and a rate above 100 are refused', [both, neither, codeTaken, foreign, badRate].every((res) => res.status === 400), [both, neither, codeTaken, foreign, badRate].map((res) => res.status).join('/'))
+  record('a refused form leaves nothing behind', [await countOf('projects'), await countOf('clients'), await countOf('books_accounts')].join() === countsBefore)
+  const forbiddenProject = await employee.client.post('/api/books/projects', { client_id: String(inClients.id), name: 'Example Barn' })
+  record('an employee cannot add a project from Books', forbiddenProject.status === 403, `status=${forbiddenProject.status}`)
+
+  await h.finish('VAT per line after the discount, the accepted status, invoice kinds with paid-before and written-off, the VAT number printed only with VAT, per-company number patterns that never renumber an existing document, and one form that links a new project and its client across the app.')
 }
 
 main().catch((err) => {
