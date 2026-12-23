@@ -1,23 +1,24 @@
-// Loads the reconciled workbook of the books into Books as locked history. Used once per company.
-// The workbook, the demo export and the mapping file are kept OUTSIDE the repository; their paths are given here.
+// Loads the export of the admin's demo into Books: chart of accounts, categories, suppliers, partners, fee rates,
+// company details and the ready-made postings of its "General ledger" sheet. Used once per company.
+// The export (and the optional map file) are kept OUTSIDE the repository; their paths are given here.
 //
 // Usage (from server/, after `npm run build`):
-//   node dist/scripts/import-books.js --org <organization> --workbook <file.xlsx> --map <mapping.json>
-//        --locked-through <YYYY-MM-DD> [--export <demo-export.xlsx>] [--demo-rows-entered-by-hand] [--apply]
-//   node dist/scripts/import-books.js ... --check      compare the books with the workbook again, reading only
+//   node dist/scripts/import-books.js --org <organization> --export <export.xlsx> --locked-through <YYYY-MM-DD>
+//        [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply]
+//   node dist/scripts/import-books.js ... --check      compare the books with the export again, reading only
 //
 // Safe by construction:
-// - Without --apply it changes nothing: everything is posted and checked inside a transaction that is rolled back.
-// - With --apply it is all or nothing, and kept only if the books equal the workbook's own totals.
-// - A second load with the same label (the mapping's "label") is refused.
+// - Without --apply it changes nothing: everything is loaded and checked inside a transaction that is rolled back.
+// - With --apply it is all or nothing, and kept only if the books equal the export's own totals.
+// - A second load with the same label is refused.
 import fs from 'fs'
 import { pool } from '../db'
-import type { Mapping } from '../modules/books/import/plan'
-import { type ImportResult, runCheck, runImport } from '../modules/books/import/run'
+import { type ImportResult, type NameMap, runCheck, runImport } from '../modules/books/import/run'
 import { readWorkbook } from '../modules/books/import/workbook'
 
-const VALUE_FLAGS = ['--org', '--workbook', '--map', '--locked-through', '--export']
-const SWITCHES = ['--apply', '--check', '--demo-rows-entered-by-hand']
+const VALUE_FLAGS = ['--org', '--export', '--map', '--locked-through', '--label']
+const SWITCHES = ['--apply', '--check', '--create-missing-projects']
+const USAGE = 'Usage: import-books.js --org <organization> --export <export.xlsx> --locked-through <YYYY-MM-DD> [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply | --check]'
 
 function readArguments(argv: string[]) {
   const values: Record<string, string> = {}
@@ -28,25 +29,25 @@ function readArguments(argv: string[]) {
     else if (VALUE_FLAGS.includes(flag) && argv[index + 1] !== undefined) values[flag] = argv[++index]
     else return null
   }
-  if (!values['--org'] || !values['--workbook'] || !values['--map'] || !values['--locked-through']) return null
+  if (!values['--org'] || !values['--export'] || !values['--locked-through']) return null
   if (switches.has('--apply') && switches.has('--check')) return null
   return { values, switches }
 }
 
 export function printResult(result: ImportResult, mode: 'dry' | 'apply' | 'check') {
   const { counts } = result
-  console.log(`\nRead ${counts.sheets} account sheets with ${counts.lines} lines: ${counts.entries} entries on ${counts.accounts} accounts.`)
+  console.log(`\nRead ${counts.postings} postings: ${counts.entries} entries on ${counts.accounts} accounts, ${counts.categories} categories.`)
   for (const note of result.notes) console.log(`  note: ${note}`)
   if (result.checks.length > 0) {
-    console.log('\nChecks (workbook / books):')
-    for (const check of result.checks) console.log(`  ${check.ok ? 'OK  ' : 'FAIL'}  ${check.check}: ${check.workbook} / ${check.books}`)
+    console.log('\nChecks (export / books):')
+    for (const check of result.checks) console.log(`  ${check.ok ? 'OK  ' : check.required ? 'FAIL' : 'look'}  ${check.check}: ${check.workbook} / ${check.books}`)
   }
   if (result.problems.length > 0) {
     console.log(`\n${result.problems.length} problem(s):`)
     for (const problem of result.problems) console.log(`  - ${problem}`)
   }
-  if (mode === 'check') console.log(result.ok ? '\nThe books equal the workbook.' : '\nThe books do NOT equal the workbook.')
-  else if (result.applied) console.log(`\nLoaded. ${counts.open_items} open invoice(s), ${counts.suppliers_added} supplier(s) added, ${counts.fee_rates} fee rate(s) set. The history is locked and Site Accounts is archived.`)
+  if (mode === 'check') console.log(result.ok ? '\nThe books equal the export.' : '\nThe books do NOT equal the export.')
+  else if (result.applied) console.log(`\nLoaded. ${counts.suppliers_added} supplier(s) and ${counts.projects_added} project(s) added, ${counts.fee_rates} fee rate(s) set. The history is locked and Site Accounts is archived.`)
   else if (result.ok) console.log('\nEverything checks out. Nothing was changed; run again with --apply to load it.')
   else console.log('\nNothing was changed.')
 }
@@ -54,7 +55,7 @@ export function printResult(result: ImportResult, mode: 'dry' | 'apply' | 'check
 async function main() {
   const args = readArguments(process.argv.slice(2))
   if (!args) {
-    console.log('Usage: import-books.js --org <organization> --workbook <file.xlsx> --map <mapping.json> --locked-through <YYYY-MM-DD> [--export <demo-export.xlsx>] [--demo-rows-entered-by-hand] [--apply | --check]')
+    console.log(USAGE)
     process.exit(1)
   }
   const { values, switches } = args
@@ -63,13 +64,12 @@ async function main() {
     console.log(`No single organization named "${values['--org']}".`)
     process.exit(1)
   }
-  const mapping = JSON.parse(fs.readFileSync(values['--map'], 'utf8')) as Mapping
-  const workbook = await readWorkbook(values['--workbook'])
-  const exportBook = values['--export'] ? await readWorkbook(values['--export']) : null
-  const options = { organizationId: String(org.rows[0].id), lockedThrough: values['--locked-through'] }
+  const names = values['--map'] ? (JSON.parse(fs.readFileSync(values['--map'], 'utf8')) as NameMap) : undefined
+  const exportBook = await readWorkbook(values['--export'])
+  const options = { organizationId: String(org.rows[0].id), lockedThrough: values['--locked-through'], label: values['--label'] ?? `ledger through ${values['--locked-through']}` }
   const mode = switches.has('--check') ? 'check' : switches.has('--apply') ? 'apply' : 'dry'
   console.log(`${mode === 'check' ? 'Checking' : mode === 'apply' ? 'Loading' : 'Trying (nothing will be changed)'}: ${org.rows[0].name}`)
-  const result = mode === 'check' ? await runCheck(workbook, exportBook, mapping, options) : await runImport(workbook, exportBook, mapping, { ...options, apply: mode === 'apply', demoRowsEnteredByHand: switches.has('--demo-rows-entered-by-hand') })
+  const result = mode === 'check' ? await runCheck(exportBook, { ...options, names }) : await runImport(exportBook, { ...options, apply: mode === 'apply', createMissingProjects: switches.has('--create-missing-projects'), names })
   printResult(result, mode)
   await pool.end()
   process.exit(result.ok ? 0 : 1)

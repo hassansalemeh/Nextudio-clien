@@ -166,6 +166,8 @@ create table books_entries (
     corrects_entry_id bigint,
     -- a partners line that belongs to one partner; empty: it is split between all partners
     partner_id        bigint,
+    -- counts on the partners' statements although no line is on a partners account (lines of the imported history)
+    for_partners      boolean not null default false,
     fee_percent       numeric(5,2) check (fee_percent between 0 and 100),
     -- a site cost: the fee it was charged at that rate (charged, not collected)
     fee_amount        numeric(14,2) check (fee_amount >= 0),
@@ -391,6 +393,22 @@ create table books_settings (
     constraint books_settings_design_fk foreign key (organization_id, design_fee_category_id) references books_categories(organization_id, id) on delete restrict
 );
 alter table books_settings enable row level security;
+
+-- The company's details as printed on every document (invoices, estimates, receipts, vouchers, reports). The app
+-- stored only the company's name before; nothing here is in the code, it is typed in settings or filled by the import.
+create table books_company_details (
+    organization_id bigint primary key references organizations(id) on delete restrict,
+    name            text,
+    address         text,
+    phone           text,
+    mobile          text,
+    website         text,
+    vat_number      text,
+    footer          text,
+    bank_details    text,
+    updated_at      timestamptz not null default now()
+);
+alter table books_company_details enable row level security;
 
 -- what a project's fees taken from site money count as (no row: contracting)
 create table books_project_settings (

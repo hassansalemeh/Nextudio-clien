@@ -2,86 +2,60 @@ import type { Prisma } from '../../../generated/prisma/client'
 import { prisma } from '../../../db'
 import { dateInput, dateOnly, fromCents } from '../books.shared'
 import { postEntry } from '../posting'
-import { type CheckRow, computeChecks, lineListChecks, supplierIdsByName } from './checks'
-import { buildPlan, type Mapping, type Plan } from './plan'
-import { type AccountSheet, type ExportData, parseAccountSheet, parseExport, type Sheets } from './workbook'
+import { type CheckRow, computeChecks } from './checks'
+import { buildPlan, type Plan } from './plan'
+import { type ExportData, key, parseExport, type Sheets } from './workbook'
 
-// Loads the admin's reconciled workbook into Books as locked history, once per company.
+// Loads the export of the admin's demo into Books, once per company: the chart of accounts, the categories, the
+// suppliers, the partners, the fee rates, the company details and every posting of its "General ledger" sheet.
 //
-// - Without `apply` it changes nothing: it posts everything inside a transaction, runs every check, and rolls back.
-// - With `apply` it is all or nothing: one transaction, kept only if every check passes. A check that fails, a
-//   label with no rule or a line with no partner means nothing at all is written.
+// - Without `apply` it changes nothing: it loads everything inside a transaction, runs every check, and rolls back.
+// - With `apply` it is all or nothing: one transaction, kept only if every required check passes.
 // - A second load with the same label is refused.
 // - Only after a load that passed its checks are the books locked through the lock date and Site Accounts archived.
-// It never creates a project, a client or an employee, and never reads or changes Site Accounts data.
+// It never reads or changes Site Accounts data, and never adds an employee (they are added by hand first).
+
+// The optional file kept with the admin's files: names of the export that differ from the names in the app
+export type NameMap = {
+  // export project name -> the app's project name, or null for "no project"
+  projects?: Record<string, string | null>
+  // export employee name -> the app's employee name
+  employees?: Record<string, string>
+}
 
 export type ImportOptions = {
   organizationId: string
-  // everything up to and including this day is the imported history, locked afterwards
+  // everything up to and including this day is locked history afterwards; later lines stay open
   lockedThrough: string
+  label: string
   apply: boolean
-  // the demo export still lists rows typed into the demo after the lock date: they were entered in Books by hand
-  demoRowsEnteredByHand?: boolean
+  // add the projects (and their clients) the export names and the app does not have
+  createMissingProjects?: boolean
+  names?: NameMap
 }
 
 export type ImportResult = {
   applied: boolean
-  // true when the books would be (or were) loaded with every check passing
+  // true when the books would be (or were) loaded with every required check passing
   ok: boolean
   problems: string[]
   notes: string[]
   checks: CheckRow[]
-  counts: { sheets: number; lines: number; entries: number; accounts: number; open_items: number; suppliers_added: number; fee_rates: number }
+  counts: { postings: number; entries: number; accounts: number; categories: number; suppliers_added: number; projects_added: number; partners: number; fee_rates: number }
 }
 
-export type Prepared = { plan: Plan; sheets: AccountSheet[]; exported: ExportData | null; problems: string[] }
-
-const key = (value: string) => value.trim().toLowerCase()
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
 
 // Everything that can be worked out, and refused, without a database
-export function prepare(workbook: Sheets, exportBook: Sheets | null, mapping: Mapping, options: Pick<ImportOptions, 'lockedThrough' | 'demoRowsEnteredByHand'>): Prepared {
-  const problems: string[] = []
-  for (const field of ['label', 'opening_date', 'equity_account', 'accounts', 'sheets', 'rules', 'projects'] as const) {
-    if (mapping[field] === undefined || mapping[field] === null) problems.push(`the mapping file has no "${field}"`)
-  }
-  if (problems.length > 0) return { plan: { entries: [], accounts: [], closing: [], equityCents: 0, problems, notes: [], lines: [] }, sheets: [], exported: null, problems }
-  if (!isDate(mapping.opening_date)) problems.push('"opening_date" in the mapping must be a date like 2026-01-01')
+export function prepare(exportBook: Sheets, options: Pick<ImportOptions, 'lockedThrough'>): { plan: Plan; data: ExportData; problems: string[] } {
+  const { data, problems } = parseExport(exportBook)
   if (!isDate(options.lockedThrough)) problems.push('the lock date must be a date like 2026-01-31')
-
-  const sheets = workbook.map((entry) => parseAccountSheet(entry.sheet, entry.data)).filter((sheet): sheet is AccountSheet => sheet !== null)
-  for (const [name, target] of Object.entries(mapping.sheets)) {
-    if (('account' in target || 'project_id' in target) && workbook.some((entry) => entry.sheet === name) && !sheets.some((sheet) => sheet.sheet === name)) {
-      problems.push(`sheet "${name}" is mapped to an account but has no heading row with Date ... Balance`)
-    }
-  }
-  const plan = buildPlan(sheets, mapping, workbook.map((entry) => entry.sheet))
-  problems.push(...plan.problems)
-  for (const entry of plan.entries) {
-    if (entry.date > options.lockedThrough) problems.push(`${entry.source} is dated ${entry.date}, after the lock date ${options.lockedThrough}`)
-    if (entry.date < mapping.opening_date) problems.push(`${entry.source} is dated ${entry.date}, before the opening date ${mapping.opening_date}`)
-  }
-
-  const exported = exportBook ? parseExport(exportBook) : null
-  if (exported) {
-    const typed = exported.demoRows.filter((sheet) => sheet.rows > 0)
-    if (typed.length > 0 && !options.demoRowsEnteredByHand) {
-      problems.push(`the demo export holds rows typed after the lock date (${typed.map((sheet) => `${sheet.sheet}: ${sheet.rows}`).join(', ')}). The import does not load them: enter them in Books by hand, then run again with --demo-rows-entered-by-hand`)
-    }
-    const missing = (kind: string, names: string[], mapped: Record<string, unknown> | undefined) => {
-      for (const name of names) if (mapped?.[name] === undefined) problems.push(`${kind} "${name}" of the demo export is not under "export" in the mapping`)
-    }
-    missing('fee rate project', exported.feeRates.filter((rate) => rate.percent !== null).map((rate) => rate.project), mapping.export?.fee_rates)
-    missing('supplier', exported.suppliers.map((supplier) => supplier.name), mapping.export?.suppliers)
-    missing('employee', exported.employees.map((employee) => employee.name), mapping.export?.employees)
-    for (const rate of exported.feeRates) if (rate.percent !== null && (rate.percent < 0 || rate.percent > 100)) problems.push(`the fee rate of "${rate.project}" is not between 0 and 100`)
-    for (const invoice of exported.openInvoices) if (invoice.cents <= 0 || invoice.reference === '') problems.push(`open invoice "${invoice.label}" has no number or no amount still to collect`)
-  }
-  for (const check of lineListChecks(plan, workbook, mapping)) {
-    if (!check.ok) problems.push(`${check.check}: the list has ${check.workbook}, the account sheets have ${check.books}`)
-  }
-  return { plan, sheets, exported, problems: [...new Set(problems)] }
+  if (problems.length > 0) return { plan: { accounts: [], categories: [], entries: [], designProjects: [], ledger: { rows: 0, debit: 0, credit: 0 }, problems, notes: [] }, data, problems }
+  const plan = buildPlan(data)
+  return { plan, data, problems: [...new Set([...problems, ...plan.problems])] }
 }
+
+const emptyCounts = (plan: Plan) => ({ postings: plan.ledger.rows, entries: plan.entries.length, accounts: plan.accounts.length, categories: plan.categories.length, suppliers_added: 0, projects_added: 0, partners: 0, fee_rates: 0 })
 
 class RolledBack extends Error {
   constructor(public result: ImportResult) {
@@ -89,21 +63,18 @@ class RolledBack extends Error {
   }
 }
 
-export async function runImport(workbook: Sheets, exportBook: Sheets | null, mapping: Mapping, options: ImportOptions): Promise<ImportResult> {
-  const { plan, sheets, exported, problems } = prepare(workbook, exportBook, mapping, options)
-  const counts = { sheets: sheets.length, lines: plan.lines.length, entries: plan.entries.length, accounts: plan.accounts.length, open_items: 0, suppliers_added: 0, fee_rates: 0 }
-  const result: ImportResult = { applied: false, ok: false, problems, notes: plan.notes, checks: lineListChecks(plan, workbook, mapping), counts }
+export async function runImport(exportBook: Sheets, options: ImportOptions): Promise<ImportResult> {
+  const { plan, data, problems } = prepare(exportBook, options)
+  const result: ImportResult = { applied: false, ok: false, problems, notes: [...plan.notes], checks: [], counts: emptyCounts(plan) }
   if (problems.length > 0) return result
 
   const org = BigInt(options.organizationId)
-  const organization = await prisma.organizations.findUnique({ where: { id: org }, select: { id: true, books_locked_through: true } })
-  if (!organization) return { ...result, problems: ['this company does not exist'] }
-  if (await prisma.books_import_batches.findFirst({ where: { organization_id: org, label: mapping.label }, select: { id: true } })) {
-    return { ...result, problems: [`an import named "${mapping.label}" was already loaded for this company`] }
+  if (!(await prisma.organizations.findUnique({ where: { id: org }, select: { id: true } }))) return { ...result, problems: ['this company does not exist'] }
+  if (await prisma.books_import_batches.findFirst({ where: { organization_id: org, label: options.label }, select: { id: true } })) {
+    return { ...result, problems: [`an import named "${options.label}" was already loaded for this company`] }
   }
-
   try {
-    await prisma.$transaction((tx) => load(tx, plan, exported, workbook, mapping, options, result), { timeout: 30 * 60 * 1000, maxWait: 60 * 1000 })
+    await prisma.$transaction((tx) => load(tx, plan, data, options, result), { timeout: 30 * 60 * 1000, maxWait: 60 * 1000 })
     return { ...result, applied: true, ok: true }
   } catch (error) {
     if (error instanceof RolledBack) return error.result
@@ -111,121 +82,213 @@ export async function runImport(workbook: Sheets, exportBook: Sheets | null, map
   }
 }
 
-async function load(tx: Prisma.TransactionClient, plan: Plan, exported: ExportData | null, workbook: Sheets, mapping: Mapping, options: ImportOptions, result: ImportResult) {
+async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, options: ImportOptions, result: ImportResult) {
   const organizationId = options.organizationId
   const org = BigInt(organizationId)
   const problems: string[] = []
   const stop = () => {
-    throw new RolledBack({ ...result, problems })
+    throw new RolledBack({ ...result, problems: [...new Set(problems)] })
   }
   // lets this one transaction write into the months that are, or are about to be, locked
   await tx.$executeRawUnsafe("SET LOCAL books.import_in_progress = 'on'")
 
-  // ---- everything the mapping points at must be this company's ----
-  const idsOf = (values: (string | null | undefined)[]) => [...new Set(values.filter((value): value is string => typeof value === 'string' && /^\d+$/.test(value)))]
-  const known = async (what: string, ids: string[], find: (ids: bigint[]) => Promise<{ id: bigint }[]>) => {
-    const found = new Set((await find(ids.map((id) => BigInt(id)))).map((row) => row.id.toString()))
-    for (const id of ids) if (!found.has(id)) problems.push(`${what} ${id} does not exist in this company`)
+  // ---- projects and clients: matched by name, added only when asked ----
+  const projectIds = new Map<string, string | null>()
+  const projects = await tx.projects.findMany({ where: { organization_id: org }, select: { id: true, name: true } })
+  const clients = await tx.clients.findMany({ where: { organization_id: org }, select: { id: true, name: true } })
+  const clientOf = new Map<string, string>([
+    ...data.projects.map((row) => [key(row.project), row.client] as const),
+    ...plan.accounts.filter((account) => account.project && account.client).map((account) => [key(account.project!), account.client!] as const),
+  ])
+  const wanted = [...new Set([...plan.accounts.map((account) => account.project), ...plan.entries.map((entry) => entry.project)].filter((name): name is string => name !== null && name !== ''))]
+  const missingProjects: string[] = []
+  for (const name of wanted) {
+    const mapped = options.names?.projects && name in options.names.projects ? options.names.projects[name] : name
+    if (mapped === null) {
+      projectIds.set(name, null)
+      continue
+    }
+    let found = projects.find((project) => key(project.name) === key(mapped))
+    if (!found && options.createMissingProjects) {
+      const clientName = clientOf.get(key(name)) || mapped
+      let client = clients.find((row) => key(row.name) === key(clientName))
+      if (!client) {
+        client = await tx.clients.create({ data: { organization_id: org, name: clientName }, select: { id: true, name: true } })
+        clients.push(client)
+      }
+      found = await tx.projects.create({ data: { organization_id: org, client_id: client.id, name: mapped }, select: { id: true, name: true } })
+      projects.push(found)
+      result.counts.projects_added++
+    }
+    if (found) projectIds.set(name, found.id.toString())
+    else missingProjects.push(name)
   }
-  const who = Object.values(mapping.who ?? {})
-  const openTargets = Object.values(mapping.export?.open_invoices ?? {})
-  await known('project', idsOf([...plan.accounts.map((account) => account.project_id), ...plan.entries.map((entry) => entry.project_id), ...Object.values(mapping.export?.fee_rates ?? {}), ...openTargets.map((target) => target.project_id)]), (ids) =>
-    tx.projects.findMany({ where: { organization_id: org, id: { in: ids } }, select: { id: true } })
-  )
-  await known('supplier', idsOf([...who.map((target) => target.supplier_id), ...Object.values(mapping.export?.suppliers ?? {})]), (ids) => tx.suppliers.findMany({ where: { organization_id: org, id: { in: ids } }, select: { id: true } }))
-  await known('employee', idsOf([...who.map((target) => target.employee_id), ...Object.values(mapping.export?.employees ?? {})]), (ids) => tx.employees.findMany({ where: { organization_id: org, id: { in: ids } }, select: { id: true } }))
-  await known('client', idsOf([...who.map((target) => target.client_id), ...openTargets.map((target) => target.client_id)]), (ids) => tx.clients.findMany({ where: { organization_id: org, id: { in: ids } }, select: { id: true } }))
-  for (const [name, target] of Object.entries(mapping.export?.employees ?? {})) if (target !== 'skip' && !/^\d+$/.test(target)) problems.push(`employee "${name}" must be mapped to an employee id or "skip" (employees are added by hand first)`)
-  for (const [name, target] of Object.entries(mapping.export?.suppliers ?? {})) if (target !== 'skip' && target !== 'create' && !/^\d+$/.test(target)) problems.push(`supplier "${name}" must be mapped to a supplier id, "create" or "skip"`)
+  if (missingProjects.length > 0) {
+    problems.push(
+      `${missingProjects.length} project(s) of the export are not in the app: ${missingProjects.map((name) => `"${name}"`).join(', ')}. Add them, name them in the map file (to a project of the app, or null for no project), or run with --create-missing-projects`
+    )
+  }
+  for (const account of plan.accounts) if (account.project && projectIds.get(account.project) === null) problems.push(`the project account ${account.code} needs a project: "${account.project}" cannot be mapped to null`)
+
+  // ---- employees are never added here ----
+  const employees = await tx.employees.findMany({ where: { organization_id: org }, select: { id: true, full_name: true } })
+  const employeeIds = new Map<string, string>()
+  for (const employee of data.employees) {
+    const mapped = options.names?.employees?.[employee.name] ?? employee.name
+    const found = employees.find((row) => key(row.full_name) === key(mapped))
+    if (found) employeeIds.set(key(employee.name), found.id.toString())
+    else problems.push(`employee "${employee.name}" of the export is not in the app: add the employee first, or name the app's employee in the map file`)
+  }
   if (problems.length > 0) stop()
 
-  // ---- the accounts: used as they are when the code exists, added when it does not ----
+  // ---- the chart of accounts: used as it is when the code exists, added when it does not ----
   const accountIds = new Map<string, string>()
   const existing = await tx.books_accounts.findMany({ where: { organization_id: org }, select: { id: true, code: true, kind: true, project_id: true, is_active: true } })
   for (const account of plan.accounts) {
     const found = existing.find((row) => key(row.code) === key(account.code))
-    const projectId = account.kind === 'project' || account.kind === 'money' ? (account.project_id ?? null) : null
+    const projectId = account.project ? (projectIds.get(account.project) ?? null) : null
     if (found) {
-      if (found.kind !== account.kind) problems.push(`account ${account.code} is already in Books as "${found.kind}", but the mapping says "${account.kind}"`)
+      if (found.kind !== account.kind) problems.push(`account ${account.code} is already in Books as "${found.kind}", but the export uses it as "${account.kind}"`)
       else if ((found.project_id?.toString() ?? null) !== projectId) problems.push(`account ${account.code} is already in Books for another project`)
       else if (!found.is_active) problems.push(`account ${account.code} is switched off in Books`)
       accountIds.set(account.code, found.id.toString())
       continue
     }
-    const taken = account.kind === 'project' ? existing.find((row) => row.kind === 'project' && row.project_id?.toString() === projectId) : account.kind === 'equity' ? existing.find((row) => row.kind === 'equity') : undefined
-    if (taken) {
-      problems.push(`Books already has account ${taken.code} for ${account.kind === 'equity' ? 'opening balances' : `project ${projectId}`}; use that code in the mapping instead of ${account.code}`)
+    const single = account.kind === 'project' || account.kind === 'clearing' ? existing.find((row) => row.kind === account.kind) : undefined
+    if (single) {
+      problems.push(`Books already has account ${single.code} for ${account.kind === 'project' ? 'client money held' : 'money in transit'}, and the export uses ${account.code}: change the code of that account in Books first`)
       continue
     }
     const created = await tx.books_accounts.create({
-      data: {
-        organization_id: org,
-        code: account.code.trim(),
-        name: account.name,
-        kind: account.kind,
-        money_type: account.kind === 'money' ? (account.money_type ?? 'cash') : null,
-        report_group: account.kind === 'income' || account.kind === 'expense' ? (account.report_group ?? (account.kind === 'income' ? 'other_income' : 'other_costs')) : null,
-        project_id: projectId === null ? null : BigInt(projectId),
-      },
+      data: { organization_id: org, code: account.code, name: account.name || account.code, kind: account.kind, money_type: account.money_type, report_group: account.report_group, project_id: projectId === null ? null : BigInt(projectId) },
       select: { id: true },
     })
     accountIds.set(account.code, created.id.toString())
   }
   if (problems.length > 0) stop()
 
-  // ---- the categories the rules name ----
-  const categories = await tx.books_categories.findMany({ where: { organization_id: org }, select: { id: true, name: true, direction: true } })
-  const categoryIds = new Map(categories.map((category) => [`${category.direction}|${key(category.name)}`, category.id.toString()]))
-  for (const category of mapping.categories ?? []) {
+  // ---- the categories ----
+  const categories = await tx.books_categories.findMany({ where: { organization_id: org }, select: { id: true, name: true, direction: true, position: true } })
+  const categoryIds = new Map(categories.map((category) => [`${category.direction}|${key(category.name)}`, category.id]))
+  let position = categories.reduce((highest, category) => Math.max(highest, category.position), 0)
+  for (const category of plan.categories) {
     const name = `${category.direction}|${key(category.name)}`
     if (categoryIds.has(name)) continue
-    const accountId = category.to_project_account ? null : accountIds.get(category.account ?? '')
-    if (accountId === undefined) {
-      problems.push(`category "${category.name}" names account ${category.account ?? '(none)'}, which is not under "accounts"`)
-      continue
-    }
     const created = await tx.books_categories.create({
       data: {
         organization_id: org,
-        name: category.name.trim(),
+        name: category.name,
         direction: category.direction,
-        account_id: accountId === null ? null : BigInt(accountId),
-        to_project_account: category.to_project_account ?? false,
-        needs_project: category.needs_project ?? category.to_project_account ?? false,
-        records_payment: category.records_payment ?? false,
+        account_id: category.site ? null : BigInt(accountIds.get(category.code!)!),
+        to_project_account: category.site,
+        needs_project: category.site || category.fee !== null,
+        records_payment: category.direction === 'in' && category.fee !== null,
+        position: ++position,
       },
       select: { id: true },
     })
-    categoryIds.set(name, created.id.toString())
+    categoryIds.set(name, created.id)
   }
+  // which categories the automatic fee and the fees taken from site money post to
+  const feeCategory = (fee: 'design' | 'contracting') => {
+    const found = plan.categories.find((category) => category.fee === fee)
+    return found ? (categoryIds.get(`in|${key(found.name)}`) ?? null) : null
+  }
+  const settings = await tx.books_settings.findUnique({ where: { organization_id: org } })
+  await tx.books_settings.upsert({
+    where: { organization_id: org },
+    create: { organization_id: org, contracting_fee_category_id: feeCategory('contracting'), design_fee_category_id: feeCategory('design') },
+    update: { contracting_fee_category_id: settings?.contracting_fee_category_id ?? feeCategory('contracting'), design_fee_category_id: settings?.design_fee_category_id ?? feeCategory('design') },
+  })
 
-  // ---- suppliers the export lists and the company does not have yet ----
-  let suppliers = await supplierIdsByName(tx, organizationId)
-  for (const supplier of exported?.suppliers ?? []) {
-    if (mapping.export?.suppliers?.[supplier.name] !== 'create' || suppliers.has(key(supplier.name))) continue
-    await tx.suppliers.create({ data: { organization_id: org, name: supplier.name, trade: supplier.trade } })
+  // ---- suppliers (with their code, service and email) and monthly service providers ----
+  const suppliers = await tx.suppliers.findMany({ where: { organization_id: org }, select: { id: true, name: true } })
+  const supplierIds = new Map(suppliers.map((supplier) => [key(supplier.name), supplier.id]))
+  const supplier = async (name: string, trade: string) => {
+    const found = supplierIds.get(key(name))
+    if (found) return found
+    const created = await tx.suppliers.create({ data: { organization_id: org, name, trade: trade || null }, select: { id: true } })
+    supplierIds.set(key(name), created.id)
     result.counts.suppliers_added++
+    return created.id
   }
-  suppliers = await supplierIdsByName(tx, organizationId)
+  for (const row of data.suppliers) {
+    if (row.name === '') continue
+    const id = await supplier(row.name, row.service)
+    const details = await tx.books_supplier_details.findUnique({ where: { supplier_id: id } })
+    if (!details) await tx.books_supplier_details.create({ data: { supplier_id: id, organization_id: org, code: row.code || null, email: row.email || null } })
+    else await tx.books_supplier_details.update({ where: { supplier_id: id }, data: { code: details.code ?? (row.code || null), email: details.email ?? (row.email || null) } })
+  }
+  for (const row of data.providers) {
+    if (row.name === '') continue
+    const id = await supplier(row.name, row.service)
+    const monthly = { is_monthly_provider: true, monthly_amount: row.monthly > 0 ? fromCents(row.monthly) : null, category_id: categoryIds.get(`out|${key(row.category)}`) ?? null }
+    await tx.books_supplier_details.upsert({ where: { supplier_id: id }, create: { supplier_id: id, organization_id: org, ...monthly }, update: monthly })
+  }
 
-  const batch = await tx.books_import_batches.create({ data: { organization_id: org, label: mapping.label, checked_totals: [] }, select: { id: true } })
+  // ---- partners, in the export's order (the order decides who takes the odd cent of a shared line) ----
+  const partners = await tx.books_partners.findMany({ where: { organization_id: org }, select: { id: true, name: true, position: true } })
+  const partnerIds = new Map(partners.map((partner) => [key(partner.name), partner.id.toString()]))
+  let partnerPosition = partners.reduce((highest, partner) => Math.max(highest, partner.position), 0)
+  for (const partner of data.partners) {
+    if (partner.name === '' || partnerIds.has(key(partner.name))) continue
+    const created = await tx.books_partners.create({ data: { organization_id: org, name: partner.name, code: partner.code || null, position: ++partnerPosition }, select: { id: true } })
+    partnerIds.set(key(partner.name), created.id.toString())
+  }
+  result.counts.partners = partnerIds.size
 
-  // ---- the entries ----
-  for (const entry of plan.entries) {
-    const direction = entry.kind === 'money_in' ? 'in' : entry.kind === 'money_out' ? 'out' : null
-    const categoryId = entry.category && direction ? categoryIds.get(`${direction}|${key(entry.category)}`) : null
-    if (entry.category && direction && categoryId === undefined) {
-      problems.push(`${entry.source}: there is no "${entry.category}" category for money ${direction}; add it under "categories"`)
+  // ---- fee rates, and which projects' fees count as design fees ----
+  for (const account of plan.accounts) {
+    const projectId = account.project ? projectIds.get(account.project) : null
+    if (!projectId || account.feePercent === null) continue
+    if (account.feePercent < 0 || account.feePercent > 100) {
+      problems.push(`the fee rate of "${account.project}" is not between 0 and 100`)
       continue
     }
-    let supplierId = entry.who?.supplier_id ?? null
-    if (entry.who?.supplier_name !== undefined) {
-      supplierId = suppliers.get(key(entry.who.supplier_name)) ?? null
-      if (supplierId === null) {
-        problems.push(`${entry.source}: there is no supplier named "${entry.who.supplier_name}"`)
-        continue
-      }
-    }
+    await tx.projects.updateMany({ where: { organization_id: org, id: BigInt(projectId) }, data: { nextudio_share_percent: account.feePercent } })
+    result.counts.fee_rates++
+  }
+  for (const name of plan.designProjects) {
+    const projectId = projectIds.get(name)
+    if (!projectId) continue
+    await tx.books_project_settings.upsert({
+      where: { organization_id_project_id: { organization_id: org, project_id: BigInt(projectId) } },
+      create: { organization_id: org, project_id: BigInt(projectId), fees_count_as: 'design' },
+      update: { fees_count_as: 'design' },
+    })
+  }
+
+  // ---- company details, kept as they are when already typed in settings ----
+  const company = data.company
+  const address = Object.keys(company)
+    .filter((field) => field.startsWith('address'))
+    .sort()
+    .map((field) => company[field])
+    .filter((line) => line !== '')
+    .join('\n')
+  const bank = Object.keys(company).find((field) => field.startsWith('bank details'))
+  const details = {
+    name: company['name'] || null,
+    address: address || null,
+    phone: company['phone'] || null,
+    mobile: company['mobile'] || null,
+    website: company['website'] || null,
+    vat_number: company['vat number'] || null,
+    footer: company['footer'] || null,
+    bank_details: (bank ? company[bank] : '') || null,
+  }
+  if (!(await tx.books_company_details.findUnique({ where: { organization_id: org } })) && Object.values(details).some((value) => value !== null)) {
+    await tx.books_company_details.create({ data: { organization_id: org, ...details } })
+  }
+  if (problems.length > 0) stop()
+
+  const batch = await tx.books_import_batches.create({ data: { organization_id: org, label: options.label, checked_totals: [] }, select: { id: true } })
+
+  // ---- the postings ----
+  for (const entry of plan.entries) {
+    const who = entry.who ? key(entry.who) : null
+    const supplierId = who ? (supplierIds.get(who)?.toString() ?? null) : null
+    const employeeId = who && supplierId === null ? (employeeIds.get(who) ?? null) : null
     await postEntry(
       tx,
       organizationId,
@@ -233,55 +296,34 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, exported: ExportDa
         entry_date: entry.date,
         kind: entry.kind,
         amount: entry.cents / 100,
-        description: entry.description || 'Imported line',
-        category_id: categoryId ?? null,
-        project_id: entry.project_id,
-        client_id: entry.who?.client_id ?? null,
+        description: entry.description,
+        category_id: entry.category ? (categoryIds.get(`${entry.category.direction}|${key(entry.category.name)}`)?.toString() ?? null) : null,
+        project_id: entry.project ? (projectIds.get(entry.project) ?? null) : null,
         supplier_id: supplierId,
-        employee_id: entry.who?.employee_id ?? null,
-        counterparty_name: entry.counterparty_name,
-        external_ref: entry.reference,
+        employee_id: employeeId,
+        counterparty_name: supplierId === null && employeeId === null ? entry.who : null,
+        partner_id: entry.partner ? (partnerIds.get(key(entry.partner)) ?? null) : null,
+        for_partners: entry.forPartners,
+        fee_amount: entry.feeCents === null ? null : entry.feeCents / 100,
         import_batch_id: batch.id.toString(),
         import_source: entry.source,
         created_by: null,
       },
-      entry.lines.map((line) => ({ account_id: accountIds.get(line.account)!, debit: line.debit, credit: line.credit, project_id: line.project_id ?? null })),
-      { loadingLockedHistory: true }
+      entry.lines.map((line) => ({ account_id: accountIds.get(line.code)!, debit: line.debit / 100, credit: line.credit / 100, project_id: line.project ? (projectIds.get(line.project) ?? null) : null })),
+      // the lock is passed only for the history: a later line must fall in an open month like any other
+      { loadingLockedHistory: entry.date <= options.lockedThrough }
     )
   }
+
+  // ---- the books must now say what the export says, or nothing is kept ----
+  result.checks = await computeChecks(tx, organizationId, plan, data, batch.id, options.names?.employees)
+  for (const check of result.checks) {
+    if (check.ok) continue
+    const lines = [`${check.check}: the export says ${check.workbook}, the books say ${check.books}`, ...(check.differences ?? []).slice(0, 15).map((difference) => `    ${difference}`)]
+    if (check.required) problems.push(`check failed: ${lines.join('\n')}`)
+    else result.notes.push(`to look at (not required): ${lines.join('\n')}`)
+  }
   if (problems.length > 0) stop()
-
-  // ---- fee rates and open invoices from the demo export ----
-  for (const rate of exported?.feeRates ?? []) {
-    const projectId = mapping.export?.fee_rates?.[rate.project]
-    if (rate.percent === null || !projectId || projectId === 'skip') continue
-    await tx.projects.updateMany({ where: { organization_id: org, id: BigInt(projectId) }, data: { nextudio_share_percent: rate.percent } })
-    result.counts.fee_rates++
-  }
-  for (const invoice of exported?.openInvoices ?? []) {
-    const target = mapping.export?.open_invoices?.[invoice.reference] ?? mapping.export?.open_invoices?.[invoice.label] ?? {}
-    await tx.books_open_items.create({
-      data: {
-        organization_id: org,
-        client_id: target.client_id ? BigInt(target.client_id) : null,
-        project_id: target.project_id ? BigInt(target.project_id) : null,
-        description: invoice.label || invoice.reference,
-        external_ref: invoice.reference,
-        amount_open: fromCents(invoice.cents),
-        as_of: dateInput(options.lockedThrough),
-        import_batch_id: batch.id,
-      },
-    })
-    result.counts.open_items++
-  }
-
-  // ---- the books must now say what the workbook says, or nothing is kept ----
-  result.checks = [...result.checks, ...(await computeChecks(tx, organizationId, plan, workbook, exported, mapping, options.lockedThrough))]
-  const failed = result.checks.filter((check) => !check.ok)
-  if (failed.length > 0) {
-    for (const check of failed) problems.push(`check failed: ${check.check}: the workbook says ${check.workbook}, the books say ${check.books}`)
-    stop()
-  }
   if (!options.apply) throw new RolledBack({ ...result, ok: true })
 
   await tx.books_import_batches.update({ where: { id: batch.id }, data: { checked_totals: result.checks, checked_at: new Date() } })
@@ -290,22 +332,15 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, exported: ExportDa
   await tx.organizations.update({ where: { id: org }, data: { books_locked_through: lockedThrough, site_accounts_archived_at: current.site_accounts_archived_at ?? new Date() } })
 }
 
-// Reads only: are the books still what the workbook says? Run any time after the import.
-export async function runCheck(workbook: Sheets, exportBook: Sheets | null, mapping: Mapping, options: Pick<ImportOptions, 'organizationId' | 'lockedThrough'>): Promise<ImportResult> {
-  const { plan, sheets, exported, problems } = prepare(workbook, exportBook, mapping, { lockedThrough: options.lockedThrough, demoRowsEnteredByHand: true })
-  const counts = { sheets: sheets.length, lines: plan.lines.length, entries: plan.entries.length, accounts: plan.accounts.length, open_items: 0, suppliers_added: 0, fee_rates: 0 }
-  const result: ImportResult = { applied: false, ok: false, problems, notes: plan.notes, checks: [], counts }
+// Reads only: are the books still what the export says? Run any time after the import.
+export async function runCheck(exportBook: Sheets, options: Pick<ImportOptions, 'organizationId' | 'lockedThrough' | 'label' | 'names'>): Promise<ImportResult> {
+  const { plan, data, problems } = prepare(exportBook, options)
+  const result: ImportResult = { applied: false, ok: false, problems, notes: [...plan.notes], checks: [], counts: emptyCounts(plan) }
   if (problems.length > 0) return result
   const org = BigInt(options.organizationId)
-  const batch = await prisma.books_import_batches.findFirst({ where: { organization_id: org, label: mapping.label }, select: { id: true } })
-  if (!batch) return { ...result, problems: [`no import named "${mapping.label}" has been loaded for this company`] }
-  const loaded = await prisma.books_entries.count({ where: { organization_id: org, import_batch_id: batch.id } })
+  const batch = await prisma.books_import_batches.findFirst({ where: { organization_id: org, label: options.label }, select: { id: true } })
+  if (!batch) return { ...result, problems: [`no import named "${options.label}" has been loaded for this company`] }
   const reversed = await prisma.books_entries.count({ where: { organization_id: org, import_batch_id: batch.id, reversed_at: { not: null } } })
-  const checks: CheckRow[] = [
-    { check: 'entries loaded by the import', workbook: String(plan.entries.length), books: String(loaded), ok: loaded === plan.entries.length },
-    { check: 'imported entries reversed since', workbook: '0', books: String(reversed), ok: reversed === 0 },
-    ...lineListChecks(plan, workbook, mapping),
-    ...(await computeChecks(prisma, options.organizationId, plan, workbook, exported, mapping, options.lockedThrough)),
-  ]
-  return { ...result, checks, ok: checks.every((check) => check.ok) }
+  const checks: CheckRow[] = [{ check: 'imported entries reversed since', workbook: '0', books: String(reversed), ok: reversed === 0, required: true }, ...(await computeChecks(prisma, options.organizationId, plan, data, batch.id, options.names?.employees))]
+  return { ...result, checks, ok: checks.every((check) => check.ok || !check.required) }
 }

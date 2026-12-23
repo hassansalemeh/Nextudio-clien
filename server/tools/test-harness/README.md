@@ -63,5 +63,5 @@ prints its checks and exits 1 if any fails. Set `BOOKS_TEST_SKIP_BUILD=1` to ski
 - `run-books-statements-test.cjs`: statement upload, column mapping, matching rules, leftovers.
 - `run-books-reports-test.cjs`: account statement, profit and loss, trial balance, per project, salaries.
 - `run-books-fees-test.cjs`: fees charged on site costs, fee invoices, corrections and undo, duplicates, start date.
-- `run-books-import-test.cjs`: the workbook import and its checks, on the invented workbook built by `make-books-fixture.cjs`.
+- `run-books-import-test.cjs`: the import of the demo's export and its checks, on the invented export built by `make-books-fixture.cjs`.
 - `run-books-ui-test.cjs`: the Books pages in a real browser.

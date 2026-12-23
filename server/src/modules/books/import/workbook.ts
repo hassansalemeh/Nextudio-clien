@@ -1,5 +1,6 @@
-// Reads the admin's reconciled workbook and the demo export into plain rows. Nothing here touches the database,
-// and nothing here knows a real name: sheets are recognised by the shape of their heading row only.
+// Reads the export of the admin's demo into plain rows. Nothing here touches the database, and nothing here knows
+// a real name or code: a sheet is found by its name and its columns by their headings, which are the contract.
+// A sheet or a column that is missing is reported by name and stops the import.
 
 export type Cell = string | number | boolean | Date | null
 export type Grid = Cell[][]
@@ -11,163 +12,142 @@ const readXlsxFile: (file: string | Buffer) => Promise<Sheets> = require('read-e
 
 export const readWorkbook = (path: string) => readXlsxFile(path)
 
-export const toCents = (value: Cell) => (typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) : null)
 export const usd = (cents: number) => (cents / 100).toFixed(2)
-const text = (value: Cell) => (value === null ? '' : value instanceof Date ? value.toISOString().slice(0, 10) : String(value).trim())
-const isoDate = (value: Cell) => (value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString().slice(0, 10) : null)
-const blank = (row: Cell[]) => row.every((cell) => cell === null || cell === '')
+export const key = (value: string) => value.trim().toLowerCase()
+const text = (value: Cell) => (value === null || value === undefined ? '' : value instanceof Date ? value.toISOString().slice(0, 10) : String(value).trim())
+// half away from zero, like every Books amount
+const toCents = (value: Cell) => {
+  const number = typeof value === 'number' ? value : Number(text(value).replace(/,/g, ''))
+  if (!Number.isFinite(number)) return 0
+  return Math.sign(number) * Math.round(Math.abs(number) * 100 + 1e-7)
+}
+const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
 
-// One line of an account sheet. The amount is signed the way the sheet shows it: money in positive.
-export type SheetLine = {
-  sheet: string
+type Row = { number: number; text: (column: string) => string; cents: (column: string) => number; value: (column: string) => Cell }
+
+// The rows under the heading row that holds every wanted column. A heading matches a wanted column when it starts
+// with it ("closing" finds "closing Dec 18 ..."), so a date inside a heading can change without a code change.
+function table(sheets: Sheets, name: string, columns: string[], problems: string[], optional: string[] = []): Row[] {
+  const sheet = sheets.find((entry) => entry.sheet === name)
+  if (!sheet) {
+    problems.push(`the export has no sheet "${name}"`)
+    return []
+  }
+  const find = (header: string[], column: string) => {
+    const exact = header.indexOf(key(column))
+    return exact >= 0 ? exact : header.findIndex((heading) => heading.startsWith(key(column)))
+  }
+  const headerIndex = sheet.data.findIndex((row) => {
+    const header = row.map((cell) => key(text(cell)))
+    return columns.every((column) => find(header, column) >= 0)
+  })
+  if (headerIndex < 0) {
+    const first = sheet.data.find((row) => row.filter((cell) => cell !== null).length >= 2)?.map((cell) => key(text(cell))) ?? []
+    const missing = columns.filter((column) => find(first, column) < 0)
+    problems.push(`sheet "${name}" has no heading row with the column${missing.length === 1 ? '' : 's'} ${(missing.length > 0 ? missing : columns).map((column) => `"${column}"`).join(', ')}`)
+    return []
+  }
+  const header = sheet.data[headerIndex].map((cell) => key(text(cell)))
+  const index = new Map([...columns, ...optional].map((column) => [column, find(header, column)]))
+  const rows: Row[] = []
+  for (let at = headerIndex + 1; at < sheet.data.length; at++) {
+    const cells = sheet.data[at]
+    if (cells.every((cell) => cell === null || cell === '')) continue
+    const cell = (column: string) => {
+      const position = index.get(column) ?? -1
+      return position < 0 ? null : (cells[position] ?? null)
+    }
+    rows.push({ number: at + 1, text: (column) => text(cell(column)), cents: (column) => toCents(cell(column)), value: cell })
+  }
+  return rows
+}
+
+export type LedgerRow = {
   row: number
-  date: string | null
-  cents: number
-  // what classifies the line: the Category (company account sheets) or the Type (project account sheets)
-  label: string
-  project: string | null
-  who: string | null
+  date: string
+  code: string
+  name: string
+  debit: number
+  credit: number
+  counterCode: string
+  counterName: string
+  accountId: string
+  project: string
+  who: string
+  type: string
   description: string
-  reference: string | null
+  opening: boolean
 }
-
-export type AccountSheet = {
-  sheet: string
-  // A: 9 columns with Who / Project / Category.  B: 11 columns from the accounting backup.  C: 6 simple columns.
-  layout: 'A' | 'B' | 'C'
-  openingCents: number
-  lines: SheetLine[]
-  closingCents: number
-  totals: { inCents: number; outCents: number } | null
-  // where the sheet's own running balance or totals disagree with its lines
-  problems: string[]
-}
-
-const LAYOUTS = {
-  A: { in: 'In', out: 'Out', label: 'Category', who: 'Who', project: 'Project', reference: null },
-  B: { in: 'In', out: 'Out', label: 'Type', who: 'Paid to / received from', project: null, reference: 'JV no.' },
-  C: { in: 'Money in', out: 'Money out', label: 'Type', who: null, project: null, reference: null },
-} as const
-
-// An account sheet has a heading row starting with "Date" and holding "Balance". Anything else is not one.
-export function parseAccountSheet(sheet: string, data: Grid): AccountSheet | null {
-  const headerIndex = data.findIndex((row) => text(row[0]) === 'Date' && row.some((cell) => text(cell) === 'Balance'))
-  if (headerIndex < 0) return null
-  const header = data[headerIndex].map(text)
-  const layout = header.includes('Category') ? 'A' : header.includes('JV no.') ? 'B' : header.includes('Money in') ? 'C' : null
-  if (!layout) return null
-  const names = LAYOUTS[layout]
-  const col = (name: string | null) => (name === null ? -1 : header.indexOf(name))
-  const [cIn, cOut, cBalance, cLabel, cWho, cProject, cReference, cDescription] = [col(names.in), col(names.out), col('Balance'), col(names.label), col(names.who), col(names.project), col(names.reference), col('Description')]
-  if (cIn < 0 || cOut < 0 || cLabel < 0) return null
-
-  const problems: string[] = []
-  const lines: SheetLine[] = []
-  let openingCents = 0
-  let running = 0
-  let index = headerIndex + 1
-  // the lines run from the heading to the first empty row; totals and summaries come after it
-  for (; index < data.length && !blank(data[index]); index++) {
-    const row = data[index]
-    const rowNumber = index + 1
-    const moneyIn = toCents(row[cIn]) ?? 0
-    const moneyOut = toCents(row[cOut]) ?? 0
-    const balance = toCents(row[cBalance])
-    const label = text(row[cLabel]) || '(blank)'
-    const date = isoDate(row[0])
-    const isOpening = lines.length === 0 && openingCents === 0 && ((date === null && moneyIn === 0 && moneyOut === 0 && balance !== null) || /^opening/i.test(label))
-    if (isOpening) {
-      openingCents = moneyIn !== 0 || moneyOut !== 0 ? moneyIn - moneyOut : (balance ?? 0)
-      running = openingCents
-    } else {
-      if (moneyIn !== 0 && moneyOut !== 0) problems.push(`row ${rowNumber} has both money in and money out`)
-      const cents = moneyIn - moneyOut
-      running += cents
-      if (cents !== 0) {
-        lines.push({
-          sheet,
-          row: rowNumber,
-          date,
-          cents,
-          label,
-          project: cProject >= 0 ? text(row[cProject]) || null : null,
-          who: cWho >= 0 ? text(row[cWho]) || null : null,
-          description: text(row[cDescription]) || label,
-          reference: cReference >= 0 ? text(row[cReference]) || null : null,
-        })
-      }
-    }
-    if (balance !== null && balance !== running && problems.length < 5) problems.push(`row ${rowNumber}: the sheet's balance is ${usd(balance)} but its lines add up to ${usd(running)}`)
-  }
-
-  // the totals row, if there is one: the first row after the lines with numbers under both In and Out
-  let totals: AccountSheet['totals'] = null
-  for (; index < data.length; index++) {
-    const moneyIn = toCents(data[index][cIn])
-    const moneyOut = toCents(data[index][cOut])
-    if (moneyIn !== null && moneyOut !== null) {
-      totals = { inCents: moneyIn, outCents: moneyOut }
-      break
-    }
-  }
-  if (totals) {
-    const sumIn = lines.filter((line) => line.cents > 0).reduce((sum, line) => sum + line.cents, 0)
-    const sumOut = lines.filter((line) => line.cents < 0).reduce((sum, line) => sum - line.cents, 0)
-    // an opening balance counted as money in on the totals row is accepted too
-    const inOk = totals.inCents === sumIn || totals.inCents === sumIn + Math.max(openingCents, 0)
-    const outOk = totals.outCents === sumOut || totals.outCents === sumOut + Math.max(-openingCents, 0)
-    if (!inOk) problems.push(`the totals row says ${usd(totals.inCents)} came in but the lines add up to ${usd(sumIn)}`)
-    if (!outOk) problems.push(`the totals row says ${usd(totals.outCents)} went out but the lines add up to ${usd(sumOut)}`)
-  }
-  return { sheet, layout, openingCents, lines, closingCents: running, totals, problems }
-}
-
-// ---- the demo export ----
 
 export type ExportData = {
-  // rows typed into the demo after the lock date (entries, receipts): the importer does not load these
-  demoRows: { sheet: string; rows: number }[]
-  feeRates: { project: string; percent: number | null }[]
-  suppliers: { name: string; trade: string | null; paidCents: number }[]
-  employees: { name: string; paidCents: number; payments: number | null; lastPaid: string | null }[]
-  openInvoices: { label: string; reference: string; cents: number }[]
+  moneyAccounts: { id: string; name: string; code: string; balance: number }[]
+  projectAccounts: { id: string; name: string; code: string; client: string; balance: number; feePercent: number | null }[]
+  ledgerCodes: { key: string; code: string; name: string }[]
+  inTypes: { name: string; code: string }[]
+  outCategories: { name: string; code: string }[]
+  partners: { name: string; code: string; lines: number; taken: number; putIn: number }[]
+  partnerLines: { partner: string; date: string; accountId: string; description: string; cents: number }[]
+  projects: { project: string; client: string }[]
+  company: Record<string, string>
+  suppliers: { code: string; name: string; service: string; email: string; paid: number }[]
+  employees: { code: string; name: string; paid: number }[]
+  providers: { name: string; service: string; category: string; monthly: number }[]
+  ledger: LedgerRow[]
+  // how the demo itself read each line (in, out or a transfer), used to tell a transfer from money in or out
+  bookLines: { accountId: string; date: string; kind: string; cents: number; description: string }[]
+  typedEntries: { date: string; cents: number; kind: string }[]
+  monthly: { month: string; in: number; out: number }[]
 }
 
-// The table of one export sheet: the rows under its heading row that hold more than a placeholder
-function table(sheets: Sheets, pattern: RegExp): { header: string[]; rows: Cell[][] } | null {
-  const found = sheets.find((entry) => pattern.test(entry.sheet))
-  if (!found) return null
-  const headerIndex = found.data.findIndex((row) => row.filter((cell) => typeof cell === 'string').length >= 2)
-  if (headerIndex < 0) return { header: [], rows: [] }
-  return { header: found.data[headerIndex].map(text), rows: found.data.slice(headerIndex + 1).filter((row) => row.filter((cell) => cell !== null && cell !== '').length >= 2) }
+export function parseExport(sheets: Sheets): { data: ExportData; problems: string[] } {
+  const problems: string[] = []
+  const rows = (name: string, columns: string[], optional: string[] = []) => table(sheets, name, columns, problems, optional)
+  const has = (name: string) => sheets.some((entry) => entry.sheet === name)
+
+  const data: ExportData = {
+    moneyAccounts: rows('Money accounts', ['id', 'name', 'code', 'balance today']).map((row) => ({ id: row.text('id'), name: row.text('name'), code: row.text('code'), balance: row.cents('balance today') })),
+    projectAccounts: rows('Project accounts', ['id', 'name', 'code', 'client', 'balance today', 'contracting fee %']).map((row) => ({
+      id: row.text('id'),
+      name: row.text('name'),
+      code: row.text('code'),
+      client: row.text('client'),
+      balance: row.cents('balance today'),
+      feePercent: typeof row.value('contracting fee %') === 'number' ? (row.value('contracting fee %') as number) : null,
+    })),
+    ledgerCodes: rows('Ledger codes', ['key', 'code', 'name']).map((row) => ({ key: row.text('key'), code: row.text('code'), name: row.text('name') })),
+    inTypes: rows('Money-in types', ['type', 'account code']).map((row) => ({ name: row.text('type'), code: row.text('account code') })),
+    outCategories: rows('Money-out categories', ['category', 'account code']).map((row) => ({ name: row.text('category'), code: row.text('account code') })),
+    partners: rows('Partner accounts', ['partner', 'code', 'lines', 'taken', 'put in']).map((row) => ({ name: row.text('partner'), code: row.text('code'), lines: Number(row.value('lines') ?? 0), taken: row.cents('taken'), putIn: row.cents('put in') })),
+    partnerLines: rows('Partner lines', ['partner', 'date', 'account id', 'description', 'amount']).map((row) => ({ partner: row.text('partner'), date: row.text('date'), accountId: row.text('account id'), description: row.text('description'), cents: row.cents('amount') })),
+    projects: rows('Projects and clients', ['project', 'client']).map((row) => ({ project: row.text('project'), client: row.text('client') })),
+    company: Object.fromEntries(rows('Company details', ['field', 'value']).map((row) => [key(row.text('field')), row.text('value')])),
+    suppliers: rows('Suppliers 2026', ['code', 'name', 'service', 'paid in 2026', 'paid since'], ['email']).map((row) => ({ code: row.text('code'), name: row.text('name'), service: row.text('service'), email: row.text('email'), paid: row.cents('paid in 2026') + row.cents('paid since') })),
+    employees: rows('Employees 2026', ['code', 'name', 'paid in 2026', 'paid since']).map((row) => ({ code: row.text('code'), name: row.text('name'), paid: row.cents('paid in 2026') + row.cents('paid since') })),
+    providers: has('Service providers') ? rows('Service providers', ['name', 'service', 'category', 'monthly fee']).map((row) => ({ name: row.text('name'), service: row.text('service'), category: row.text('category'), monthly: row.cents('monthly fee') })) : [],
+    ledger: rows('General ledger', ['date', 'account code', 'account name', 'debit', 'credit', 'counter code', 'counter name', 'account id', 'project', 'who', 'type', 'description', 'opening entry']).map((row) => ({
+      row: row.number,
+      date: row.text('date'),
+      code: row.text('account code'),
+      name: row.text('account name'),
+      debit: row.cents('debit'),
+      credit: row.cents('credit'),
+      counterCode: row.text('counter code'),
+      counterName: row.text('counter name'),
+      accountId: row.text('account id'),
+      project: row.text('project'),
+      who: row.text('who'),
+      type: row.text('type'),
+      description: row.text('description'),
+      opening: row.text('opening entry') !== '' && row.text('opening entry') !== '0',
+    })),
+    bookLines: has('2026 book lines') ? rows('2026 book lines', ['account id', 'date', 'kind', 'description', 'amount']).map((row) => ({ accountId: row.text('account id'), date: row.text('date'), kind: row.text('kind'), cents: Math.abs(row.cents('amount')), description: row.text('description') })) : [],
+    typedEntries: has('DB entries') ? rows('DB entries', ['amount', 'date', 'kind']).map((row) => ({ date: row.text('date'), cents: Math.abs(row.cents('amount')), kind: row.text('kind') })) : [],
+    monthly: has('Monthly 2026') ? rows('Monthly 2026', ['month', 'money in', 'money out']).map((row) => ({ month: row.text('month'), in: row.cents('money in'), out: row.cents('money out') })) : [],
+  }
+  for (const row of data.ledger) {
+    if (!isDate(row.date)) problems.push(`General ledger row ${row.row}: "${row.date}" is not a date like 2026-01-31`)
+    if (row.code === '' || row.counterCode === '') problems.push(`General ledger row ${row.row} has no account code or no counter code`)
+    if (row.debit < 0 || row.credit < 0 || (row.debit > 0) === (row.credit > 0)) problems.push(`General ledger row ${row.row} needs either a debit or a credit`)
+  }
+  return { data, problems }
 }
-
-export function parseExport(sheets: Sheets): ExportData {
-  const demoRows = ['Entries', 'Receipts', 'Invoices'].map((name) => ({ sheet: name, rows: table(sheets, new RegExp(`^${name}$`, 'i'))?.rows.length ?? 0 }))
-  const numberAt = (row: Cell[]) => row.findIndex((cell) => typeof cell === 'number')
-  const feeRates = (table(sheets, /^fee rates$/i)?.rows ?? []).map((row) => ({ project: text(row[0]), percent: typeof row[1] === 'number' ? row[1] : null }))
-  const suppliers = (table(sheets, /^fixed .*suppliers$/i)?.rows ?? []).map((row) => ({ name: text(row[0]), trade: text(row[1]) || null, paidCents: toCents(row[2]) ?? 0 }))
-  const employees = (table(sheets, /^fixed .*employees$/i)?.rows ?? []).map((row) => ({ name: text(row[0]), paidCents: toCents(row[1]) ?? 0, payments: typeof row[2] === 'number' ? row[2] : null, lastPaid: text(row[3]) || null }))
-  const openInvoices = (table(sheets, /^fixed open invoices$/i)?.rows ?? []).map((row) => ({ label: text(row[1]), reference: text(row[2]) || text(row[0]), cents: toCents(row[numberAt(row)]) ?? 0 }))
-  return { demoRows, feeRates: feeRates.filter((rate) => rate.project !== ''), suppliers, employees, openInvoices }
-}
-
-// ---- report-style sheets, read only to be checked against ----
-
-// The amount written beside a label on a totals sheet (the first match from the top), in cents
-export function labelledAmount(data: Grid, labelColumn: number, amountColumn: number, label: string): number | null {
-  const wanted = label.trim().toLowerCase()
-  const row = data.find((candidate) => text(candidate[labelColumn]).toLowerCase() === wanted && typeof candidate[amountColumn] === 'number')
-  return row ? toCents(row[amountColumn]) : null
-}
-
-// A table with one row per project: its heading row and the rows under it, up to the first empty row
-export function projectTable(data: Grid, projectColumn: number): { header: string[]; rows: Cell[][] } | null {
-  const headerIndex = data.findIndex((row) => row.filter((cell) => typeof cell === 'string').length >= 3 && text(row[projectColumn]) !== '')
-  if (headerIndex < 0) return null
-  const rows: Cell[][] = []
-  for (let index = headerIndex + 1; index < data.length && !blank(data[index]); index++) rows.push(data[index])
-  return { header: data[headerIndex].map(text), rows }
-}
-
-export const cellText = text

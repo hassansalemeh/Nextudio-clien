@@ -1,246 +1,206 @@
-// Builds an INVENTED workbook and an invented demo export with the same shapes as the admin's real files, for the
-// import test. Every name and amount here is made up; the real files are never read by tests and never in the repo.
+// Writes an INVENTED export of the demo, of the same shape as the admin's (same sheet names and headings), for the
+// import test. Every name, code and amount here is made up: nothing comes from a real file.
 //
-// The workbook has the three account-sheet layouts the importer recognises (by their heading rows), a totals
-// sheet, a per-project table and a line list:
-//   A  company accounts:  Date | Description | Who | Project | Category | In | Out | Balance | Note
-//   B  project accounts:  Date | JV no. | Type | Description | Paid to / received from | Account | Code | In | Out | Balance | Note
-//   C  project accounts:  Date | Description | Type | Money in | Money out | Balance
+// The ledger is described once, as posting pairs, and the sheets that must agree with it (account balances,
+// suppliers, employees, partners, monthly totals) are written with the figures a correct load gives.
 
-const path = require('path')
 const fs = require('fs')
+const path = require('path')
 
-const d = (day) => new Date(`2024-${day}T00:00:00Z`)
-
-// Each account sheet is described by its opening balance and its lines; the running balance and totals row are
-// worked out here, the way the real sheets carry them.
-function sheetA(title, opening, lines) {
-  const rows = [[title], [], ['Date', 'Description', 'Who', 'Project', 'Category', 'In', 'Out', 'Balance', 'Note'], [null, 'Opening balance', null, null, null, null, null, opening, null]]
-  let balance = opening
-  for (const [day, description, who, project, category, moneyIn, moneyOut] of lines) {
-    balance = Math.round((balance + (moneyIn ?? 0) - (moneyOut ?? 0)) * 100) / 100
-    rows.push([d(day), description, who, project, category, moneyIn, moneyOut, balance, null])
-  }
-  const sum = (index) => Math.round(lines.reduce((total, line) => total + (line[index] ?? 0), 0) * 100) / 100
-  rows.push([], [null, 'Totals', null, null, null, sum(5), sum(6), balance, null])
-  return rows
+// account ids as the demo names them, with their invented codes
+const SAFE = { id: 'safe', code: '1000', name: 'Example safe' }
+const BANK = { id: 'bank', code: '1010', name: 'Example bank' }
+const VILLA = { id: 'villa', code: '1100', name: 'Example Villa' }
+const OFFICE = { id: 'office', code: '1110', name: 'Example Office' }
+const CODES = { held: '2100', transit: '1900', opening: '3900', partners: '3000', fromPartners: '3001', drawings: '3002', paidForClients: '4100', design: '4000', contracting: '4010', pm: '4020', misc: '5800', sub: '5300', bankCharges: '5200', salaries: '5000', rent: '5100' }
+const NAMES = {
+  2100: 'Client money held', 1900: 'Money in transit', 3900: 'Opening balances', 3000: 'Partners current accounts', 3001: 'From partners', 3002: "Partners' drawings", 4100: 'Costs paid for clients',
+  4000: 'Design fee', 4010: 'Contracting fee', 4020: 'Project management fee', 5800: 'Miscellaneous', 5300: 'Sub-consultants', 5200: 'Bank charges', 5000: 'Staff salaries', 5100: 'Rent',
+  1000: SAFE.name, 1010: BANK.name, 1100: VILLA.name, 1110: OFFICE.name,
 }
 
-function sheetB(title, lines) {
-  const rows = [[title], [], ['Date', 'JV no.', 'Type', 'Description', 'Paid to / received from', 'Account', 'Code', 'In', 'Out', 'Balance', 'Note']]
-  let balance = 0
-  lines.forEach(([day, type, description, who, moneyIn, moneyOut], index) => {
-    balance = Math.round((balance + (moneyIn ?? 0) - (moneyOut ?? 0)) * 100) / 100
-    rows.push([d(day), `JV-${String(index + 1).padStart(3, '0')}`, type, description, who, 'Example account', '10000001', moneyIn, moneyOut, balance, null])
-  })
-  const sum = (index) => Math.round(lines.reduce((total, line) => total + (line[index] ?? 0), 0) * 100) / 100
-  rows.push([], [null, null, null, 'Totals', null, null, null, sum(4), sum(5), balance, null], [], [null, null, null, 'Summary', null, null, null, null, null, null, null], [null, null, null, 'Money still held', null, null, null, null, null, balance, null])
-  return rows
-}
-
-function sheetC(title, lines) {
-  const rows = [[title], [], ['Date', 'Description', 'Type', 'Money in', 'Money out', 'Balance']]
-  let balance = 0
-  for (const [day, description, type, moneyIn, moneyOut] of lines) {
-    balance = Math.round((balance + (moneyIn ?? 0) - (moneyOut ?? 0)) * 100) / 100
-    rows.push([d(day), description, type, moneyIn, moneyOut, balance])
-  }
-  const sum = (index) => Math.round(lines.reduce((total, line) => total + (line[index] ?? 0), 0) * 100) / 100
-  rows.push([], [null, 'Totals', null, sum(3), sum(4), balance])
-  return rows
-}
-
-// The invented books. Worked out by hand:
-//   safe   1000 +500 -200 -300 -150 +400 -600 +250 -100 -50          =  750.00
-//   wallet   50 +300 -20 +2000 -700                                  = 1630.00
-//   bank      0 +900 -60.55                                          =  839.45
-//   villa (client money held)  300 +2000 +1000 -700 -450 -400 +50    = 1800.00
-//   office (client money held) +600 -250 -30                         =  320.00
-//   fees 500 + 900 (design) + 400 - 50 (from site money) = 1750.00; costs 200 + 150 + 600 + 20 + 60.55 = 1030.55
-function workbookSheets() {
-  return {
-    Totals: [
-      ['Example Studio, the year in totals'],
-      [],
-      ['Fees earned', 1750],
-      ['Design fees', 1400],
-      ['Costs', 1030.55],
-      ['Result before partners', 719.45],
-      ['Paid to partners', 100],
-      ['Money in company accounts', 3219.45],
-      ['Client money held', 2120],
-    ],
-    Projects: [
-      ['Projects'],
-      [],
-      ['Project', 'Client', 'Site money in', 'Site costs', 'Fees taken', 'Balance'],
-      ['Example Villa', 'Example Client One', 3300, 1150, 350, 1800],
-      ['Example Office', 'Example Client Two', 600, 280, 0, 320],
-      [],
-      ['Total', null, 3900, 1430, 350, 2120],
-    ],
-    'Example Safe': sheetA('Example Safe', 1000, [
-      ['01-05', 'Design fee, first part', 'Example Client One', 'Example Villa', 'Design fee', 500, null],
-      ['01-10', 'Office rent', 'Example Landlord', null, 'Rent', null, 200],
-      ['01-12', 'To the wallet', null, null, 'Safe to wallet', null, 300],
-      ['02-01', 'Site survey', 'Example Surveyor', 'Example Villa', 'Sub-consultants', null, 150],
-      ['02-10', 'Fee taken from the site money', null, 'Example Villa', 'Fee from site money', 400, null],
-      ['03-01', 'Salary', 'Example Architect', null, 'Salaries', null, 600],
-      ['03-05', 'Partners put money in', 'Example Partner', null, 'From partners', 250, null],
-      ['03-20', 'Drawings', 'Example Partner', null, "Partners' drawings", null, 100],
-      ['03-25', 'Fee given back to the site', null, 'Example Villa', 'Fee put back', null, 50],
-    ]),
-    'Example Wallet': sheetA('Example Wallet', 50, [
-      ['01-13', 'From the safe', null, null, 'Safe to wallet', 300, null],
-      ['01-20', 'Wallet charges', null, null, 'Bank charges', null, 20],
-      ['02-15', 'Client money for the site', 'Example Client One', 'Example Villa', 'Client site money', 2000, null],
-      ['02-20', 'Tiles paid for the site', 'Example Builder', 'Example Villa', 'Site cost paid', null, 700],
-    ]),
-    'Example Bank': sheetA('Example Bank', 0, [
-      ['03-10', 'Design fee', 'Example Client Two', 'Example Office', 'Design fee', 900, null],
-      ['03-15', 'Bank charges', null, null, 'Bank charges', null, 60.55],
-    ]),
-    'Villa site': sheetB('Example Villa, site account', [
-      ['01-01', 'Opening balance', 'Brought forward', null, 300, null],
-      ['02-15', 'Client payment', 'Paid into the wallet', 'Example Client One', 2000, null],
-      ['02-18', 'Client payment', 'Cash at the site', 'Example Client One', 1000, null],
-      ['02-20', 'Site cost', 'Tiles', 'Example Builder', null, 700],
-      ['02-25', 'Site cost', 'Labour', 'Example Builder', null, 450],
-      ['02-11', 'Fee', 'Fee taken', null, null, 400],
-      ['03-25', 'Fee put back', 'Fee given back', null, 50, null],
-    ]),
-    'Office site': sheetC('Example Office, site account', [
-      ['03-01', 'Client payment', 'Client payment', 600, null],
-      ['03-03', 'Paint', 'Site cost', null, 250],
-      ['03-04', 'Small items', null, null, 30],
-    ]),
-    'Site money in': [
-      ['Client money received for sites'],
-      [],
-      ['Date', 'Project', 'Amount'],
-      [d('02-15'), 'Example Villa', 2000],
-      [d('02-18'), 'Example Villa', 1000],
-      [d('03-01'), 'Example Office', 600],
-      [],
-      [null, 'Total', 3600],
-    ],
-    Notes: [['Nothing to import on this sheet']],
-  }
+// One posting pair: debit code, credit code, the account the line is on, and how the demo read the line
+// (in / out / tr; null = typed into the demo after the locked books, so not among the book lines)
+function ledgerPairs() {
+  const pair = (date, debit, credit, amount, account, read, description, more = {}) => ({ date, debit, credit, amount, account, read, description, project: '', who: '', type: '', opening: false, ...more })
+  return [
+    pair('2024-01-01', SAFE.code, CODES.opening, 500, SAFE, null, 'Opening balance', { opening: true }),
+    pair('2024-01-01', BANK.code, CODES.opening, 1000, BANK, null, 'Opening balance', { opening: true }),
+    pair('2024-01-01', VILLA.code, CODES.held, 200, VILLA, null, 'Opening balance', { opening: true, project: 'Example Villa' }),
+    pair('2024-01-10', BANK.code, CODES.design, 1500, BANK, 'in', 'Design fee, first part', { project: 'Example Office', who: 'Example Client Two', type: 'Design fee' }),
+    pair('2024-01-15', CODES.rent, BANK.code, 400, BANK, 'out', 'January rent', { who: 'Example Landlord', type: 'Rent' }),
+    pair('2024-01-31', CODES.salaries, BANK.code, 600, BANK, 'out', 'January salary', { who: 'Example Architect', type: 'Salary' }),
+    pair('2024-02-05', VILLA.code, CODES.held, 3000, VILLA, 'in', 'Site money from the client', { project: 'Example Villa', who: 'Example Client One', type: 'Client payment' }),
+    pair('2024-02-10', CODES.held, VILLA.code, 1000, VILLA, 'out', 'Concrete works', { project: 'Example Villa', who: 'Example Builder', type: 'Site cost' }),
+    pair('2024-02-12', CODES.held, VILLA.code, 250.55, VILLA, 'out', 'Blocks and sand', { project: 'Example Villa', who: 'Example Builder', type: 'Site cost' }),
+    // a move from the safe to the bank: one leg on each account, through the money in transit account
+    pair('2024-02-20', CODES.transit, SAFE.code, 300, SAFE, 'tr', 'Cash deposited', { type: 'Internal move' }),
+    pair('2024-02-20', BANK.code, CODES.transit, 300, BANK, 'tr', 'Cash deposited', { type: 'Internal move' }),
+    // a fee taken from site money: income on the company side, client money on the project side
+    pair('2024-03-01', BANK.code, CODES.contracting, 200, BANK, 'tr', 'Fee taken from site money', { project: 'Example Villa', type: 'Fee taken from site money' }),
+    pair('2024-03-01', CODES.held, VILLA.code, 200, VILLA, 'tr', 'Fee taken from site money', { project: 'Example Villa', type: 'Fee taken from site money' }),
+    pair('2024-03-10', CODES.drawings, SAFE.code, 100.01, SAFE, 'out', 'Partners draw', { type: 'Partners' }),
+    pair('2024-03-15', CODES.drawings, BANK.code, 80, BANK, 'out', 'Draw for Partner One', { type: 'Partners' }),
+    pair('2024-03-20', SAFE.code, CODES.fromPartners, 60, SAFE, 'in', 'Cash from Partner Two', { type: 'From partners' }),
+    pair('2024-04-01', CODES.misc, SAFE.code, 40, SAFE, 'out', 'Travel paid to Partner One', { type: 'Miscellaneous' }),
+    pair('2024-04-10', CODES.bankCharges, BANK.code, 12.5, BANK, 'out', 'Bank charges', { type: 'Bank fees' }),
+    pair('2024-04-12', CODES.paidForClients, BANK.code, 70, BANK, 'out', 'Permit paid for the client', { project: 'Example Office', type: 'Costs paid for a client' }),
+    pair('2024-04-20', BANK.code, CODES.paidForClients, 70, BANK, 'in', 'Permit paid back', { project: 'Example Office', who: 'Example Client Two', type: 'Expenses paid back' }),
+    pair('2024-05-05', CODES.sub, BANK.code, 150, BANK, 'out', 'Survey', { who: 'Example Surveyor', type: 'Sub-consultant' }),
+    pair('2024-05-20', BANK.code, CODES.pm, 500, BANK, 'in', 'Project management fee', { project: 'Example Shop', who: 'Example Client Three', type: 'Project management fee' }),
+    // typed into the demo after the locked books: a site cost and the fee charged on it
+    pair('2024-07-03', CODES.held, VILLA.code, 300, VILLA, null, 'Roof tiles', { project: 'Example Villa', who: 'Example Builder', type: 'Site cost', typed: 'out' }),
+    pair('2024-07-03', CODES.held, CODES.contracting, 30, VILLA, null, 'Fee on: Roof tiles', { project: 'Example Villa', type: 'Contracting fee (charged automatically)', typed: 'fee' }),
+  ]
 }
 
 function exportSheets() {
-  return {
-    Entries: [['Date', 'Description', 'Amount'], ['(none yet)']],
-    Receipts: [['Date', 'Received from', 'Amount'], ['(none yet)']],
-    Invoices: [['Date', 'Client', 'Total'], ['(none yet)']],
-    'Fee rates': [['Project', 'Fee rate (%)'], ['Example Villa', 12.5], ['Example Office', 0]],
-    'Fixed demo suppliers': [['Supplier', 'What for', 'Paid in year'], ['Example Surveyor', 'Surveying', 150], ['Example Builder', 'Building', 1150], ['Example Printer', 'Printing', 75]],
-    'Fixed demo employees': [['Employee', 'Paid', 'Payments', 'Last paid'], ['Example Architect', 600, 1, '1 Mar']],
-    'Fixed open invoices': [['ID', 'Client / project', 'Invoice', 'Still to collect'], [1, 'Example Client One / Example Villa', 'EX-INV-001', 1200], [2, 'Example Client Two / Example Office', 'EX-INV-002', 300.5]],
+  const pairs = ledgerPairs()
+  const ledger = []
+  for (const p of pairs) {
+    const shared = [p.account.id, p.project, p.who, p.type, p.description, p.opening ? 1 : null]
+    ledger.push([p.date, p.debit, NAMES[p.debit], p.amount, null, p.credit, NAMES[p.credit], ...shared])
+    ledger.push([p.date, p.credit, NAMES[p.credit], null, p.amount, p.debit, NAMES[p.debit], ...shared])
   }
-}
-
-// The mapping file the admin keeps beside the workbook, here for the invented one. ids: what the test seeded.
-function fixtureMapping(ids) {
+  ledger.sort((a, b) => a[0].localeCompare(b[0]))
+  const signed = (p) => (p.debit === p.account.code ? p.amount : -p.amount)
   return {
-    label: 'Example import 2024',
-    year: 2024,
-    opening_date: '2023-12-31',
-    equity_account: { code: '3900', name: 'Opening balance equity', kind: 'equity' },
-    accounts: [
-      { code: '4000', name: 'Design fees', kind: 'income', report_group: 'fees' },
-      { code: '4010', name: 'Contracting fees', kind: 'income', report_group: 'fees' },
-      { code: '5000', name: 'Salaries', kind: 'expense', report_group: 'staff' },
-      { code: '5100', name: 'Rent', kind: 'expense', report_group: 'office' },
-      { code: '5200', name: 'Bank charges', kind: 'expense', report_group: 'bank' },
-      { code: '5300', name: 'Sub-consultants', kind: 'expense', report_group: 'sub_consultants' },
-      { code: '3000', name: 'Partners', kind: 'partners' },
+    README: [['Invented export of the demo, for the import test.']],
+    'Money accounts': [
+      ['The company accounts.'],
+      ['id', 'name', 'code', 'opening Jan 1 2024', 'closing Jun 30 2024 (locked books)', 'balance today (demo)', 'statement sheet', 'note'],
+      [SAFE.id, SAFE.name, SAFE.code, 500, 119.99, 119.99, 'Safe', null],
+      [BANK.id, BANK.name, BANK.code, 1000, 2257.5, 2257.5, 'Bank', null],
     ],
-    categories: [
-      { name: 'Design fee', direction: 'in', account: '4000', needs_project: true },
-      { name: 'Rent', direction: 'out', account: '5100' },
-      { name: 'Site costs', direction: 'out', to_project_account: true },
+    'Project accounts': [
+      ['The project accounts.'],
+      ['id', 'name', 'code', 'client', 'opening Jan 1 2024', 'closing Jun 30 2024 (locked books)', 'balance today (demo)', 'contracting fee %', 'statement sheet'],
+      [VILLA.id, VILLA.name, VILLA.code, 'Example Client One', 200, 1749.45, 1449.45, 10, 'Villa'],
+      [OFFICE.id, OFFICE.name, OFFICE.code, 'Example Client Two', 0, 0, 0, null, 'Office'],
     ],
-    sheets: {
-      Totals: { check: true },
-      Projects: { check: true },
-      'Site money in': { check: true },
-      Notes: { ignore: true },
-      'Example Safe': { account: { code: '1000', name: 'Example safe', kind: 'money', money_type: 'cash' } },
-      'Example Wallet': { account: { code: '1020', name: 'Example wallet', kind: 'money', money_type: 'wallet' } },
-      'Example Bank': { account: { code: '1010', name: 'Example bank', kind: 'money', money_type: 'bank' } },
-      'Villa site': { project_id: ids.villa, account: { code: 'P-VILLA', name: 'Client money: Example Villa', kind: 'project' }, cash_account: { code: 'C-VILLA', name: 'Site cash: Example Villa', kind: 'money', money_type: 'cash' } },
-      'Office site': { project_id: ids.office, account: { code: 'P-OFFICE', name: 'Client money: Example Office', kind: 'project' }, cash_account: { code: 'C-OFFICE', name: 'Site cash: Example Office', kind: 'money', money_type: 'cash' } },
-    },
-    rules: {
-      'Design fee': { post: '4000', category: 'Design fee' },
-      Rent: { post: '5100', category: 'Rent' },
-      'Safe to wallet': { pair: 'between company accounts' },
-      'Sub-consultants': { post: '5300' },
-      'Fee from site money': { pair: 'site fee', fee: '4010' },
-      'Fee put back': { pair: 'site fee', fee: '4010' },
-      Salaries: { post: '5000' },
-      'From partners': { post: '3000' },
-      "Partners' drawings": { post: '3000' },
-      'Bank charges': { post: '5200' },
-      'Client site money': { pair: 'client money' },
-      'Site cost paid': { pair: 'site cost' },
-      'Client payment': { pair: 'client money', else: 'site' },
-      'Site cost': { pair: 'site cost', else: 'site', category: 'Site costs' },
-      Fee: { pair: 'site fee', fee: '4010' },
-      '(blank)': { site: true },
-    },
-    projects: { 'Example Villa': ids.villa, 'Example Office': ids.office },
-    who: {
-      'Example Surveyor': { supplier_id: ids.surveyor },
-      'Example Builder': { supplier_name: 'Example Builder' },
-      'Example Architect': { employee_id: ids.architect },
-      'Example Client One': { client_id: ids.clientOne },
-    },
-    export: {
-      fee_rates: { 'Example Villa': ids.villa, 'Example Office': ids.office },
-      suppliers: { 'Example Surveyor': ids.surveyor, 'Example Builder': 'create', 'Example Printer': 'skip' },
-      employees: { 'Example Architect': ids.architect },
-      open_invoices: { 'EX-INV-001': { client_id: ids.clientOne, project_id: ids.villa } },
-    },
-    checks: {
-      labelled: [
-        {
-          sheet: 'Totals',
-          label_column: 0,
-          amount_column: 1,
-          rows: {
-            'Fees earned': { figure: 'income' },
-            'Design fees': { accounts: ['4000'] },
-            Costs: { figure: 'costs' },
-            'Result before partners': { figure: 'result_before_partners' },
-            'Paid to partners': { figure: 'partners_paid' },
-            'Money in company accounts': { figure: 'money' },
-            'Client money held': { figure: 'site_money_held' },
-          },
-        },
-      ],
-      by_project: [{ sheet: 'Projects', project_column: 0, columns: { 'Site money in': 'site_in', 'Site costs': 'site_out', 'Fees taken': 'fees_from_site', Balance: 'held' }, projects: { Total: null } }],
-      line_lists: [{ sheet: 'Site money in', amount_column: 'Amount', from: { sheets: ['Villa site', 'Office site'], direction: 'in', labels: ['Client payment'] } }],
-    },
+    'Partner accounts': [
+      ['partner', 'code', 'lines', 'taken', 'put in', 'net taken'],
+      ['Partner One', '3010', 3, 170, 0, 170],
+      ['Partner Two', '3011', 2, 50.01, 60, -9.99],
+    ],
+    'Partner lines': [
+      ['partner', 'date', 'account id', 'project', 'type', 'description', 'amount (+ put in / - taken)'],
+      ['Partner One', '2024-03-10', SAFE.id, null, 'Partners', 'Partners draw (half each)', -50],
+      ['Partner Two', '2024-03-10', SAFE.id, null, 'Partners', 'Partners draw (half each)', -50.01],
+      ['Partner One', '2024-03-15', BANK.id, null, 'Partners', 'Draw for Partner One', -80],
+      ['Partner Two', '2024-03-20', SAFE.id, null, 'From partners', 'Cash from Partner Two', 60],
+      ['Partner One', '2024-04-01', SAFE.id, null, 'Miscellaneous', 'Travel paid to Partner One', -40],
+    ],
+    'Money-in types': [
+      ['type', 'account code'],
+      ['Design fee', CODES.design],
+      ['Contracting fee', CODES.contracting],
+      ['Project management fee', CODES.pm],
+      ['Expenses paid back by client', CODES.paidForClients],
+      ['From partners', CODES.fromPartners],
+      ['Client site money', 'site'],
+    ],
+    'Money-out categories': [
+      ['"site" = a site cost paid from a project account.'],
+      ['category', 'account code'],
+      ['Staff salaries', CODES.salaries],
+      ['Rent', CODES.rent],
+      ['Bank charges', CODES.bankCharges],
+      ['Design sub-consultants', CODES.sub],
+      ['Costs paid for a client', CODES.paidForClients],
+      ['Miscellaneous', CODES.misc],
+      ['Partners: drawings', CODES.drawings],
+    ],
+    'Ledger codes': [
+      ['key', 'code', 'name'],
+      ['c4192', CODES.held, NAMES[2100]],
+      ['c58', CODES.transit, NAMES[1900]],
+      ['c11', CODES.opening, NAMES[3900]],
+      ['c455', CODES.partners, NAMES[3000]],
+      ['c4671', CODES.paidForClients, NAMES[4100]],
+      ['des', CODES.design, NAMES[4000]],
+      ['con', CODES.contracting, NAMES[4010]],
+      ['pm', CODES.pm, NAMES[4020]],
+      ['misc', CODES.misc, NAMES[5800]],
+      ['sub', CODES.sub, NAMES[5300]],
+      ['bank', CODES.bankCharges, NAMES[5200]],
+      ['ptin', CODES.fromPartners, NAMES[3001]],
+    ],
+    'Projects and clients': [
+      ['project', 'client', 'source'],
+      ['Example Villa', 'Example Client One', 'fixed'],
+      ['Example Office', 'Example Client Two', 'fixed'],
+      ['Example Shop', 'Example Client Three', 'fixed'],
+    ],
+    'Company details': [
+      ['field', 'value'],
+      ['name', 'Example Studio'],
+      ['address line 1', '1 Example Street'],
+      ['address line 2', 'Example City'],
+      ['phone', '+000 0 000 000'],
+      ['mobile', '+000 00 000 000'],
+      ['website', 'www.example.test'],
+      ['VAT number', '000000-000'],
+      ['VAT rate %', 11],
+      ['footer', 'Thank you'],
+      ['bank details (invoice notes)', 'Example Bank, account 000'],
+    ],
+    'Suppliers 2026': [
+      ['The suppliers of the year.'],
+      ['code', 'name', 'service', 'projects', 'paid in 2026 books', 'paid since (demo entries)', 'site supplier', 'fixed list', 'email', 'id'],
+      ['S-001', 'Example Builder', 'Building', 'Example Villa', 1250.55, 300, 'yes', 'yes', 'builder@example.test', 1],
+      ['S-002', 'Example Landlord', 'Rent', null, 400, 0, 'no', 'yes', null, 2],
+      ['S-003', 'Example Surveyor', 'Surveying', null, 150, 0, 'no', 'yes', null, 3],
+    ],
+    'Employees 2026': [
+      ['Employees on fixed salaries.'],
+      ['code', 'name', 'paid in 2026', 'salary payments', 'last paid', 'paid since (demo entries)'],
+      ['E-001', 'Example Architect', 600, 1, '2024-01-31', 0],
+    ],
+    'Service providers': [['Recurring providers.'], ['name', 'service', 'category', 'monthly fee'], ['Example Cleaner', 'Cleaning', 'Miscellaneous', 50]],
+    '2026 book lines': [
+      ['Locked lines as the demo reads them. + = in, - = out.'],
+      ['key', 'account id', 'account', 'account code', 'date', 'kind', 'type', 'project', 'who', 'description', 'amount', 'mirror (shown in another account too)'],
+      ...pairs.filter((p) => p.read !== null).map((p, index) => [`${p.account.id}|${p.date}|${index}`, p.account.id, p.account.name, p.account.code, p.date, p.read, p.type, p.project || null, p.who || null, p.description, signed(p), 'no']),
+    ],
+    'DB entries': [
+      ['Typed into the demo.'],
+      ['doc id', 'version', 'updated at', 'account', 'amount', 'created', 'date', 'desc', 'id', 'kind', 'project', 'receipt', 'type', 'who'],
+      ...pairs.filter((p) => p.typed).map((p, index) => [`e${index}`, 1, p.date, p.account.id, p.amount, p.date, p.date, p.description, index + 1, p.typed, p.project, null, p.type, p.who || null]),
+    ],
+    'Monthly 2026': [
+      ["The company's own money in and out per month."],
+      ['month', 'money in', 'money out'],
+      ['2024-01', 1500, 1000],
+      ['2024-02', 0, 0],
+      ['2024-03', 260, 180.01],
+      ['2024-04', 70, 122.5],
+      ['2024-05', 500, 150],
+      ['2024-06', 0, 0],
+      ['2024-07', 30, 0],
+    ],
+    'General ledger': [
+      ['Every posting, one row per side.'],
+      ['date', 'account code', 'account name', 'debit', 'credit', 'counter code', 'counter name', 'account id', 'project', 'who', 'type', 'description', 'opening entry'],
+      ...ledger,
+    ],
   }
 }
 
 async function writeBook(serverDir, file, sheets) {
   const writeXlsxFile = require(path.join(serverDir, 'node_modules', 'write-excel-file', 'node')).default
-  const cell = (value) => (value === null || value === undefined ? null : value instanceof Date ? { value, type: Date, format: 'dd/mm/yyyy' } : typeof value === 'number' ? { value, type: Number } : { value: String(value), type: String })
+  const cell = (value) => (value === null || value === undefined || value === '' ? null : typeof value === 'number' ? { value, type: Number } : { value: String(value), type: String })
   const buffer = await (await writeXlsxFile(Object.entries(sheets).map(([sheet, data]) => ({ sheet, data: data.map((row) => row.map(cell)) })))).toBuffer()
   fs.writeFileSync(file, Buffer.from(buffer))
   return file
 }
 
-// change(workbook, exported): lets a test spoil the invented files before they are written
+// change(sheets): lets a test spoil the invented export before it is written
 async function makeBooksFixture(serverDir, dir, change = () => undefined) {
-  const workbook = workbookSheets()
-  const exported = exportSheets()
-  change(workbook, exported)
+  const sheets = exportSheets()
+  change(sheets)
   fs.mkdirSync(dir, { recursive: true })
-  return { workbook: await writeBook(serverDir, path.join(dir, 'invented-books.xlsx'), workbook), export: await writeBook(serverDir, path.join(dir, 'invented-export.xlsx'), exported) }
+  return writeBook(serverDir, path.join(dir, 'invented-export.xlsx'), sheets)
 }
 
-module.exports = { makeBooksFixture, fixtureMapping }
+module.exports = { makeBooksFixture, ledgerPairs }

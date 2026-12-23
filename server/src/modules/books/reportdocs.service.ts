@@ -146,7 +146,8 @@ async function balanceSheetDoc(organizationId: string, query: DocumentQuery): Pr
 type Scope = { kind: 'money'; companyOnly: boolean; projectId?: string | null } | { kind: 'project'; projectId: string | null }
 
 // What came into and went out of a set of accounts, per month, kind of entry and category. Each entry counts once,
-// by its net effect on the set, so money moving between two accounts of the set is neither in nor out. Live entries only.
+// by its net effect on the set, so money moving between two accounts of the set is neither in nor out. Money that
+// goes through the "money in transit" account is a transfer, whatever the line was called. Live entries only.
 export async function selectFlows(organizationId: string, range: { from: string | null; to: string | null }, scope: Scope) {
   const sign = Prisma.sql`l.debit - l.credit`
   const accountFilter =
@@ -154,7 +155,9 @@ export async function selectFlows(organizationId: string, range: { from: string 
       ? Prisma.sql`a.kind = 'money' ${scope.companyOnly ? Prisma.sql`AND a.project_id IS NULL` : Prisma.empty} ${scope.projectId ? Prisma.sql`AND a.project_id = ${BigInt(scope.projectId)}` : Prisma.empty}`
       : Prisma.sql`a.kind = 'money' AND a.project_id IS NOT NULL ${scope.projectId ? Prisma.sql`AND a.project_id = ${BigInt(scope.projectId)}` : Prisma.empty}`
   const rows = await prisma.$queryRaw<{ month: string; kind: string; category: string | null; money_in: Prisma.Decimal | null; money_out: Prisma.Decimal | null }[]>`
-    SELECT to_char(e.entry_date, 'YYYY-MM') AS month, e.kind, c.name AS category,
+    SELECT to_char(e.entry_date, 'YYYY-MM') AS month,
+           CASE WHEN EXISTS (SELECT 1 FROM books_entry_lines t JOIN books_accounts ta ON ta.id = t.account_id WHERE t.entry_id = e.id AND ta.kind = 'clearing') THEN 'transfer' ELSE e.kind END AS kind,
+           CASE WHEN EXISTS (SELECT 1 FROM books_entry_lines t JOIN books_accounts ta ON ta.id = t.account_id WHERE t.entry_id = e.id AND ta.kind = 'clearing') THEN NULL ELSE c.name END AS category,
            sum(x.net) FILTER (WHERE x.net > 0) AS money_in, -sum(x.net) FILTER (WHERE x.net < 0) AS money_out
     FROM (
       SELECT l.entry_id, sum(${sign}) AS net
