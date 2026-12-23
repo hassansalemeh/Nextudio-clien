@@ -43,6 +43,8 @@ model app_users {
   supplier_payments_supplier_payments_cancelled_byToapp_users             supplier_payments[]        @relation("supplier_payments_cancelled_byToapp_users")
   supplier_payments_supplier_payments_created_by_user_idToapp_users       supplier_payments[]        @relation("supplier_payments_created_by_user_idToapp_users")
   assistant_logs                                                          assistant_logs[]
+  assistant_conversations                                                 assistant_conversations[]
+  assistant_messages                                                      assistant_messages[]
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -592,6 +594,7 @@ model organizations {
   suppliers                    suppliers[]
   assistant_enabled            Boolean            @default(false)
   assistant_logs               assistant_logs[]
+  assistant_conversations      assistant_conversations[]
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
@@ -1146,4 +1149,33 @@ model assistant_logs {
   app_users         app_users     @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([organization_id, created_at], map: "assistant_logs_org_created_idx")
+}
+
+model assistant_conversations {
+  id                 BigInt               @id @default(autoincrement())
+  organization_id    BigInt
+  created_by_user_id BigInt
+  title              String
+  created_at         DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime             @default(now()) @db.Timestamptz(6)
+  deleted_at         DateTime?            @db.Timestamptz(6)
+  organizations      organizations        @relation(fields: [organization_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  app_users          app_users            @relation(fields: [created_by_user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  assistant_messages assistant_messages[]
+
+  @@index([organization_id, updated_at(sort: Desc)], map: "assistant_conversations_org_updated_idx")
+}
+
+model assistant_messages {
+  id                      BigInt                  @id @default(autoincrement())
+  conversation_id         BigInt
+  role                    String
+  content                 String
+  sources                 Json                    @default("[]")
+  user_id                 BigInt?
+  created_at              DateTime                @default(now()) @db.Timestamptz(6)
+  assistant_conversations assistant_conversations @relation(fields: [conversation_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  app_users               app_users?              @relation(fields: [user_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([conversation_id, id], map: "assistant_messages_conversation_idx")
 }
