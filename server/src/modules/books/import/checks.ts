@@ -61,19 +61,16 @@ export async function computeChecks(db: Db, organizationId: string, plan: Plan, 
   rows.push(listCheck('taken by each partner', true, data.partners.map((partner) => ({ name: partner.name, cents: partner.taken })), taken))
 
   if (data.monthly.length > 0) {
-    // the dashboard's rule: the company's own accounts, with transfers (and whatever goes through the money in
-    // transit account) and openings left out, plus the fees charged on site costs
+    // the dashboard's rule: real cash into and out of the company's own accounts, with transfers (and whatever
+    // goes through the money in transit account) and openings left out. A fee charged on a site cost is not
+    // money in until its cash is moved, and the history holds no such move of its own.
     const flows = await db.$queryRaw<{ month: string; money_in: Prisma.Decimal; money_out: Prisma.Decimal }[]>`
       SELECT to_char(e.entry_date, 'YYYY-MM') AS month, sum(l.debit) AS money_in, sum(l.credit) AS money_out
       FROM books_entry_lines l JOIN books_accounts a ON a.id = l.account_id JOIN books_entries e ON e.id = l.entry_id
       WHERE l.organization_id = ${org} AND a.kind = 'money' AND a.project_id IS NULL AND e.kind IN ('money_in', 'money_out', 'fee_from_site') AND ${live}
         AND NOT EXISTS (SELECT 1 FROM books_entry_lines t JOIN books_accounts ta ON ta.id = t.account_id WHERE t.entry_id = e.id AND ta.kind = 'clearing')
       GROUP BY 1`
-    const fees = await db.$queryRaw<{ month: string; fee: Prisma.Decimal }[]>`
-      SELECT to_char(e.entry_date, 'YYYY-MM') AS month, sum(CASE WHEN e.fee_amount IS NOT NULL THEN e.fee_amount WHEN e.kind = 'fee_adjust' THEN -e.amount ELSE 0 END) AS fee
-      FROM books_entries e WHERE e.organization_id = ${org} AND e.kind IN ('money_out', 'fee_adjust') AND ${live} GROUP BY 1`
     const monthIn = new Map(flows.map((row) => [row.month, cents(row.money_in)]))
-    for (const row of fees) monthIn.set(row.month, (monthIn.get(row.month) ?? 0) + cents(row.fee))
     const monthOut = new Map(flows.map((row) => [row.month, cents(row.money_out)]))
     rows.push(listCheck('money in per month (dashboard)', false, data.monthly.map((month) => ({ name: month.month, cents: month.in })), monthIn))
     rows.push(listCheck('money out per month (dashboard)', false, data.monthly.map((month) => ({ name: month.month, cents: month.out })), monthOut))

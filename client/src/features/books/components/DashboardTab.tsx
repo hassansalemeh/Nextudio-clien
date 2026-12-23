@@ -69,8 +69,9 @@ function DashboardTab({ data }: { data: BooksData }) {
               <div><dt>Money in</dt><dd>{money(d.money_in)}<span>Since the opening</span></dd></div>
               <div><dt>Money out</dt><dd>{money(d.money_out)}<span>Since the opening</span></dd></div>
               <div className={styles.kpiMain}><dt>Now</dt><dd className={negative(d.now)}>{money(d.now)}<span>On {d.to}</span></dd></div>
+              {scope === 'company' && <div><dt>Fees earned, not yet moved</dt><dd>{money(d.fees_not_moved)}<span>Still in project accounts</span></dd></div>}
             </dl>
-            {scope === 'company' && <p className="stat-note">Money in is what came into the company's own accounts, plus the fees charged on site costs. Transfers between accounts and earned fees moved are neither money in nor money out. Income and costs are just below.</p>}
+            {scope === 'company' && <p className="stat-note">Money in and money out are real cash into and out of the company's own accounts. A fee charged on a site cost counts as money in only when its cash is moved to a company account. Moves between the company's own accounts are neither. Income and costs are just below.</p>}
           </section>
 
           {d.client_money && (
@@ -84,6 +85,7 @@ function DashboardTab({ data }: { data: BooksData }) {
                   <tr><td>&minus; Moved to the company (fees, payments to the company)</td><td className="num">{money(d.client_money.moved_to_company)}</td></tr>
                   <tr><td>+ Put back</td><td className="num">{money(d.client_money.put_back)}</td></tr>
                   <tr className={styles.totalRow}><td><strong>= Today</strong></td><td className={'num ' + (negative(d.client_money.today) ?? '')}><strong>{money(d.client_money.today)}</strong></td></tr>
+                  {Number(d.fees_not_moved) !== 0 && <tr><td>Of which fees earned by the company, not yet moved</td><td className="num">{money(d.fees_not_moved)}</td></tr>}
                 </tbody>
               </table>
               <p className="stat-note">Client money is never added to the company's own money: it has its own figures here.</p>

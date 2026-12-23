@@ -160,16 +160,20 @@ type Scope = { kind: 'money'; companyOnly: boolean; projectId?: string | null } 
 // What came into and went out of a set of accounts, per month, kind of entry and category. Each entry counts once,
 // by its net effect on the set, so money moving between two accounts of the set is neither in nor out. Money that
 // goes through the "money in transit" account is a transfer, whatever the line was called. Live entries only.
+// entry_kind is the kind the entry was saved with, and with_project says that the entry also has a line on a
+// project's own money account (so the money moved between a project's account and the rest).
 export async function selectFlows(organizationId: string, range: { from: string | null; to: string | null }, scope: Scope) {
   const sign = Prisma.sql`l.debit - l.credit`
   const accountFilter =
     scope.kind === 'money'
       ? Prisma.sql`a.kind = 'money' ${scope.companyOnly ? Prisma.sql`AND a.project_id IS NULL` : Prisma.empty} ${scope.projectId ? Prisma.sql`AND a.project_id = ${BigInt(scope.projectId)}` : Prisma.empty}`
       : Prisma.sql`a.kind = 'money' AND a.project_id IS NOT NULL ${scope.projectId ? Prisma.sql`AND a.project_id = ${BigInt(scope.projectId)}` : Prisma.empty}`
-  const rows = await prisma.$queryRaw<{ month: string; kind: string; category: string | null; money_in: Prisma.Decimal | null; money_out: Prisma.Decimal | null }[]>`
+  const rows = await prisma.$queryRaw<{ month: string; kind: string; category: string | null; entry_kind: string; with_project: boolean; money_in: Prisma.Decimal | null; money_out: Prisma.Decimal | null }[]>`
     SELECT to_char(e.entry_date, 'YYYY-MM') AS month,
            CASE WHEN EXISTS (SELECT 1 FROM books_entry_lines t JOIN books_accounts ta ON ta.id = t.account_id WHERE t.entry_id = e.id AND ta.kind = 'clearing') THEN 'transfer' ELSE e.kind END AS kind,
            CASE WHEN EXISTS (SELECT 1 FROM books_entry_lines t JOIN books_accounts ta ON ta.id = t.account_id WHERE t.entry_id = e.id AND ta.kind = 'clearing') THEN NULL ELSE c.name END AS category,
+           e.kind AS entry_kind,
+           EXISTS (SELECT 1 FROM books_entry_lines p JOIN books_accounts pa ON pa.id = p.account_id WHERE p.entry_id = e.id AND pa.kind = 'money' AND pa.project_id IS NOT NULL) AS with_project,
            sum(x.net) FILTER (WHERE x.net > 0) AS money_in, -sum(x.net) FILTER (WHERE x.net < 0) AS money_out
     FROM (
       SELECT l.entry_id, sum(${sign}) AS net
@@ -182,9 +186,9 @@ export async function selectFlows(organizationId: string, range: { from: string 
     WHERE x.net <> 0 AND e.reversal_of_id IS NULL AND e.reversed_at IS NULL
       ${range.from ? Prisma.sql`AND e.entry_date >= ${dateInput(range.from)}` : Prisma.empty}
       ${range.to ? Prisma.sql`AND e.entry_date <= ${dateInput(range.to)}` : Prisma.empty}
-    GROUP BY 1, 2, 3
-    ORDER BY 1, 2, 3`
-  return rows.map((row) => ({ month: row.month, kind: row.kind, category: row.category, in: cents(row.money_in ?? 0), out: cents(row.money_out ?? 0) }))
+    GROUP BY 1, 2, 3, 4, 5
+    ORDER BY 1, 2, 3, 4, 5`
+  return rows.map((row) => ({ month: row.month, kind: row.kind, category: row.category, entry_kind: row.entry_kind, with_project: row.with_project, in: cents(row.money_in ?? 0), out: cents(row.money_out ?? 0) }))
 }
 
 export const FLOW_LABELS: Record<string, string> = { money_in: 'Money in', money_out: 'Money out', transfer: 'Transfers', fee_from_site: 'Fees taken from site money', fee_adjust: 'Fees charged and discounts', fee_move: 'Earned fees moved', correction: 'Correction entries', opening: 'Opening balances' }

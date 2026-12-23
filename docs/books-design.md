@@ -681,3 +681,22 @@ Addresses are unchanged; only the names shown changed. Two things did not fit th
 ### 20.5 Test
 
 `run-books-ui-test.cjs` now also checks: the sidebar (230px, sticky, full height, the way back and the name on top, the 17 sections in order); the page title; the colours on the light and the dark setting; cards without a border; the inverted main tile; that the two typefaces load and that the browser asked no other address than the app's; the two views of the Dashboard; the Estimates section; that Control's own font and colours are back once Books is closed; and, under 800px, the sidebar as a wrapping row with every section on the screen (799px is the row, 800px the sidebar).
+
+## 21. The dashboard counts real cash (23 Dec 2026)
+
+The admin's answer on fees: the fee is **calculated** automatically on each site cost, but its cash is moved to the company **by hand** at month end (a transfer to a company account), never automatically. So the dashboard and the profit and loss do not count a fee at the same moment.
+
+- **Dashboard, the company's money in and money out** are real cash into and out of the company's own accounts, as the demo's dashboard counts them:
+  - money in and money out entries on the company's accounts, and a fee taken from site money whose cash arrived;
+  - cash moved from a project's account into a company account ("Move earned fees", or a transfer): money in;
+  - a fee charged on a site cost is **not** money in. It becomes money in on the day its cash is moved.
+- **"Fees earned, not yet moved"** is shown apart: fees charged, less discounts, less earned fees moved. A tile on the company's dashboard (`fees_not_moved`), and a line under the client-money table of a project.
+- **Profit and loss is unchanged:** a fee is income when it is charged (rules summary, section 3).
+- **Nothing moves fee money by itself.** Only three actions do, each one a button pressed by an admin who chooses the accounts and the date: "Move earned fees" (`POST /api/books/fee-moves`), "Pay it" on an official fee invoice (`POST /api/books/fee-invoices/:id/pay`), and a fee taken from site money with its two cash accounts filled in (`POST /api/books/fee-from-site`). A site cost only posts the fee as income against the client money held; "Make it official" posts at most the discount. The import and the payment hook make no fee move. `run-books-fees-test.cjs` checks it.
+- The import's shown check "money in per month (dashboard)" follows the same rule.
+
+### 21.1 Decisions made without the admin
+
+69. **Cash put back into a project's account** (a transfer from a company account to a project's account) is neither money in nor money out, as in the demo, which counts only the way in. To be confirmed with the admin.
+70. **A plain transfer from a project's account to a company account** counts as money in like "Move earned fees", under the name "Moved from project accounts". It does not lower the fee due: only "Move earned fees" does.
+71. **Where the tile is:** after "Now" on the company's dashboard. The "Today" view is unchanged.

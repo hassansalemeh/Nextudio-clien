@@ -50,6 +50,7 @@ async function main() {
   const projects = (await a.get('/api/books/dashboard?scope=projects')).json
   const one = (await a.get(`/api/books/dashboard?scope=project&project_id=${villa.projectId}`)).json
   record("dashboard, company: 2200 now, without the client money; it has no client-money table", company.now === '2200.00' && company.client_money === null && company.accounts.every((row) => row.account_id !== site), JSON.stringify([company.now, company.client_money]))
+  record("dashboard, company: cash moved in from a project's account is money in (2,000 + 300); putting 100 back is not money out", company.money_in === '2300.00' && company.money_out === '0.00' && company.categories.find((c) => c.label === 'Moved from project accounts')?.in === '300.00', JSON.stringify([company.money_in, company.money_out, company.categories]))
   const cm = projects.client_money
   record('dashboard, projects: opening 0 + received 5000 - paid out 1200 - moved to the company 300 + put back 100 = 3600 today', cm.opening === '0.00' && cm.received === '5000.00' && cm.paid_out === '1200.00' && cm.moved_to_company === '300.00' && cm.put_back === '100.00' && cm.today === '3600.00' && projects.now === '3600.00', JSON.stringify(cm))
   const sum = (m) => Number(m.opening) + Number(m.received) - Number(m.paid_out) - Number(m.moved_to_company) + Number(m.put_back)

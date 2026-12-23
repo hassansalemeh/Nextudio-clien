@@ -110,12 +110,14 @@ export async function selectUninvoicedCharges(organizationId: string, projectId:
 }
 
 // What the project was charged, what was taken off as discounts, and what "Move earned fees" already moved to the
-// company (whole cents, live entries only). Fee due = charged - discounted - moved.
-export async function selectFeeTotals(organizationId: string, projectId: string, db: Db = prisma) {
+// company (whole cents, live entries only). Fee due = charged - discounted - moved. For one project, or (null) for
+// every project together.
+export async function selectFeeTotals(organizationId: string, projectId: string | null, db: Db = prisma) {
   const org = BigInt(organizationId)
-  const charged = await db.books_entries.aggregate({ where: { organization_id: org, project_id: BigInt(projectId), kind: { in: FEE_CHARGE_KINDS }, ...LIVE_ENTRY }, _sum: { fee_amount: true } })
-  const moved = await db.books_entries.aggregate({ where: { organization_id: org, project_id: BigInt(projectId), kind: 'fee_move', ...LIVE_ENTRY }, _sum: { amount: true } })
-  const discounts = await db.books_fee_invoices.aggregate({ where: { organization_id: org, project_id: BigInt(projectId), cancelled_at: null }, _sum: { discount_amount: true, charged_total: true } })
+  const project = projectId === null ? {} : { project_id: BigInt(projectId) }
+  const charged = await db.books_entries.aggregate({ where: { organization_id: org, ...project, kind: { in: FEE_CHARGE_KINDS }, ...LIVE_ENTRY }, _sum: { fee_amount: true } })
+  const moved = await db.books_entries.aggregate({ where: { organization_id: org, ...project, kind: 'fee_move', ...LIVE_ENTRY }, _sum: { amount: true } })
+  const discounts = await db.books_fee_invoices.aggregate({ where: { organization_id: org, ...project, cancelled_at: null }, _sum: { discount_amount: true, charged_total: true } })
   return { charged: cents(charged._sum.fee_amount ?? 0), moved: cents(moved._sum.amount ?? 0), discounted: cents(discounts._sum.discount_amount ?? 0), invoiced: cents(discounts._sum.charged_total ?? 0) }
 }
 

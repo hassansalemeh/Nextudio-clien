@@ -273,6 +273,8 @@ export type Dashboard = {
   money_in: string
   money_out: string
   now: string
+  // fees charged on site costs whose cash is still in the project accounts (all projects, or the one chosen)
+  fees_not_moved: string
   accounts: { account_id: string; code: string; name: string; opening: string; in: string; out: string; now: string }[]
   months: { month: string; in: string; out: string }[]
   month: string

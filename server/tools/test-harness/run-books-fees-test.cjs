@@ -125,6 +125,20 @@ async function main() {
   record('fee due = fees charged - discounts - earned fees moved (141.67 - 21.67 - 50 = 70)', partMove.status === 201 && partMove.json.kind === 'fee_move' && f.collected === '50.00' && f.outstanding === '70.00', `${partMove.status} ${f.outstanding}`)
   const moveToProject = await a.post('/api/books/fee-moves', { entry_date: today, project_id: p1.projectId, from_account_id: acc.safe, to_account_id: villa, amount: 5 })
   record("earned fees only move to one of the company's own accounts", moveToProject.status === 400)
+
+  // ---- the dashboard counts real cash: a fee is money in when it is moved, not when it is charged ----
+  // company accounts so far: +500 client money paid into the safe, -300 paint, -200 rent, +50 earned fees moved.
+  // Fees charged 141.67, less the 21.67 discount = 120 of income; 50 moved, 70 still in the project's account.
+  const dash = (await a.get('/api/books/dashboard')).json
+  record('dashboard, company: money in is cash only (500 + 50 moved = 550); the 120 of fees charged is not in it', dash.money_in === '550.00' && dash.money_out === '500.00', JSON.stringify([dash.money_in, dash.money_out]))
+  record('dashboard: earned fees moved to a company account are money in, under their own name', dash.categories.find((c) => c.label === 'Earned fees moved')?.in === '50.00' && !dash.categories.some((c) => /charged/i.test(c.label)), JSON.stringify(dash.categories))
+  record('dashboard: fees earned, not yet moved = 70, shown apart', dash.fees_not_moved === '70.00', dash.fees_not_moved)
+  record('the profit and loss still counts a fee as income when it is charged (120)', dash.glance.income === '120.00', dash.glance.income)
+  const dashVilla = (await a.get(`/api/books/dashboard?scope=project&project_id=${p1.projectId}`)).json
+  const dashOffice = (await a.get(`/api/books/dashboard?scope=project&project_id=${p2.projectId}`)).json
+  record("dashboard, one project: its own fees not yet moved (70), and the 50 moved to the company", dashVilla.fees_not_moved === '70.00' && dashVilla.client_money.moved_to_company === '50.00' && dashOffice.fees_not_moved === '0.00', JSON.stringify([dashVilla.fees_not_moved, dashVilla.client_money, dashOffice.fees_not_moved]))
+  const feeMoves = (await db.query("select count(*)::int as n from books_entries where organization_id = $1 and kind = 'fee_move' and reversal_of_id is null", [A.orgId])).rows[0].n
+  record('fee money never moves by itself: the only "Move earned fees" entries are the two made by hand above ("pay it", then reversed, and the move of 50)', feeMoves === 2, `${feeMoves}`)
   const tb = (await a.get('/api/books/reports/trial-balance')).json
   record('the trial balance still balances', tb.balanced === true)
 

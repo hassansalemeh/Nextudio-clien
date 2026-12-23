@@ -225,7 +225,8 @@ function exportSheets() {
       ['2024-04', 70, 122.5],
       ['2024-05', 500, 150],
       ['2024-06', 0, 0],
-      ['2024-07', 30, 0],
+      // the fee of 30 charged in July is income, but not money in: its cash is still in the project's account
+      ['2024-07', 0, 0],
     ],
     'General ledger': [
       ['Every posting, one row per side.'],

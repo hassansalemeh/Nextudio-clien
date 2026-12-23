@@ -5,6 +5,7 @@ import { HttpError } from '../../shared'
 import { fromCents, moneyText, roundCents } from './books.shared'
 import type { customerDetailsBody, payProviderBody, supplierDetailsBody } from './books.schemas'
 import { createMoneyOutWithinTransaction, loadEntry } from './entries.service'
+import * as feesRepository from './fees.repository'
 import { accountBalances, FLOW_LABELS, selectFlows } from './reportdocs.service'
 import * as reportsRepository from './reports.repository'
 import { profitAndLoss, toCollect } from './reports.service'
@@ -135,24 +136,28 @@ export async function payProvider(organizationId: string, input: z.infer<typeof 
 
 // ---- dashboard ----
 
-const NOT_IN_OR_OUT = new Set(['transfer', 'fee_move', 'opening', 'correction'])
+type Flow = Awaited<ReturnType<typeof selectFlows>>[number]
 
-// Fees charged on site costs per month (less discounts), as a money-in flow of the company
-async function selectFeesCharged(organizationId: string, from: string, to: string) {
-  const rows = await prisma.books_entries.findMany({
-    where: { organization_id: BigInt(organizationId), kind: { in: ['money_out', 'fee_adjust'] }, reversal_of_id: null, reversed_at: null, entry_date: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) } },
-    select: { entry_date: true, kind: true, amount: true, fee_amount: true },
-  })
-  const byMonth = new Map<string, number>()
-  for (const row of rows) {
-    // a fee_adjust without a fee amount is a discount: a negative fee
-    const fee = row.fee_amount !== null ? Math.round(Number(row.fee_amount) * 100) : row.kind === 'fee_adjust' ? -Math.round(Number(row.amount) * 100) : 0
-    if (fee === 0) continue
-    const month = row.entry_date.toISOString().slice(0, 7)
-    byMonth.set(month, (byMonth.get(month) ?? 0) + fee)
+// The company's money in and money out are real cash into and out of its own accounts (the admin's rule, as the
+// demo's dashboard counts them):
+// - money in and money out entries on the company's accounts, and a fee taken from site money whose cash arrived;
+// - cash moved from a project's account into a company account ("Move earned fees", or a transfer): money in. The
+//   other way round (put back into a project's account) is neither, as in the demo;
+// - moves between the company's own accounts, money in transit, openings and correction entries: neither.
+// A fee charged on a site cost is income at once (profit and loss) but not money in: its cash stays in the project's
+// account until someone moves it. It is shown apart, as "fees earned, not yet moved".
+const MOVES = new Set(['transfer', 'fee_move'])
+const NEVER_IN_OR_OUT = new Set(['opening', 'correction'])
+function companyCash(flow: Flow): Flow | null {
+  if (NEVER_IN_OR_OUT.has(flow.entry_kind)) return null
+  if (MOVES.has(flow.entry_kind)) {
+    if (!flow.with_project || flow.in === 0) return null
+    return { ...flow, kind: flow.entry_kind === 'fee_move' ? 'fee_move' : 'from_project', category: null, out: 0 }
   }
-  return [...byMonth.entries()].map(([month, fee]) => ({ month, kind: 'fee_charged', category: 'Fees charged on site costs', in: Math.max(fee, 0), out: Math.max(-fee, 0) }))
+  // any other line that went through the money in transit account is a move too
+  return flow.kind === 'transfer' ? null : flow
 }
+const DASHBOARD_LABELS: Record<string, string> = { ...FLOW_LABELS, from_project: 'Moved from project accounts' }
 
 export type DashboardQuery = { year: number | null; scope: 'company' | 'projects' | 'project'; project_id: string | null; month: string | null }
 
@@ -168,10 +173,10 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
   const inScope = (row: { kind: string; project_id: string | null }) => row.kind === 'money' && (query.scope === 'company' ? row.project_id === null : row.project_id !== null && (projectId === null || row.project_id === projectId))
   const balances = (await accountBalances(organizationId, { from, to })).filter(inScope)
   const everyFlow = await selectFlows(organizationId, { from, to }, query.scope === 'company' ? { kind: 'money', companyOnly: true } : { kind: 'project', projectId })
-  // The company's money in is what came into its own accounts plus the fees charged on site costs (income when
-  // charged, even while the cash is still in the project's account); transfers, earned fees moved and openings
-  // are neither money in nor money out. A project's own account shows everything that moved through it.
-  const flows = query.scope === 'company' ? [...everyFlow.filter((flow) => !NOT_IN_OR_OUT.has(flow.kind)), ...(await selectFeesCharged(organizationId, from, to))] : everyFlow
+  // A project's own account shows everything that moved through it; the company's shows real cash only.
+  const flows = query.scope === 'company' ? everyFlow.map(companyCash).filter((flow): flow is Flow => flow !== null) : everyFlow
+  // fees charged on site costs (less discounts) whose cash is still in the project's account, today
+  const fees = await feesRepository.selectFeeTotals(organizationId, projectId)
   const months = Array.from({ length: 12 }, (_, index) => {
     const month = `${year}-${String(index + 1).padStart(2, '0')}`
     const mine = flows.filter((flow) => flow.month === month)
@@ -180,7 +185,7 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
   const month = query.month ?? to.slice(0, 7)
   const byCategory = new Map<string, { in: number; out: number }>()
   for (const flow of flows.filter((row) => row.month === month)) {
-    const label = flow.category ?? FLOW_LABELS[flow.kind] ?? flow.kind
+    const label = flow.category ?? DASHBOARD_LABELS[flow.kind] ?? flow.kind
     const sum = byCategory.get(label) ?? { in: 0, out: 0 }
     byCategory.set(label, { in: sum.in + flow.in, out: sum.out + flow.out })
   }
@@ -212,6 +217,7 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
     money_in: fromCents(sumOf(flows.map((flow) => flow.in))),
     money_out: fromCents(sumOf(flows.map((flow) => flow.out))),
     now: fromCents(sumOf(balances.map((row) => row.closing))),
+    fees_not_moved: fromCents(fees.charged - fees.discounted - fees.moved),
     accounts: balances.filter((row) => row.opening !== 0 || row.in !== 0 || row.out !== 0).map((row) => ({ account_id: row.id, code: row.code, name: row.name, opening: fromCents(row.opening), in: fromCents(row.in), out: fromCents(row.out), now: fromCents(row.closing) })),
     client_money: clientMoney,
     months,

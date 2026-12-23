@@ -344,6 +344,8 @@ async function main() {
     await step('the dashboard shows the year, the months and one month by category', async () => {
       await page.goto(`${h.baseUrl}/books/dashboard`)
       await page.waitForSelector('text=at a glance')
+      // fees charged on site costs whose cash is still in the project accounts have their own tile
+      await page.waitForSelector('dt:has-text("Fees earned, not yet moved")')
       await page.waitForSelector('td:has-text("January")')
       await page.waitForSelector('h2:has-text("by category")')
       await page.locator('label', { hasText: 'Show' }).locator('select').selectOption('projects')
