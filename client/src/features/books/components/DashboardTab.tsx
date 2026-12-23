@@ -33,6 +33,7 @@ function DashboardTab({ data }: { data: BooksData }) {
   const path = `/dashboard${query({ scope, project_id: scope === 'project' ? projectId : null, year, month })}`
   const board = useLoadData(() => (waiting ? Promise.resolve(null) : booksGet<Dashboard>(path, 'Could not load the dashboard.')), [path, waiting], 'Could not load the dashboard.')
   const d = board.data
+  const own = d?.bridge ?? null
   const years = Array.from({ length: 4 }, (_, index) => String(Number(today.slice(0, 4)) - index))
   const negative = (value: string) => (isNegative(value) ? 'negative' : undefined)
   const monthMax = d ? Math.max(...d.months.flatMap((m) => [Number(m.in), Number(m.out)]), 0) : 0
@@ -65,10 +66,11 @@ function DashboardTab({ data }: { data: BooksData }) {
           <section className={styles.kpiSection}>
             <h2>{scope === 'company' ? "The company's money" : scope === 'projects' ? 'Client money held for all projects' : 'Client money held for this project'}, {d.from} to {d.to}</h2>
             <dl className="dashboard-metrics">
-              <div><dt>Opening</dt><dd className={negative(d.opening)}>{money(d.opening)}<span>On {d.from}</span></dd></div>
+              {/* the company's tiles show its own money, so that opening + in - out is "Now"; clients' money in its accounts is in the card below */}
+              <div><dt>Opening</dt><dd data-kpi="opening" className={negative(own ? own.own_opening : d.opening)}>{money(own ? own.own_opening : d.opening)}<span>{own ? `The company's own money on ${d.from}` : `On ${d.from}`}</span></dd></div>
               <div><dt>Money in</dt><dd>{money(d.money_in)}<span>Since the opening</span></dd></div>
               <div><dt>Money out</dt><dd>{money(d.money_out)}<span>Since the opening</span></dd></div>
-              <div className={styles.kpiMain}><dt>Now</dt><dd className={negative(d.now)}>{money(d.now)}<span>{d.bridge && Number(d.bridge.clients_money) !== 0 ? `In the accounts on ${d.to}. The company's own: ${money(d.bridge.own_now)}` : `On ${d.to}`}</span></dd></div>
+              <div className={styles.kpiMain}><dt>Now</dt><dd data-kpi="now" className={negative(own ? own.own_now : d.now)}>{money(own ? own.own_now : d.now)}<span>{own ? (Number(own.clients_money) !== 0 ? `The company's own money on ${d.to}. In its accounts: ${money(own.now)}, with clients' money` : `The company's own money on ${d.to}`) : `On ${d.to}`}</span></dd></div>
               {scope === 'company' && <div><dt>Fees earned, not yet moved</dt><dd>{money(d.fees_not_moved)}<span>Still in project accounts</span></dd></div>}
             </dl>
             {scope === 'company' && <p className="stat-note">Money in and money out are real cash into and out of the company's own accounts. A fee charged on a site cost counts as money in only when its cash is moved to a company account. Moves between the company's own accounts are neither. Income and costs are just below.</p>}

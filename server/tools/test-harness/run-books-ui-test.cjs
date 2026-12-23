@@ -359,6 +359,10 @@ async function main() {
       await page.waitForSelector('[data-bridge] td:has-text("In the company\'s accounts now")')
       const bridge = await page.locator('[data-bridge]').innerText()
       if (!bridge.includes('+ Money in') || !bridge.includes("The company's own money on") || !bridge.includes("Clients' money in the company's accounts")) throw new Error(`the dashboard table reads: ${bridge.slice(0, 300)}`)
+      // the "Now" tile is the company's own money, the same figure as the table's
+      const nowTile = (await page.locator('[data-kpi="now"]').innerText()).split('\n')[0].trim()
+      const ownRow = await page.locator('[data-bridge] tr', { hasText: "= The company's own money on" }).innerText()
+      if (!nowTile || !ownRow.includes(nowTile)) throw new Error(`the "Now" tile shows ${nowTile}, the table says: ${ownRow}`)
       await page.waitForSelector('td:has-text("January")')
       await page.waitForSelector('h2:has-text("by category")')
       await page.locator('label', { hasText: 'Show' }).locator('select').selectOption('projects')
