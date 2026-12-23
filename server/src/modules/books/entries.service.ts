@@ -16,8 +16,9 @@ import type { PostingLine } from './posting'
 // Turns what the admin typed on a Books screen (money in, money out, a transfer, a fee taken from site money) into
 // one balanced entry. postEntry() is what actually writes it.
 
-type MoneyIn = z.infer<typeof moneyInBody>
-type MoneyOut = z.infer<typeof moneyOutBody>
+// partner_account_id is optional for the callers inside Books (salaries, vouchers, statement lines)
+type MoneyIn = Omit<z.infer<typeof moneyInBody>, 'partner_account_id'> & { partner_account_id?: string | null }
+type MoneyOut = Omit<z.infer<typeof moneyOutBody>, 'partner_account_id'> & { partner_account_id?: string | null }
 type Transfer = z.infer<typeof transferBody>
 type FeeFromSite = z.infer<typeof feeFromSiteBody>
 
@@ -34,6 +35,14 @@ async function category(tx: Prisma.TransactionClient, organizationId: string, id
   if (!row.is_active) throw new HttpError(400, `The category "${row.name}" is switched off`)
   if (row.direction !== direction) throw new HttpError(400, `"${row.name}" is a money-${row.direction} category`)
   return row
+}
+
+// A partners category posts to the partner chosen: each partner has their own account in the chart
+async function partnerAccount(tx: Prisma.TransactionClient, organizationId: string, cat: { name: string; account: { kind: string } | null }, partnerAccountId: string) {
+  if (cat.account?.kind !== 'partners') throw new HttpError(400, `"${cat.name}" is not a partners category, so no partner can be chosen`)
+  const account = await accountsRepository.selectAccountRow(organizationId, partnerAccountId, tx)
+  if (!account || account.kind !== 'partners') throw new HttpError(400, 'That partner does not exist')
+  return account
 }
 
 async function checkWho(tx: Prisma.TransactionClient, organizationId: string, ids: { client_id?: string | null; supplier_id?: string | null; employee_id?: string | null; invoice_id?: string | null }) {
@@ -92,7 +101,8 @@ export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClien
     if (cents(amountValue) > cents(open.remaining)) throw new HttpError(400, `This is more than is still to collect on that invoice (${open.remaining})`)
   }
 
-  const otherSide = cat.to_project_account ? await ensureProjectAccount(tx, organizationId, input.project_id!) : cat.account_id!.toString()
+  const partner = input.partner_account_id ? await partnerAccount(tx, organizationId, cat, input.partner_account_id) : null
+  const otherSide = partner ? partner.id.toString() : cat.to_project_account ? await ensureProjectAccount(tx, organizationId, input.project_id!) : cat.account_id!.toString()
   const payment_id = reusePaymentId
     ? reusePaymentId
     : cat.records_payment
@@ -120,7 +130,7 @@ export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClien
       client_id: input.client_id ?? (project && cat.needs_project ? project.client_id.toString() : null),
       supplier_id: input.supplier_id,
       employee_id: input.employee_id,
-      counterparty_name: input.counterparty_name,
+      counterparty_name: input.counterparty_name ?? partner?.name ?? null,
       invoice_id: input.invoice_id,
       open_item_id: input.open_item_id,
       payment_id,
@@ -150,7 +160,8 @@ export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClie
   await checkWho(tx, organizationId, input)
   const project = input.project_id ? await projectOf(tx, organizationId, input.project_id) : null
   const amountValue = roundMoney(input.amount)
-  const otherSide = cat.to_project_account ? await ensureProjectAccount(tx, organizationId, input.project_id!) : cat.account_id!.toString()
+  const partner = input.partner_account_id ? await partnerAccount(tx, organizationId, cat, input.partner_account_id) : null
+  const otherSide = partner ? partner.id.toString() : cat.to_project_account ? await ensureProjectAccount(tx, organizationId, input.project_id!) : cat.account_id!.toString()
   const lines: PostingLine[] = [
     { account_id: otherSide, debit: amountValue, project_id: input.project_id },
     { account_id: place.id.toString(), credit: amountValue },
@@ -181,7 +192,7 @@ export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClie
       client_id: input.client_id,
       supplier_id: input.supplier_id,
       employee_id: input.employee_id,
-      counterparty_name: input.counterparty_name,
+      counterparty_name: input.counterparty_name ?? partner?.name ?? null,
       fee_percent: cat.to_project_account ? rate : null,
       fee_amount: cat.to_project_account ? feeAmount : null,
       external_ref: input.external_ref,

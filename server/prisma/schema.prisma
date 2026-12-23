@@ -1413,6 +1413,16 @@ model books_fee_invoice_entries {
   @@index([fee_invoice_id], map: "books_fee_invoice_entries_invoice_idx")
 }
 
+model books_supplier_details {
+  supplier_id         BigInt   @id
+  organization_id     BigInt
+  code                String?
+  email               String?
+  is_monthly_provider Boolean  @default(false)
+  monthly_amount      Decimal? @db.Decimal(14, 2)
+  category_id         BigInt?
+}
+
 model books_corrections {
   id                   BigInt        @id @default(autoincrement())
   organization_id      BigInt

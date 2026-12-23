@@ -28,6 +28,7 @@ type Values = {
   counterparty_name: string | null
   invoice_id: string | null
   open_item_id: string | null
+  partner_account_id: string | null
 }
 
 const CORRECTABLE = ['entry_date', 'category_id', 'amount', 'project_id', 'description', 'client_id', 'supplier_id', 'employee_id', 'counterparty_name'] as const
@@ -61,6 +62,8 @@ function valuesOf(entry: Loaded): Values {
     counterparty_name: entry.counterparty_name,
     invoice_id: id(entry.invoice_id),
     open_item_id: id(entry.open_item_id),
+    // a line posted to one partner's account stays with that partner
+    partner_account_id: entry.lines.find((line) => line.account.kind === 'partners')?.account_id.toString() ?? null,
   }
 }
 

@@ -1,0 +1,62 @@
+import type { Express } from 'express'
+import { allow, organizationIdOf } from '../../middleware/auth'
+import { validate } from '../../middleware/validate'
+import { Role } from '../../shared'
+import { sendBooksError } from './books.errors'
+import { booksEnabled } from './books.gate'
+import { dashboardQuery, documentParams, documentQuery, idParams, payProviderBody, rangeQuery, supplierDetailsBody } from './books.schemas'
+import { dashboard, type DashboardQuery, listPartners, payProvider, saveSupplierDetails } from './people.service'
+import { type DocumentName, type DocumentQuery, reportDocument, reportPdf } from './reportdocs.service'
+
+// Printable report documents (as rows, or as a PDF of the same rows), partners, supplier details, monthly
+// service providers and the dashboard. Admin only, like the rest of Books.
+export function registerBooksPeopleRoutes(app: Express) {
+  app.get('/api/books/documents/:name', allow(Role.Admin), booksEnabled, validate({ params: documentParams, query: documentQuery }), async (req, res) => {
+    try {
+      const { format, ...query } = req.query as unknown as DocumentQuery & { format: 'json' | 'pdf' }
+      const name = req.params.name as DocumentName
+      if (format !== 'pdf') {
+        res.json(await reportDocument(organizationIdOf(req), name, query))
+        return
+      }
+      const { pdf, fileName } = await reportPdf(organizationIdOf(req), name, query)
+      res.setHeader('Content-Type', 'application/pdf')
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`)
+      res.send(pdf)
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to make the report')
+    }
+  })
+
+  app.get('/api/books/partners', allow(Role.Admin), booksEnabled, validate({ query: rangeQuery }), async (req, res) => {
+    try {
+      res.json(await listPartners(organizationIdOf(req), req.query as unknown as { from: string | null; to: string | null }))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the partners')
+    }
+  })
+
+  app.put('/api/books/suppliers/:id/details', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: supplierDetailsBody }), async (req, res) => {
+    try {
+      res.json(await saveSupplierDetails(organizationIdOf(req), req.params.id, req.body))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to save the supplier')
+    }
+  })
+
+  app.post('/api/books/pay-provider', allow(Role.Admin), booksEnabled, validate({ body: payProviderBody }), async (req, res) => {
+    try {
+      res.status(201).json(await payProvider(organizationIdOf(req), req.body, req.user!.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to record the payment')
+    }
+  })
+
+  app.get('/api/books/dashboard', allow(Role.Admin), booksEnabled, validate({ query: dashboardQuery }), async (req, res) => {
+    try {
+      res.json(await dashboard(organizationIdOf(req), req.query as unknown as DashboardQuery))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the dashboard')
+    }
+  })
+}

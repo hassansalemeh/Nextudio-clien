@@ -399,6 +399,23 @@ create table books_fee_invoice_entries (
 create index books_fee_invoice_entries_invoice_idx on books_fee_invoice_entries(fee_invoice_id);
 alter table books_fee_invoice_entries enable row level security;
 
+-- ---- what Books knows about a supplier, beside the shared suppliers table (which Site Accounts also uses) ----
+create table books_supplier_details (
+    supplier_id         bigint primary key,
+    organization_id     bigint not null references organizations(id) on delete restrict,
+    -- the supplier's class in the chart of accounts
+    code                text,
+    email               text,
+    -- a recurring provider paid every month (kept out of salaries)
+    is_monthly_provider boolean not null default false,
+    monthly_amount      numeric(14,2) check (monthly_amount >= 0),
+    -- the money-out category its monthly payment posts to
+    category_id         bigint,
+    constraint books_supplier_details_supplier_same_org foreign key (organization_id, supplier_id) references suppliers(organization_id, id) on delete cascade,
+    constraint books_supplier_details_category_same_org foreign key (organization_id, category_id) references books_categories(organization_id, id) on delete restrict
+);
+alter table books_supplier_details enable row level security;
+
 -- ---- corrections: the original entry is reversed, never overwritten, and a replacement is posted ----
 create table books_corrections (
     id                   bigint generated always as identity primary key,

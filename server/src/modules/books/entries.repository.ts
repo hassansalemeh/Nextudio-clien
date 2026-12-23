@@ -85,7 +85,19 @@ function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
   }
 }
 
-export type EntryFilters = { from: string | null; to: string | null; account_id: string | null; project_id: string | null; kind: string | null; limit: number }
+export type EntryFilters = {
+  from: string | null
+  to: string | null
+  account_id: string | null
+  project_id: string | null
+  kind: string | null
+  category_id?: string | null
+  supplier_id?: string | null
+  employee_id?: string | null
+  scope?: 'company' | null
+  q?: string | null
+  limit: number
+}
 
 export async function selectEntries(organizationId: string, filters: EntryFilters) {
   // A corrected line shows once, as its corrected version: the line first entered, the reversal that cancelled it,
@@ -98,6 +110,14 @@ export async function selectEntries(organizationId: string, filters: EntryFilter
   if (filters.project_id) where.project_id = BigInt(filters.project_id)
   if (filters.kind) where.kind = filters.kind
   if (filters.account_id) where.lines = { some: { account_id: BigInt(filters.account_id) } }
+  else if (filters.scope === 'company') where.lines = { some: { account: { kind: 'money', project_id: null } } }
+  if (filters.category_id) where.category_id = BigInt(filters.category_id)
+  if (filters.supplier_id) where.supplier_id = BigInt(filters.supplier_id)
+  if (filters.employee_id) where.employee_id = BigInt(filters.employee_id)
+  if (filters.q) {
+    const contains = { contains: filters.q, mode: 'insensitive' as const }
+    where.OR = [{ description: contains }, { counterparty_name: contains }, { external_ref: contains }]
+  }
   const rows = await prisma.books_entries.findMany({ where, include: ENTRY_INCLUDE, orderBy: [{ entry_date: 'desc' }, { id: 'desc' }], take: filters.limit })
   const names = await namesFor(organizationId, rows)
   return rows.map((row) => mapEntry(row, names))

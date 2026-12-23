@@ -52,6 +52,8 @@ export const moneyInBody = z.object({
   entry_date: isoDate('Date'),
   money_account_id: idString('Account'),
   category_id: idString('Category'),
+  // a partners category: which partner's account it goes to (each partner has their own)
+  partner_account_id: optionalIdString('Partner'),
   amount: amount(),
   project_id: optionalIdString('Project'),
   invoice_id: optionalIdString('Invoice'),
@@ -65,6 +67,7 @@ export const moneyOutBody = z.object({
   entry_date: isoDate('Date'),
   money_account_id: idString('Account'),
   category_id: idString('Category'),
+  partner_account_id: optionalIdString('Partner'),
   amount: amount(),
   project_id: optionalIdString('Project'),
   description: text('Description', { max: 500 }),
@@ -111,6 +114,12 @@ export const entriesQuery = z.object({
   account_id: optionalIdString('Account'),
   project_id: optionalIdString('Project'),
   kind: z.enum(ENTRY_KINDS).nullable().optional().default(null),
+  category_id: optionalIdString('Type'),
+  supplier_id: optionalIdString('Supplier'),
+  employee_id: optionalIdString('Employee'),
+  // company: only lines that touch one of the company's own money accounts (not a site cash box)
+  scope: z.enum(['company']).nullable().optional().default(null),
+  q: z.string().trim().max(100).nullable().optional().transform((value) => value || null),
   limit: z.coerce.number().int().min(1).max(5000).optional().default(1000),
 })
 
@@ -270,4 +279,43 @@ export const paySalaryBody = z.object({
   amount: amount().nullable().optional().default(null),
   category_id: optionalIdString('Category'),
   confirm_again: z.boolean().optional().default(false),
+})
+
+// ---- report documents, partners, supplier details, monthly providers, dashboard ----
+export const DOCUMENT_NAMES = ['trial-balance', 'profit-and-loss', 'balance-sheet', 'cash-flow', 'account-balances', 'general-ledger', 'account-statement', 'partners', 'supplier-statement', 'employee-statement'] as const
+export const documentParams = z.object({ name: z.enum(DOCUMENT_NAMES, { error: 'There is no such report' }) })
+export const documentQuery = z.object({
+  from: optionalIsoDate('From'),
+  to: optionalIsoDate('To'),
+  as_of: optionalIsoDate('As of'),
+  account_id: optionalIdString('Account'),
+  supplier_id: optionalIdString('Supplier'),
+  employee_id: optionalIdString('Employee'),
+  project_id: optionalIdString('Project'),
+  format: z.enum(['json', 'pdf']).optional().default('json'),
+})
+
+export const supplierDetailsBody = z.object({
+  code: optionalText('Code', { max: 40 }),
+  email: z.union([z.literal(''), z.email('Enter a valid email').max(200)]).nullable().optional().transform((value) => value || null),
+  is_monthly_provider: z.boolean().optional().default(false),
+  monthly_amount: z.number().finite().min(0).nullable().optional().default(null),
+  category_id: optionalIdString('Category'),
+})
+
+export const payProviderBody = z.object({
+  supplier_id: idString('Supplier'),
+  month: monthText,
+  entry_date: isoDate('Date'),
+  money_account_id: idString('Account'),
+  amount: amount().nullable().optional().default(null),
+  category_id: optionalIdString('Category'),
+  confirm_again: z.boolean().optional().default(false),
+})
+
+export const dashboardQuery = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).nullable().optional().default(null),
+  scope: z.enum(['company', 'projects', 'project']).optional().default('company'),
+  project_id: optionalIdString('Project'),
+  month: monthText.nullable().optional().default(null),
 })

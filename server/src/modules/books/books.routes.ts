@@ -33,6 +33,7 @@ import {
   reverse,
 } from './entries.service'
 import { registerBooksFeeRoutes } from './fees.routes'
+import { registerBooksPeopleRoutes } from './people.routes'
 import { loadLocks, lockMonth, moveLockedThrough, unlockMonth } from './locks.service'
 import { registerBooksReportRoutes } from './reports.routes'
 import { registerBooksStatementRoutes } from './statements.routes'
@@ -41,6 +42,7 @@ import { registerBooksVoucherRoutes } from './vouchers.routes'
 // Books: admin only, and only for a company that has it switched on (organizations.books_enabled).
 export function registerBooksRoutes(app: Express) {
   registerBooksFeeRoutes(app)
+  registerBooksPeopleRoutes(app)
   registerBooksVoucherRoutes(app)
   registerBooksStatementRoutes(app)
   registerBooksReportRoutes(app)

@@ -6,6 +6,7 @@ import { balanceCents, DEBIT_KINDS, fromCents } from './books.shared'
 import type { openItemBody, paySalaryBody, supplierBody } from './books.schemas'
 import * as entriesRepository from './entries.repository'
 import { createMoneyOutWithinTransaction, loadEntry } from './entries.service'
+import { providerPaidMonths, selectSupplierDetails } from './people.service'
 import * as reportsRepository from './reports.repository'
 
 type Range = { from: string | null; to: string | null }
@@ -211,9 +212,14 @@ export async function cancelOpenItem(organizationId: string, id: string, userId:
 
 export async function listSuppliers(organizationId: string, range: Range) {
   const totals = await reportsRepository.selectPaidTotals(organizationId, 'supplier_id', range)
+  // what Books keeps beside the shared supplier record: chart code, email, monthly service provider
+  const details = await selectSupplierDetails(organizationId)
+  const month = new Date().toISOString().slice(0, 7)
+  const paidThisMonth = await providerPaidMonths(organizationId, month)
   const rows = (await reportsRepository.selectSuppliers(organizationId)).map((supplier) => {
     const total = totals.get(supplier.id)
-    return { ...supplier, paid: fromCents(total?.paid ?? 0), payments: total?.payments ?? 0, last_paid: total?.last_paid ?? null }
+    const extra = details.get(supplier.id) ?? { code: null, email: null, is_monthly_provider: false, monthly_amount: null, category_id: null }
+    return { ...supplier, ...extra, paid: fromCents(total?.paid ?? 0), payments: total?.payments ?? 0, last_paid: total?.last_paid ?? null, provider_paid_this_month: paidThisMonth.has(supplier.id) }
   })
   return { from: range.from, to: range.to, suppliers: rows, total_paid: fromCents(sumOf([...totals.values()].map((total) => total.paid))) }
 }
