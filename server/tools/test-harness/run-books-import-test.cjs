@@ -230,6 +230,50 @@ async function main() {
   const clash = await runC(good)
   record('an invoice already in the app is never overwritten; a different total refuses the whole load', clash.applied === false && has(clash, 'check failed: total of each invoice') && (await count('invoices', C.orgId)) === 1 && (await count('books_entries', C.orgId)) === 0, clash.problems.join(' | ').slice(0, 200))
 
+  // ---- the project map: every name becomes its official project (a fourth company) ----
+  const { parseProjectMap } = require(path.join(h.SERVER_DIR, 'dist', 'modules', 'books', 'import', 'projectMap.js'))
+  const HEAD = 'name_in_files,official_name,live_app_project,action,confidence,note'
+  const mapOf = (...lines) => parseProjectMap('\ufeff' + [HEAD, ...lines].join('\r\n') + '\r\n')
+  const D = await h.seedCompany('Example Studio D')
+  // the app spells one project in capitals and calls another by a longer name; the third is not in the app
+  const villaD = await h.seedProject(D.orgId, 'Example Client One', 'EXAMPLE VILLA', 0)
+  const officeD = await h.seedProject(D.orgId, 'Example Client Two', 'Example Office Tower', 0)
+  await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect', 'Architect', 600, $1)", [D.orgId])
+  // the export names the third project with its client, as the admin's files do
+  const variant = await file((sheets) => {
+    for (const row of rowsOf(sheets, 'General ledger')) for (let i = 0; i < row.length; i++) if (row[i] === 'Example Shop') row[i] = 'Example Shop (Example Client Three)'
+  })
+  const READY = ['Example Villa,Example Villa,EXAMPLE VILLA,rename_live,high,', 'Example Office,Example Office,Example Office Tower,rename_live,high,', '"Example Shop (Example Client Three)",Example Shop,,map,high,official name plus its client', 'Example Shop,Example Shop,,create,high,']
+  const runD = (projectMap, options = {}) => runImport(variant, { organizationId: String(D.orgId), lockedThrough: LOCK, label: 'invented', apply: true, projectMap, ...options })
+  const namesD = async () => (await db.query('select name from projects where organization_id = $1 order by id', [D.orgId])).rows.map((row) => row.name).join(' | ')
+  const nothingD = async () => (await count('books_entries', D.orgId)) === 0 && (await namesD()) === 'EXAMPLE VILLA | Example Office Tower'
+  const stopped = async (label, projectMap, text, options) => {
+    const result = await runD(projectMap, options)
+    record(label, result.applied === false && has(result, text) && (await nothingD()), result.problems.join(' | ').slice(0, 200))
+  }
+  const quoted = mapOf('"Example, Shop ""A""",Example Shop,,map,high,"two\nlines"')
+  record('the project map is read as a spreadsheet saves it: quotes, commas and line breaks inside a cell', quoted.problems.length === 0 && quoted.rows[0].name === 'Example, Shop "A"' && quoted.rows[0].note === 'two\nlines')
+  await stopped('a line of the map that still says ASK stops the import', mapOf(...READY.slice(0, 3), 'Example Shop,Example Shop,,create,low,ASK ADMIN: which one?'), 'still says ASK')
+  await stopped('a line of the map without an official name stops the import', mapOf(...READY.slice(0, 3), 'Example Shop,,,create,low,'), 'has no official name')
+  await stopped('an official name that is not in the export\'s list stops the import', mapOf(...READY.slice(0, 3), 'Example Shop,Example Shop,,create,high,', 'Example Kiosk,Example Kiosk,,create,high,'), 'is not a name of the export')
+  await stopped('a project name of the export that the map does not have stops the import', mapOf(...READY.slice(0, 2), 'Example Shop,Example Shop,,create,high,'), 'is not in the project map')
+  await stopped('one official project given two projects of the app stops the import: no duplicates', mapOf(...READY, 'Example Villa (Example Client One),Example Villa,Example Office Tower,map,high,'), 'would make a duplicate')
+  await stopped('a project the map says is in the app, and is not, stops the import', mapOf(READY[0], 'Example Office,Example Office,Example Office Block,rename_live,high,', ...READY.slice(2)), 'the app has no such project')
+  const kept = await runD(mapOf(...READY), { apply: false })
+  record('without --rename-projects the app keeps its own names, and the import says which', kept.ok === true && kept.notes.filter((note) => note.includes('--rename-projects')).length === 2 && (await nothingD()), kept.problems.join(' | '))
+  const mapped = await runD(mapOf(...READY), { renameProjects: true })
+  const projectsD = (await db.query('select p.id, p.name, c.name as client from projects p join clients c on c.id = p.client_id where p.organization_id = $1 order by p.id', [D.orgId])).rows
+  record('with --rename-projects the app\'s projects get their official names, and the missing one is added with its own', mapped.applied === true && mapped.counts.projects_renamed === 2 && mapped.counts.projects_added === 1 && projectsD.map((row) => row.name).join(' | ') === 'Example Villa | Example Office | Example Shop' && String(projectsD[0].id) === villaD.projectId && String(projectsD[1].id) === officeD.projectId && projectsD[2].client === 'Example Client Three', mapped.problems.join(' | ') + ' ' + projectsD.map((row) => row.name).join(' | '))
+  const shopLines = (await db.query("select count(*)::int as n from books_entries e join projects p on p.id = e.project_id where e.organization_id = $1 and p.name = 'Example Shop'", [D.orgId])).rows[0].n
+  record('a line the export names "project (client)" is on the official project, and every project has an official name once', shopLines === 1 && new Set(projectsD.map((row) => row.name.toLowerCase())).size === 3 && !mapped.notes.some((note) => note.includes('do not have an official name')))
+
+  // ---- only for the demo on a throw-away database: unsettled names go to one stand-in project ----
+  const E = await h.seedCompany('Example Studio E')
+  await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect', 'Architect', 600, $1)", [E.orgId])
+  const demo = await runImport(variant, { organizationId: String(E.orgId), lockedThrough: LOCK, label: 'invented', apply: true, createMissingProjects: true, projectMap: mapOf('Example Villa,Example Villa,,create,high,', 'Example Office,Example Office,,create,high,', '"Example Shop (Example Client Three)",,,,low,ASK: candidates: Example Shop'), unmappedProject: 'Unmapped' })
+  const projectsE = (await db.query('select name from projects where organization_id = $1 order by name', [E.orgId])).rows.map((row) => row.name).join(' | ')
+  record('the demo loads with an unfinished map: settled names get their official project, the rest go to "Unmapped"', demo.applied === true && projectsE === 'Example Office | Example Villa | Unmapped', demo.problems.join(' | ') + ' ' + projectsE)
+
   fs.rmSync(tmp, { recursive: true, force: true })
   await h.finish("the import loads the invented export all or nothing, equals its totals, refuses what it cannot explain, cannot run twice, and locks the history.")
 }

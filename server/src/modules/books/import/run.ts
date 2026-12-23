@@ -5,6 +5,7 @@ import { postEntry } from '../posting'
 import { type CheckRow, computeChecks } from './checks'
 import { invoiceChecks, loadInvoices } from './invoices'
 import { buildPlan, type Plan } from './plan'
+import { mapKey, type ProjectMap, settledNames } from './projectMap'
 import { type ExportData, key, parseExport, type Sheets } from './workbook'
 
 // Loads the export of the admin's demo into Books, once per company: the chart of accounts, the categories, the
@@ -33,6 +34,13 @@ export type ImportOptions = {
   // add the projects (and their clients) the export names and the app does not have
   createMissingProjects?: boolean
   names?: NameMap
+  // the project map (see projectMap.ts): every project name goes through it, and missing projects are added with
+  // their official name. Any open question in it stops the import.
+  projectMap?: ProjectMap
+  // give the app's own projects their official name (asked for explicitly, never by default)
+  renameProjects?: boolean
+  // ONLY for a demo on a throw-away database: names the map has not settled go to one project of this name
+  unmappedProject?: string
 }
 
 export type ImportResult = {
@@ -42,7 +50,7 @@ export type ImportResult = {
   problems: string[]
   notes: string[]
   checks: CheckRow[]
-  counts: { postings: number; entries: number; accounts: number; categories: number; suppliers_added: number; projects_added: number; partners: number; fee_rates: number; invoices?: number }
+  counts: { postings: number; entries: number; accounts: number; categories: number; suppliers_added: number; projects_added: number; projects_renamed?: number; partners: number; fee_rates: number; invoices?: number }
 }
 
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
@@ -104,24 +112,76 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
   ])
   const wanted = [...new Set([...plan.accounts.map((account) => account.project), ...plan.entries.map((entry) => entry.project), ...data.invoices.map((invoice) => invoice.project)].filter((name): name is string => name !== null && name !== ''))]
   const missingProjects: string[] = []
-  for (const name of wanted) {
+  const addProject = async (name: string, clientName: string) => {
+    let client = clients.find((row) => key(row.name) === key(clientName))
+    if (!client) {
+      client = await tx.clients.create({ data: { organization_id: org, name: clientName }, select: { id: true, name: true } })
+      clients.push(client)
+    }
+    const added = await tx.projects.create({ data: { organization_id: org, client_id: client.id, name }, select: { id: true, name: true } })
+    projects.push(added)
+    result.counts.projects_added++
+    return added
+  }
+  if (options.projectMap) {
+    // ---- with the project map: every name becomes its official project ----
+    const map = options.projectMap
+    const demo = options.unmappedProject !== undefined && options.unmappedProject !== ''
+    if (!demo) problems.push(...map.problems)
+    const official = new Set(data.projects.map((row) => row.project))
+    if (!demo) for (const row of map.rows) if (row.official !== '' && !official.has(row.official)) problems.push(`project map line ${row.line}: "${row.official}" is not a name of the export's "Projects and clients" sheet`)
+    if (problems.length > 0) stop()
+    const officialOf = settledNames(map)
+    const liveOf = new Map(map.rows.filter((row) => row.official !== '' && row.live !== '').map((row) => [row.official, row.live] as const))
+    const renamed = new Set(map.rows.filter((row) => row.action === 'rename_live').map((row) => row.official))
+    const resolved = new Map<string, { id: bigint; name: string }>()
+    const projectFor = async (name: string, from: string) => {
+      const known = resolved.get(name)
+      if (known) return known
+      const live = liveOf.get(name)
+      const same = projects.filter((project) => mapKey(project.name) === mapKey(name) || (live !== undefined && mapKey(project.name) === mapKey(live)))
+      if (same.length > 1) {
+        problems.push(`the app has ${same.length} projects for "${name}" (${same.map((project) => `"${project.name}"`).join(', ')}): keep one before the import`)
+        return null
+      }
+      let found: { id: bigint; name: string } | undefined = same[0]
+      if (!found && renamed.has(name) && !demo) {
+        problems.push(`the project map says "${name}" is in the app as "${live}", but the app has no such project`)
+        return null
+      }
+      if (!found) found = await addProject(name, clientOf.get(key(name)) || clientOf.get(key(from)) || name)
+      else if (found.name !== name && options.renameProjects) {
+        await tx.projects.updateMany({ where: { organization_id: org, id: found.id }, data: { name } })
+        found.name = name
+        result.counts.projects_renamed = (result.counts.projects_renamed ?? 0) + 1
+      } else if (found.name !== name) result.notes.push(`the app's project "${found.name}" keeps its name; run with --rename-projects to name it "${name}"`)
+      resolved.set(name, found)
+      return found
+    }
+    for (const name of wanted) {
+      const mapped = officialOf.get(mapKey(name)) ?? (demo ? options.unmappedProject! : undefined)
+      if (mapped === undefined || (demo && !official.has(mapped) && mapped !== options.unmappedProject)) {
+        if (!demo) problems.push(`the project name "${name}" of the export is not in the project map: add a line for it`)
+        if (!demo) continue
+      }
+      const found = await projectFor(demo && mapped !== undefined && !official.has(mapped) ? options.unmappedProject! : mapped!, name)
+      if (found) projectIds.set(name, found.id.toString())
+    }
+    if (!demo) {
+      // official projects the files never name are still wanted in the app
+      for (const row of map.rows) if (row.official !== '' && (row.action === 'create' || row.action === 'rename_live')) await projectFor(row.official, row.official)
+      const others = projects.filter((project) => !official.has(project.name))
+      if (others.length > 0) result.notes.push(`${others.length} project(s) of the app do not have an official name: ${others.map((project) => `"${project.name}"`).join(', ')}`)
+    }
+  }
+  for (const name of options.projectMap ? [] : wanted) {
     const mapped = options.names?.projects && name in options.names.projects ? options.names.projects[name] : name
     if (mapped === null) {
       projectIds.set(name, null)
       continue
     }
     let found = projects.find((project) => key(project.name) === key(mapped))
-    if (!found && options.createMissingProjects) {
-      const clientName = clientOf.get(key(name)) || mapped
-      let client = clients.find((row) => key(row.name) === key(clientName))
-      if (!client) {
-        client = await tx.clients.create({ data: { organization_id: org, name: clientName }, select: { id: true, name: true } })
-        clients.push(client)
-      }
-      found = await tx.projects.create({ data: { organization_id: org, client_id: client.id, name: mapped }, select: { id: true, name: true } })
-      projects.push(found)
-      result.counts.projects_added++
-    }
+    if (!found && options.createMissingProjects) found = await addProject(mapped, clientOf.get(key(name)) || mapped)
     if (found) projectIds.set(name, found.id.toString())
     else missingProjects.push(name)
   }

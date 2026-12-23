@@ -55,7 +55,8 @@ function makeClient(baseUrl) {
   }
 }
 
-async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUILD !== '1' } = {}) {
+// `port` is only for run-books-demo.cjs, which the client's dev server looks for on a fixed port
+async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUILD !== '1', port = 0 } = {}) {
   const log = (...args) => console.log(`[${tag}]`, ...args)
   const results = []
   const record = (name, ok, detail) => {
@@ -137,7 +138,7 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
 
   const { app } = require(path.join(SERVER_DIR, 'dist', 'app.js'))
   const httpServer = await new Promise((resolve, reject) => {
-    const s = app.listen(0, () => resolve(s))
+    const s = app.listen(port, () => resolve(s))
     s.on('error', reject)
   })
   const baseUrl = `http://localhost:${httpServer.address().port}`

@@ -4,21 +4,26 @@
 //
 // Usage (from server/, after `npm run build`):
 //   node dist/scripts/import-books.js --org <organization> --export <export.xlsx> --locked-through <YYYY-MM-DD>
-//        [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply]
+//        --project-map <project-map.csv> [--rename-projects] [--map <names.json>] [--label <name>]
+//        [--create-missing-projects] [--apply]
 //   node dist/scripts/import-books.js ... --check      compare the books with the export again, reading only
 //
 // Safe by construction:
 // - Without --apply it changes nothing: everything is loaded and checked inside a transaction that is rolled back.
 // - With --apply it is all or nothing, and kept only if the books equal the export's own totals.
 // - A second load with the same label is refused.
+// - Every project name goes through the project map (a CSV kept with the admin's files). Missing projects are added
+//   with their official name; the app's own projects are renamed only with --rename-projects. A line of the map
+//   that still says ASK, or has no official name, stops the import before anything is read into the books.
 import fs from 'fs'
 import { pool } from '../db'
+import { parseProjectMap } from '../modules/books/import/projectMap'
 import { type ImportResult, type NameMap, runCheck, runImport } from '../modules/books/import/run'
 import { readWorkbook } from '../modules/books/import/workbook'
 
-const VALUE_FLAGS = ['--org', '--export', '--map', '--locked-through', '--label']
-const SWITCHES = ['--apply', '--check', '--create-missing-projects']
-const USAGE = 'Usage: import-books.js --org <organization> --export <export.xlsx> --locked-through <YYYY-MM-DD> [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply | --check]'
+const VALUE_FLAGS = ['--org', '--export', '--map', '--project-map', '--locked-through', '--label']
+const SWITCHES = ['--apply', '--check', '--create-missing-projects', '--rename-projects']
+const USAGE = 'Usage: import-books.js --org <organization> --export <export.xlsx> --locked-through <YYYY-MM-DD> --project-map <project-map.csv> [--rename-projects] [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply | --check]'
 
 function readArguments(argv: string[]) {
   const values: Record<string, string> = {}
@@ -31,6 +36,7 @@ function readArguments(argv: string[]) {
   }
   if (!values['--org'] || !values['--export'] || !values['--locked-through']) return null
   if (switches.has('--apply') && switches.has('--check')) return null
+  if (!switches.has('--check') && !values['--project-map']) return null
   return { values, switches }
 }
 
@@ -47,7 +53,7 @@ export function printResult(result: ImportResult, mode: 'dry' | 'apply' | 'check
     for (const problem of result.problems) console.log(`  - ${problem}`)
   }
   if (mode === 'check') console.log(result.ok ? '\nThe books equal the export.' : '\nThe books do NOT equal the export.')
-  else if (result.applied) console.log(`\nLoaded. ${counts.suppliers_added} supplier(s) and ${counts.projects_added} project(s) added, ${counts.fee_rates} fee rate(s) set. The history is locked and Site Accounts is archived.`)
+  else if (result.applied) console.log(`\nLoaded. ${counts.suppliers_added} supplier(s) and ${counts.projects_added} project(s) added, ${counts.projects_renamed ?? 0} renamed, ${counts.fee_rates} fee rate(s) set. The history is locked and Site Accounts is archived.`)
   else if (result.ok) console.log('\nEverything checks out. Nothing was changed; run again with --apply to load it.')
   else console.log('\nNothing was changed.')
 }
@@ -59,6 +65,14 @@ async function main() {
     process.exit(1)
   }
   const { values, switches } = args
+  // the project map is read first: an open question in it stops everything, before any database is reached
+  const projectMap = values['--project-map'] ? parseProjectMap(fs.readFileSync(values['--project-map'], 'utf8')) : undefined
+  if (projectMap && projectMap.problems.length > 0 && !switches.has('--check')) {
+    console.log(`The project map is not ready (${projectMap.problems.length}):`)
+    for (const problem of projectMap.problems) console.log(`  - ${problem}`)
+    console.log('\nNothing was read or changed.')
+    process.exit(1)
+  }
   const org = await pool.query('SELECT id, name FROM organizations WHERE lower(trim(name)) = lower(trim($1))', [values['--org']])
   if (org.rows.length !== 1) {
     console.log(`No single organization named "${values['--org']}".`)
@@ -69,7 +83,7 @@ async function main() {
   const options = { organizationId: String(org.rows[0].id), lockedThrough: values['--locked-through'], label: values['--label'] ?? `ledger through ${values['--locked-through']}` }
   const mode = switches.has('--check') ? 'check' : switches.has('--apply') ? 'apply' : 'dry'
   console.log(`${mode === 'check' ? 'Checking' : mode === 'apply' ? 'Loading' : 'Trying (nothing will be changed)'}: ${org.rows[0].name}`)
-  const result = mode === 'check' ? await runCheck(exportBook, { ...options, names }) : await runImport(exportBook, { ...options, apply: mode === 'apply', createMissingProjects: switches.has('--create-missing-projects'), names })
+  const result = mode === 'check' ? await runCheck(exportBook, { ...options, names }) : await runImport(exportBook, { ...options, apply: mode === 'apply', createMissingProjects: switches.has('--create-missing-projects'), names, projectMap, renameProjects: switches.has('--rename-projects') })
   printResult(result, mode)
   await pool.end()
   process.exit(result.ok ? 0 : 1)

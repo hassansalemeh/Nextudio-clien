@@ -1138,7 +1138,7 @@ model site_money_entries {
   @@index([organization_id, project_id, entry_date], map: "site_money_entries_project_idx")
 }
 
-/// Books (FEAT-08). Written by hand to match supabase/migrations/20261225000000_books.sql. Only the relations
+/// Books (FEAT-08). Written by hand to match supabase/migrations/20261226000000_books.sql. Only the relations
 /// Books itself queries through are declared; the same-company foreign keys to existing tables live in the
 /// migration (a later `prisma db pull` adds them here).
 model books_accounts {

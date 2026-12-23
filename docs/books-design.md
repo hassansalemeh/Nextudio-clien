@@ -269,7 +269,7 @@ Each was taken as the safest option that can be changed later.
 5. **The database enforces the important rules itself**, not only the program. Every entry balances (checked at commit); posted entries, lines, voucher items and signatures can't be edited or deleted; nothing can be posted into a locked date. Only the import may load locked history, by setting `books.import_in_progress` for its own transaction.
 6. **`employees`, `invoices` and `payments` get a `(organization_id, id)` unique key**, so Books' same-company foreign keys can point to them. `id` was already unique, so no data changes.
 7. **Libraries:** `read-excel-file` (server) and `signature_pad` (client). Its sibling `write-excel-file` is a development-only dependency, used only to build the invented test workbook. CSV statements are read by a small parser in Books, rather than adding a third library.
-8. **The migration can't be mirrored into `deploy/godaddy/` from the branch**: that folder is gitignored and isn't in the worktree. Copy `supabase/migrations/20261225000000_books.sql` there by hand before deploying.
+8. **The migration can't be mirrored into `deploy/godaddy/` from the branch**: that folder is gitignored and isn't in the worktree. Copy `supabase/migrations/20261226000000_books.sql` there by hand before deploying.
 
 9. **A project account is created the first time the project is used**, with the code `PRJ-<project id>`. The admin can change the code in Accounts & categories. The import uses the codes of its mapping file instead.
 10. **`books_enabled` is switched on per company by hand in the database** (`update organizations set books_enabled = true where id = …`). There is no screen for it, so a company can't switch it on by accident.
@@ -391,7 +391,7 @@ The export already contains the double-entry postings of every 2026 line (sheet 
 
 **As built** (`server/src/modules/books/import/`: `workbook.ts` reads, `plan.ts` decides, `run.ts` loads, `checks.ts` compares; `src/scripts/import-books.ts` and `check-books.ts`):
 
-- `node dist/scripts/import-books.js --org <company> --export <export.xlsx> --locked-through <YYYY-MM-DD> [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply | --check]`. Without `--apply` it is a dry run inside a transaction that is rolled back.
+- `node dist/scripts/import-books.js --org <company> --export <export.xlsx> --locked-through <YYYY-MM-DD> --project-map <project-map.csv> [--rename-projects] [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply | --check]` (the project map is section 15). Without `--apply` it is a dry run inside a transaction that is rolled back.
 - What a control account is for comes from its key on the "Ledger codes" sheet; accounts of the partners are those sharing the class (first digits) of the partners control code; a money-in type or money-out category marked "site" (or the two site categories the import adds when the export lists none) posts to the project's own account.
 - A debit row and a credit row of the ledger make one entry of two lines. Its kind: opening (flagged rows); a fee charged or discounted (client money held against a fee income account); a transfer (both sides money, or read as a transfer by the demo's "2026 book lines" / "DB entries"); a fee taken from site money (a transfer whose company side credits a fee income account); otherwise money in or money out, with the category whose code is the other side. Supplier and employee come from the "who" column by name; any other name is kept as text.
 - Partner lines: "Partner lines" says which money lines are on the partners' statements. A line there for one partner is marked with that partner; a line there for both is left shared. A line that is on the statements without being posted to a partners account is flagged (`books_entries.for_partners`).
@@ -466,3 +466,46 @@ Name, address lines, phone, mobile, website, VAT number, footer and bank details
 - **Q-1: the fee invoice** of a project is still numbered in its own series inside Books (OQ-A5). The rules list "fee" beside invoices and estimates; moving it into the Invoices module depends on C-1.
 - **Q-2: first dry run.** Three checks are shown but not required (per-employee totals, monthly money in, monthly money out) because the demo presents those figures by its own rules. The admin should look at them once on the first dry run.
 - OQ-A1 and OQ-A3 are closed by the final rules (fee income when charged). OQ-A2 is closed: the invoices come from the demo export.
+
+## 15. Project names: the project map
+
+The official project names are exactly the names of the "Projects and clients" sheet of the demo's export, spelled the same. Every project in Books and in the app ends up with one of those names, with no duplicates. The admin's files name the same project in several ways, and the app has its own names, so the import goes through one file that says which is which.
+
+**The file.** `project-map.csv`, kept with the admin's files, outside the repository, never committed. One line per distinct project name found anywhere in the two files, plus one line per official project and one per app project that no official name matches. Columns:
+
+| column | meaning |
+|---|---|
+| `name_in_files` | the name as the files write it |
+| `official_name` | the official project it means (a name of the "Projects and clients" sheet) |
+| `live_app_project` | the name this project has in the app today, when it is already there |
+| `action` | `map` (another spelling of an official project), `rename_live` (the app's project gets the official name), `create` (the official project is not in the app) |
+| `confidence` | `high` / `low` |
+| `note` | free text; a note that says `ASK` is a question the admin has not answered yet |
+
+**How it was filled: no guessing.** `official_name` is filled only when the name is the official name (capitals and extra spaces apart), or the official name followed by its own client in brackets, exactly as the sheet gives that client. Everything else (a short form, a part of a name, a name that fits two projects, a line naming two projects) is left empty with `ASK` and the candidates. The same rule holds for `live_app_project`. The app's projects were read (id and name only) from the newest file of the backup script, not from a database.
+
+**What the import does with it** (`--project-map`, required for a dry run or a load; `server/src/modules/books/import/projectMap.ts`):
+
+- It refuses to start, before reading anything into the books, while any line says `ASK`, has no official name or has an unknown action. It also refuses an official name that is not on the sheet, an official project given two different app projects (that would make a duplicate), an app project given two official names, a project name of the export that has no line, and a `rename_live` whose app project does not exist.
+- Every project name of the export (accounts, ledger lines, invoices) becomes its official project.
+- An official project the app does not have is added with its official name and the client the sheet gives it.
+- An app project is renamed to its official name **only** with `--rename-projects`. Without it the project is used under its present name, and the import lists each one it would rename.
+- At the end it lists any app project that still has no official name.
+
+To leave an app project out of this (an old project that is none of the official ones), delete its line; the import then only lists it.
+
+## 16. How to try Books
+
+Nothing here touches a real database: the server runs on an in-memory database that is gone when the script stops, `server/.env` is not read, and nothing is written to disk.
+
+1. In one terminal, from the repo root: `node server/tools/test-harness/run-books-demo.cjs`. It builds the server, starts it on port 4000, switches Books on for one demo company, loads the admin's export from the folder `books-import` next to the repo folder (or `--files <folder>`), and prints an admin email and password. It keeps running until Ctrl+C.
+2. In another terminal: `cd client && npm run dev`.
+3. Open http://localhost:5173 and log in with the email and password the script printed.
+
+Notes:
+
+- The script stops at once if `DATABASE_URL` is set in the terminal, and refuses a files folder that is inside the repository.
+- While the project map (section 15) still has open lines, the names it has not settled are put on one stand-in project called "Unmapped", in memory only; the script says how many entries are on it. When the map is complete every project shows its official name.
+- The lock date is the closing day the export's "Money accounts" sheet names (or `--locked-through <YYYY-MM-DD>`).
+- Employees are added in memory from the export so that salaries link to them. On the real system employees are added by hand before the import.
+- Port 4000 must be free: stop the normal dev server first.
