@@ -319,6 +319,15 @@ async function main() {
       await page.click('button:has-text("Clear")')
       await page.locator('label', { hasText: 'Account' }).locator('select').last().selectOption({ label: 'All company accounts together' })
       await page.waitForSelector('[data-total]')
+      // the quick date buttons fill both dates and the list follows
+      await page.click('button:has-text("Clear")')
+      await page.click('[data-quick-date]:has-text("This month")')
+      const from = await page.locator('label', { hasText: 'From' }).locator('input').inputValue()
+      const to = await page.locator('label', { hasText: 'To' }).locator('input').first().inputValue()
+      if (!/^\d{4}-\d{2}-01$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) throw new Error(`"This month" set the dates ${from} to ${to}`)
+      await page.waitForSelector('[data-total]')
+      await page.click(`[data-quick-date]:has-text("All ${from.slice(0, 4)}")`)
+      await page.waitForSelector('[data-total]')
     })
 
     await step('a supplier becomes a monthly provider and is paid for the month', async () => {
@@ -346,6 +355,10 @@ async function main() {
       await page.waitForSelector('text=at a glance')
       // fees charged on site costs whose cash is still in the project accounts have their own tile
       await page.waitForSelector('dt:has-text("Fees earned, not yet moved")')
+      // the table that takes the company from the opening to today's money, and adds up
+      await page.waitForSelector('[data-bridge] td:has-text("In the company\'s accounts now")')
+      const bridge = await page.locator('[data-bridge]').innerText()
+      if (!bridge.includes('+ Money in') || !bridge.includes("The company's own money on") || !bridge.includes("Clients' money in the company's accounts")) throw new Error(`the dashboard table reads: ${bridge.slice(0, 300)}`)
       await page.waitForSelector('td:has-text("January")')
       await page.waitForSelector('h2:has-text("by category")')
       await page.locator('label', { hasText: 'Show' }).locator('select').selectOption('projects')

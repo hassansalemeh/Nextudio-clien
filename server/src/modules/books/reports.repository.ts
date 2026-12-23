@@ -44,6 +44,31 @@ export async function selectSumsByProject(organizationId: string, range: Range) 
   return rows.map((row) => ({ project_id: row.project_id.toString(), kind: row.kind, report_group: row.report_group, entry_kind: row.entry_kind, debit: cents(row.debit), credit: cents(row.credit) }))
 }
 
+// Clients' money inside the company's own accounts, per project, up to a day: what came into a company account
+// through the money in transit account (money on its way to a project's own account), less what was passed on.
+// It is worked out from the lines, never typed. Live entries only; openings, correction entries and the moves that
+// name the project's account in the same entry (they are counted on their own) are left out.
+export async function selectMoneyThrough(organizationId: string, to: string | null) {
+  const rows = await prisma.$queryRaw<{ project_id: bigint | null; project_name: string | null; net: Prisma.Decimal }[]>`
+    SELECT e.project_id, p.name AS project_name, sum(x.net) AS net
+    FROM (
+      SELECT l.entry_id, sum(l.debit - l.credit) AS net
+      FROM books_entry_lines l JOIN books_accounts a ON a.id = l.account_id
+      WHERE l.organization_id = ${BigInt(organizationId)} AND a.kind = 'money' AND a.project_id IS NULL
+      GROUP BY l.entry_id
+    ) x
+    JOIN books_entries e ON e.id = x.entry_id
+    LEFT JOIN projects p ON p.id = e.project_id
+    WHERE x.net <> 0 AND e.kind NOT IN ('opening', 'correction')
+      AND EXISTS (SELECT 1 FROM books_entry_lines t JOIN books_accounts ta ON ta.id = t.account_id WHERE t.entry_id = e.id AND ta.kind = 'clearing')
+      AND NOT (e.kind IN ('transfer', 'fee_move') AND EXISTS (SELECT 1 FROM books_entry_lines q JOIN books_accounts qa ON qa.id = q.account_id WHERE q.entry_id = e.id AND qa.kind = 'money' AND qa.project_id IS NOT NULL))
+      ${LIVE_SQL} ${to ? Prisma.sql`AND e.entry_date <= ${dateInput(to)}` : Prisma.empty}
+    GROUP BY e.project_id, p.name
+    HAVING sum(x.net) <> 0
+    ORDER BY p.name NULLS LAST`
+  return rows.map((row) => ({ project_id: row.project_id === null ? null : row.project_id.toString(), project_name: row.project_name, cents: cents(row.net) }))
+}
+
 export async function selectProjects(organizationId: string, ids: string[]) {
   if (ids.length === 0) return []
   const rows = await prisma.projects.findMany({
@@ -171,13 +196,16 @@ export async function updateOpenItemCancelled(organizationId: string, id: string
 
 // ---- suppliers and employees ----
 
-// What Books paid each supplier or employee (live money-out entries), with how many payments and the last date
+// What Books paid each supplier or employee (live money-out entries), with how many payments and the last date.
+// A line the import marked as shown on another account too is left out: that money is counted on its other account.
 export async function selectPaidTotals(organizationId: string, who: 'supplier_id' | 'employee_id', range: Range, projectId: string | null = null) {
   const rows = await prisma.books_entries.groupBy({
     by: [who],
     where: {
       organization_id: BigInt(organizationId),
       kind: 'money_out',
+      // money the import shows on two accounts counts once
+      is_mirror: false,
       reversal_of_id: null,
       reversed_at: null,
       [who]: { not: null },

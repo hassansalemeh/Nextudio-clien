@@ -98,7 +98,8 @@ export type ExportData = {
   providers: { name: string; service: string; category: string; monthly: number }[]
   ledger: LedgerRow[]
   // how the demo itself read each line (in, out or a transfer), used to tell a transfer from money in or out
-  bookLines: { accountId: string; date: string; kind: string; cents: number; description: string }[]
+  // mirror: the demo shows the same money on another account too (a company account and a project's own account)
+  bookLines: { accountId: string; date: string; kind: string; cents: number; description: string; mirror: boolean }[]
   typedEntries: { date: string; cents: number; kind: string }[]
   monthly: { month: string; in: number; out: number }[]
   // the invoices list (amounts in cents), and the detail of each invoice as it was written in Wave
@@ -169,7 +170,7 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
       description: row.text('description'),
       opening: row.text('opening entry') !== '' && row.text('opening entry') !== '0',
     })),
-    bookLines: has('2026 book lines') ? rows('2026 book lines', ['account id', 'date', 'kind', 'description', 'amount']).map((row) => ({ accountId: row.text('account id'), date: row.text('date'), kind: row.text('kind'), cents: Math.abs(row.cents('amount')), description: row.text('description') })) : [],
+    bookLines: has('2026 book lines') ? rows('2026 book lines', ['account id', 'date', 'kind', 'description', 'amount'], ['mirror']).map((row) => ({ accountId: row.text('account id'), date: row.text('date'), kind: row.text('kind'), cents: Math.abs(row.cents('amount')), description: row.text('description'), mirror: /^(y|true|1|x)/i.test(row.text('mirror')) })) : [],
     typedEntries: has('DB entries') ? rows('DB entries', ['amount', 'date', 'kind']).map((row) => ({ date: row.text('date'), cents: Math.abs(row.cents('amount')), kind: row.text('kind') })) : [],
     invoices: has('Invoices')
       ? rows('Invoices', ['no', 'kind', 'date', 'client', 'project', 'total', 'paid total', 'written off', 'open'], ['wave no', 'note']).map((row) => ({

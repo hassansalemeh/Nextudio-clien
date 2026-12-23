@@ -1230,6 +1230,7 @@ model books_entries {
   corrects_entry_id BigInt?
   partner_id        BigInt?
   for_partners      Boolean                    @default(false)
+  is_mirror         Boolean             @default(false)
   fee_percent       Decimal?            @db.Decimal(5, 2)
   fee_amount        Decimal?            @db.Decimal(14, 2)
   external_ref      String?

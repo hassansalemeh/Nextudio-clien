@@ -5,8 +5,8 @@ import { HttpError } from '../../shared'
 import { createPaymentWithinTransaction } from '../payments/payments.service'
 import { clientMoneyAccount } from './accounts.service'
 import * as accountsRepository from './accounts.repository'
-import { cents, MONEY_TYPE_TO_PAYMENT_METHOD, roundCents } from './books.shared'
-import type { feeFromSiteBody, feeMoveBody, moneyInBody, moneyOutBody, transferBody } from './books.schemas'
+import { cents, fromCents, MONEY_TYPE_TO_PAYMENT_METHOD, roundCents } from './books.shared'
+import type { entriesPageQuery, feeFromSiteBody, feeMoveBody, moneyInBody, moneyOutBody, transferBody } from './books.schemas'
 import * as entriesRepository from './entries.repository'
 import * as feesRepository from './fees.repository'
 import type { EntryFilters } from './entries.repository'
@@ -86,6 +86,42 @@ async function recordPayment(
 
 export async function listEntries(organizationId: string, filters: EntryFilters) {
   return entriesRepository.selectEntries(organizationId, filters)
+}
+
+// One page of a money list. The totals are of every line the filters keep. Under the money-out list goes the fee
+// summary of the same dates and project, as the admin's demo shows it:
+//   payments + the fees charged on them; fees taken straight from site money; what was collected (earned fees
+//   moved, never more than was charged, plus the fees taken); and what is charged and not collected yet.
+// Site costs are paid from a project's own account, so the summary is left out when the list is narrowed to the
+// company's accounts, to a type, to one supplier or employee, or by a search.
+export async function listEntriesPage(organizationId: string, query: z.infer<typeof entriesPageQuery>) {
+  const { limit, offset, ...filters } = query
+  const page = await entriesRepository.selectEntriesPage(organizationId, filters, { offset, limit })
+  let feeSummary: Record<'payments' | 'fees_on_payments' | 'payments_and_fees' | 'taken_from_site' | 'fees_charged' | 'collected' | 'not_collected', string> | null = null
+  if (filters.kind === 'money_out' && !filters.category_id && !filters.q && !filters.supplier_id && !filters.employee_id && filters.scope !== 'company') {
+    let projectId = filters.project_id
+    let applies = true
+    if (filters.account_id) {
+      const account = await accountsRepository.selectAccountRow(organizationId, filters.account_id)
+      const own = account?.kind === 'money' ? (account.project_id?.toString() ?? null) : null
+      if (!account || (account.kind !== 'project' && own === null) || (own !== null && projectId !== null && projectId !== own)) applies = false
+      else projectId = own ?? projectId
+    }
+    const fees = applies ? await feesRepository.selectFeeSummary(organizationId, filters, projectId) : null
+    if (fees && fees.charged > 0) {
+      const moved = Math.min(fees.charged, fees.moved)
+      feeSummary = {
+        payments: fromCents(page.total),
+        fees_on_payments: fromCents(fees.charged),
+        payments_and_fees: fromCents(page.total + fees.charged),
+        taken_from_site: fromCents(fees.taken),
+        fees_charged: fromCents(fees.charged + fees.taken),
+        collected: fromCents(moved + fees.taken),
+        not_collected: fromCents(fees.charged - moved),
+      }
+    }
+  }
+  return { ...page, total: fromCents(page.total), offset, limit, fee_summary: feeSummary }
 }
 
 export async function loadEntry(organizationId: string, id: string) {

@@ -1,8 +1,10 @@
 import { useState } from 'react'
+import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { localDateString } from '../../../shared/lib/timeUtils'
+import { booksGet } from '../api'
 import styles from '../Books.module.css'
-import { yearEnd, yearStart } from '../listTools'
-import type { BooksData } from '../types'
+import { dayAfter, yearEnd, yearStart } from '../listTools'
+import type { BooksData, Locks } from '../types'
 import DocumentView, { PdfButton } from './DocumentView'
 
 // Every account with its opening, what came in, what went out and its closing, over the dates chosen;
@@ -14,6 +16,9 @@ function AccountsTab({ data }: { data: BooksData }) {
   const [accountId, setAccountId] = useState('')
   const fullYear = from === yearStart(to) && to === yearEnd(to)
   const account = data.accounts.find((a) => a.id === accountId)
+  // the open books: everything after the lock date
+  const locks = useLoadData(() => booksGet<Locks>('/locks'), [], 'Could not load the locks.')
+  const openFrom = locks.data?.locked_through ? dayAfter(locks.data.locked_through) : null
 
   return (
     <>
@@ -24,6 +29,7 @@ function AccountsTab({ data }: { data: BooksData }) {
           <label>To<input type="date" value={to} onChange={(e) => e.target.value && setTo(e.target.value)} /></label>
           <button type="button" className="btn-sm btn-ghost" aria-pressed={fullYear} onClick={() => { setFrom(yearStart(to)); setTo(yearEnd(to)) }}>Full year {to.slice(0, 4)}</button>
           <button type="button" className="btn-sm btn-ghost" onClick={() => { setFrom(`${today.slice(0, 7)}-01`); setTo(today) }}>This month</button>
+          {openFrom && openFrom <= today && <button type="button" className="btn-sm btn-ghost" onClick={() => { setFrom(openFrom); setTo(today) }}>Open books (since {openFrom})</button>}
           <PdfButton name="account-balances" params={{ from, to }} />
         </div>
         <DocumentView name="account-balances" params={{ from, to }} />

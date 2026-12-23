@@ -27,13 +27,14 @@ import fs from 'fs'
 import { pool } from '../db'
 import { parseClientMap } from '../modules/books/import/clientMap'
 import { parseInvoiceNumbers } from '../modules/books/import/invoices'
+import { parseLedgerDecisions } from '../modules/books/import/ledgerDecisions'
 import { parseProjectMap } from '../modules/books/import/projectMap'
 import { type ImportResult, type NameMap, runCheck, runImport } from '../modules/books/import/run'
 import { readWorkbook } from '../modules/books/import/workbook'
 
-const VALUE_FLAGS = ['--org', '--export', '--map', '--project-map', '--client-map', '--invoice-numbers', '--workbook', '--locked-through', '--label']
+const VALUE_FLAGS = ['--org', '--export', '--map', '--project-map', '--client-map', '--invoice-numbers', '--ledger-decisions', '--workbook', '--locked-through', '--label']
 const SWITCHES = ['--apply', '--check', '--create-missing-projects', '--rename-projects']
-const USAGE = 'Usage: import-books.js --org <organization> --export <export.xlsx> --locked-through <YYYY-MM-DD> --project-map <project-map.csv> --client-map <client-map.csv> [--invoice-numbers <invoice-numbers.csv>] [--workbook <workbook.xlsx>] [--rename-projects] [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply | --check]'
+const USAGE = 'Usage: import-books.js --org <organization> --export <export.xlsx> --locked-through <YYYY-MM-DD> --project-map <project-map.csv> --client-map <client-map.csv> [--invoice-numbers <invoice-numbers.csv>] [--ledger-decisions <ledger-decisions.csv>] [--workbook <workbook.xlsx>] [--rename-projects] [--map <names.json>] [--label <name>] [--create-missing-projects] [--apply | --check]'
 
 function readArguments(argv: string[]) {
   const values: Record<string, string> = {}
@@ -79,10 +80,12 @@ async function main() {
   const projectMap = values['--project-map'] ? parseProjectMap(fs.readFileSync(values['--project-map'], 'utf8')) : undefined
   const clientMap = values['--client-map'] ? parseClientMap(fs.readFileSync(values['--client-map'], 'utf8')) : undefined
   const invoiceNumbers = values['--invoice-numbers'] ? parseInvoiceNumbers(fs.readFileSync(values['--invoice-numbers'], 'utf8')) : undefined
+  const ledgerDecisions = values['--ledger-decisions'] ? parseLedgerDecisions(fs.readFileSync(values['--ledger-decisions'], 'utf8')) : undefined
   const open = [
     ['The project map', projectMap?.problems ?? []],
     ['The client map', clientMap?.problems ?? []],
     ['The invoice numbers file', invoiceNumbers?.problems ?? []],
+    ['The ledger decisions file', ledgerDecisions?.problems ?? []],
   ] as const
   if (open.some(([, problems]) => problems.length > 0) && !switches.has('--check')) {
     for (const [file, problems] of open) {
@@ -104,7 +107,7 @@ async function main() {
   const options = { organizationId: String(org.rows[0].id), lockedThrough: values['--locked-through'], label: values['--label'] ?? `ledger through ${values['--locked-through']}` }
   const mode = switches.has('--check') ? 'check' : switches.has('--apply') ? 'apply' : 'dry'
   console.log(`${mode === 'check' ? 'Checking' : mode === 'apply' ? 'Loading' : 'Trying (nothing will be changed)'}: ${org.rows[0].name}`)
-  const result = mode === 'check' ? await runCheck(exportBook, { ...options, names }) : await runImport(exportBook, { ...options, apply: mode === 'apply', createMissingProjects: switches.has('--create-missing-projects'), names, projectMap, clientMap, invoiceNumbers, workbook, renameProjects: switches.has('--rename-projects') })
+  const result = mode === 'check' ? await runCheck(exportBook, { ...options, names, ledgerDecisions }) : await runImport(exportBook, { ...options, apply: mode === 'apply', createMissingProjects: switches.has('--create-missing-projects'), names, projectMap, clientMap, invoiceNumbers, ledgerDecisions, workbook, renameProjects: switches.has('--rename-projects') })
   printResult(result, mode)
   await pool.end()
   process.exit(result.ok ? 0 : 1)

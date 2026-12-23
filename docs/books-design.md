@@ -506,7 +506,8 @@ Notes:
 
 - The script stops at once if `DATABASE_URL` is set in the terminal, and refuses a files folder that is inside the repository.
 - While the project map (section 15) still has open lines, the names it has not settled are put on one stand-in project called "Unmapped", in memory only; the script says how many entries are on it. When the map is complete every project shows its official name.
-- The lock date is the closing day the export's "Money accounts" sheet names (or `--locked-through <YYYY-MM-DD>`).
+- The lock date is the day before the "open start date" the export's "DB month locks" sheet names; without one, the closing day its "Money accounts" sheet names (or `--locked-through <YYYY-MM-DD>`). See section 22.
+- A file `ledger-decisions.csv` in the files folder, when there is one, is applied before the import (section 22.3).
 - Employees are added in memory from the export so that salaries link to them. On the real system employees are added by hand before the import.
 - Port 4000 must be free: stop the normal dev server first.
 
@@ -700,3 +701,70 @@ The admin's answer on fees: the fee is **calculated** automatically on each site
 69. **Cash put back into a project's account** (a transfer from a company account to a project's account) is neither money in nor money out, as in the demo, which counts only the way in. To be confirmed with the admin.
 70. **A plain transfer from a project's account to a company account** counts as money in like "Move earned fees", under the name "Moved from project accounts". It does not lower the fee due: only "Move earned fees" does.
 71. **Where the tile is:** after "Now" on the company's dashboard. The "Today" view is unchanged.
+
+## 22. The admin's answers of 23 Dec 2026 (later) and the list fixes
+
+The admin answered the open points of the comparison with their demo. What each answer changed, and the fixes made with them. All of it is checked by `run-books-rules-test.cjs` (invented data), on top of the older tests.
+
+### 22.1 What Books already did
+
+- **A fee is calculated automatically; its cash is moved by hand:** section 21.
+- **Costs paid for clients** are money waiting to come back, not a cost of the company: the account's kind is `pass_through`, so it is never in the profit and loss. It is under "Held for others" on the balance sheet.
+- **A sixth company account** (petty cash) needs no code: the import creates every account the export's "Money accounts" sheet lists.
+- **Another project's money passing through a company account** (imported as two legs against the "money in transit" account, kind `clearing`) was already neither money in nor money out of the company.
+
+### 22.2 Lines shown on two accounts ("mirror" lines)
+
+The export's sheet of book lines marks some lines as shown on another account too: the same payment appears once on the account that really paid and once on a company account it passed through.
+
+- `books_entries.is_mirror` (new column, default false) is set by the import from that mark. Only money in and money out entries can carry it. A reversal copies it.
+- A mirror entry is **left out** of the money in, money out and transfer lists, of a supplier's, employee's, client's or partner's statement, and of the "paid" totals per person. So a payment is listed and counted once.
+- It is **kept** in an account's own statement and in every balance: the money did pass through that account.
+- The plain list `GET /api/books/entries` is unchanged and still returns them.
+
+### 22.3 A decision file for single ledger lines
+
+Some lines of the export are right as cash but wrong as income: money a client's project paid into a company account that belongs to that project, not to the company. The admin's answer is kept in a file next to the other decision files, never in the code:
+
+- `ledger-decisions.csv`, columns `date, account_id, amount, description, decision, note`. The only decision is `client_money`.
+- `--ledger-decisions <file>` on `import-books` (dry run and real run), and `ledger-decisions.csv` in the demo's files folder.
+- For each line the import finds the **one** line of the "General ledger" sheet that debits that company account on that date for that amount (and description, when given), and posts its other side to the transit account in place of the income account. The cash stays where it is; the company's income, money in and profit no longer count it; the amount shows as the project's money inside the company's accounts (22.5).
+- The import refuses, and says why, when a line matches no ledger line or more than one, when the other side is not income, when a column is missing, or when the note says ASK or PENDING.
+- Each applied decision is printed with the import's notes.
+
+### 22.4 Import: salary lines without a name, and the project of a fee line
+
+- **A salary line with no "who"** (a money out line on a staff cost account) is given to the employee whose name appears as whole words in its description, when exactly one employee matches. When none or several match, the line stays without a person and the import prints an ASK note naming the ledger row. Nothing is guessed.
+- **Income, cost and pass-through lines now carry the entry's project.** Before, only the client-money and project-account lines did, so the "Per project" report showed no fees for imported lines. Money, transit, opening and partner lines carry no project.
+- The "Per project" report's fees also count the income of a fee correction (`fee_adjust`).
+
+### 22.5 Clients' money inside the company's accounts is worked out from the lines
+
+No typed figure. `selectMoneyThrough` adds up, per project, the net cash on the company's money accounts of the live entries that go through the transit account (not openings, corrections, or a move that names a project's own account). What is left is that project's money still sitting in a company account. It goes to zero by itself when the admin records the transfer from the company account to the project's account.
+
+- **Overview:** "In the company's accounts", less the clients' money in them, gives "The company's own money". The main tile shows the company's own money.
+- **Dashboard (company, year view):** a card "How the company gets to today's money": own money at the start, plus money in, less money out, (put back, corrections), gives the company's own money; plus each project's money in the company's accounts gives what is in the accounts now. A line "Other" appears only when something is unexplained, so the card always adds up; `run-books-rules-test.cjs` checks it is zero.
+- **Balance sheet:** the transit account is its own section, "Money in transit (not the company's money)", and no longer under the company's accounts.
+
+### 22.6 Lists: every line, pages, and totals over all lines
+
+- `GET /api/books/entries/page` (`offset`, `limit` up to 500, default 100) returns one page with `count`, `lines`, `total` and `mirrors_hidden` worked out by the database over **all** the lines the filters match, not over the page. The screens no longer ask for "the first 1,000".
+- The money in, money out and transfer lists use it, with Previous / Next under the table.
+- **Quick dates** next to the filters: "This month", "Open books (since the day after the lock)", "All <year>". The Accounts tab has "Open books" too.
+- **Fee box under Money out**, when the list is a project's (or all projects') site payments with no category, search or person filter and a fee was charged: payments; fees on them; payments + fees; fees taken directly from site money; total fees charged; fees collected (taken directly, plus earned fees moved, at most the fees charged); fees charged and not collected yet.
+
+### 22.7 The lock date of the import demo
+
+The export names the first open day ("open start date") on its "DB month locks" sheet. The demo script locks through the day before, as the admin's demo does. Before, it locked through the closing day of the "Money accounts" sheet, which closed the days of the open month that were already typed.
+
+### 22.8 Decisions made without the admin
+
+72. **Where a client's money in a company account is posted:** to the transit account, like the money of a project that passes through a company account, and not to "client money held". It keeps one rule for both cases and needs no new account. To be confirmed.
+73. **A cash line of another project's money stays in the list of the company account it passed through** (it is real cash on that account), but is in none of the company's totals. To be confirmed: hide it from the list or not.
+74. **A supplier paid through a mirror line is counted once.** The admin's demo counts such a payment twice in its suppliers list.
+75. **A transfer between a company account and a project's account that goes through the transit account** (the import's shape) lowers that project's money in the company's accounts. A plain two-line transfer typed in Books does not touch it.
+
+### 22.9 Known limits
+
+- Client money typed in Books **straight into a company account** as money in (not through the transit account) still counts as the company's money in. The admin's way is to receive it on the project's account.
+- A petty cash account arrives with the next export that lists it. Nothing in the code names it.

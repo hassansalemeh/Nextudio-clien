@@ -1,18 +1,16 @@
 import { useState } from 'react'
-import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { useConfirm } from '../../../shared/components/ConfirmDialog'
 import { useToast } from '../../../shared/components/Toast'
-import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
-import { booksGet, booksPost } from '../api'
+import { booksPost } from '../api'
 import { confirmNotDuplicate } from '../duplicates'
 import { money } from '../format'
-import type { BooksData, Entry } from '../types'
-import EntriesTable from './EntriesTable'
-import EntryFilters, { ListTotal } from './EntryFilters'
-import { filterQuery, NO_FILTERS } from '../listTools'
+import type { BooksData } from '../types'
+import EntryFilters from './EntryFilters'
+import EntryList from './EntryList'
+import { NO_FILTERS } from '../listTools'
 import type { Filters } from '../listTools'
 import FeeFromSiteForm from './FeeFromSiteForm'
 import PostingLines from './PostingLines'
@@ -23,12 +21,8 @@ function TransfersTab({ data }: { data: BooksData }) {
   const toast = useToast()
   const confirm = useConfirm()
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
-  const transfersPath = `/entries${filterQuery('transfer', filters)}`
-  const feesPath = `/entries${filterQuery('fee_from_site', filters)}`
-  const transfers = useLoadData(() => booksGet<Entry[]>(transfersPath), [transfersPath], 'Could not load the transfers.')
-  const fees = useLoadData(() => booksGet<Entry[]>(feesPath), [feesPath], 'Could not load the fees.')
-  const movesPath = `/entries${filterQuery('fee_move', filters)}`
-  const moves = useLoadData(() => booksGet<Entry[]>(movesPath), [movesPath], 'Could not load the fees moved.')
+  // goes up after every save, so that the three lists (and their totals) load again
+  const [version, setVersion] = useState(0)
   const [date, setDate] = useState(localDateString())
   const [fromId, setFromId] = useState('')
   const [toId, setToId] = useState('')
@@ -44,7 +38,8 @@ function TransfersTab({ data }: { data: BooksData }) {
   const value = Number(amount)
 
   async function refresh() {
-    await Promise.all([transfers.reload(), fees.reload(), moves.reload(), data.reload()])
+    setVersion((current) => current + 1)
+    await data.reload()
   }
 
   async function submit(event: React.FormEvent) {
@@ -120,19 +115,16 @@ function TransfersTab({ data }: { data: BooksData }) {
       <div className="card">
         <h2>Transfers</h2>
         <EntryFilters data={data} filters={filters} onChange={setFilters} />
-        {transfers.data && <ListTotal entries={transfers.data} />}
-        {transfers.loading && !transfers.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={transfers.data ?? []} onChanged={refresh} emptyMessage="No transfers yet." />}
+        <EntryList kind="transfer" filters={filters} version={version} onChanged={refresh} emptyMessage="No transfers yet." />
       </div>
       <div className="card">
         <h2>Earned fees moved to the company</h2>
         <p className="empty-state">Fees already charged on site costs (and already income), moved as cash from a project's account. Made from the Fees page.</p>
-        {moves.data && <ListTotal entries={moves.data} />}
-        {moves.loading && !moves.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={moves.data ?? []} onChanged={refresh} emptyMessage="No earned fees moved yet." />}
+        <EntryList kind="fee_move" filters={filters} version={version} onChanged={refresh} emptyMessage="No earned fees moved yet." />
       </div>
       <div className="card">
         <h2>Fees taken from site money</h2>
-        {fees.data && <ListTotal entries={fees.data} />}
-        {fees.loading && !fees.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={fees.data ?? []} onChanged={refresh} emptyMessage="No fees taken from site money yet." />}
+        <EntryList kind="fee_from_site" filters={filters} version={version} onChanged={refresh} emptyMessage="No fees taken from site money yet." />
       </div>
     </>
   )

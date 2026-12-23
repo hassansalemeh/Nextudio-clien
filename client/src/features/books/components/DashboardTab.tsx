@@ -68,11 +68,34 @@ function DashboardTab({ data }: { data: BooksData }) {
               <div><dt>Opening</dt><dd className={negative(d.opening)}>{money(d.opening)}<span>On {d.from}</span></dd></div>
               <div><dt>Money in</dt><dd>{money(d.money_in)}<span>Since the opening</span></dd></div>
               <div><dt>Money out</dt><dd>{money(d.money_out)}<span>Since the opening</span></dd></div>
-              <div className={styles.kpiMain}><dt>Now</dt><dd className={negative(d.now)}>{money(d.now)}<span>On {d.to}</span></dd></div>
+              <div className={styles.kpiMain}><dt>Now</dt><dd className={negative(d.now)}>{money(d.now)}<span>{d.bridge && Number(d.bridge.clients_money) !== 0 ? `In the accounts on ${d.to}. The company's own: ${money(d.bridge.own_now)}` : `On ${d.to}`}</span></dd></div>
               {scope === 'company' && <div><dt>Fees earned, not yet moved</dt><dd>{money(d.fees_not_moved)}<span>Still in project accounts</span></dd></div>}
             </dl>
             {scope === 'company' && <p className="stat-note">Money in and money out are real cash into and out of the company's own accounts. A fee charged on a site cost counts as money in only when its cash is moved to a company account. Moves between the company's own accounts are neither. Income and costs are just below.</p>}
           </section>
+
+          {d.bridge && (
+            <div className="card" data-bridge>
+              <h2>How the company gets to today's money</h2>
+              <table className="data-table">
+                <tbody>
+                  <tr><td>The company's own money on {d.from}</td><td className={'num ' + (negative(d.bridge.own_opening) ?? '')}>{money(d.bridge.own_opening)}</td></tr>
+                  <tr><td>+ Money in</td><td className="num">{money(d.bridge.money_in)}</td></tr>
+                  <tr><td>&minus; Money out</td><td className="num">{money(d.bridge.money_out)}</td></tr>
+                  {Number(d.bridge.put_back) !== 0 && <tr><td>&minus; Put back into project accounts</td><td className="num">{money(d.bridge.put_back)}</td></tr>}
+                  {Number(d.bridge.corrections) !== 0 && <tr><td>+ Correction entries</td><td className={'num ' + (negative(d.bridge.corrections) ?? '')}>{money(d.bridge.corrections)}</td></tr>}
+                  {Number(d.bridge.other) !== 0 && <tr><td>+ Other moves</td><td className={'num ' + (negative(d.bridge.other) ?? '')}>{money(d.bridge.other)}</td></tr>}
+                  <tr className={styles.totalRow}><td><strong>= The company's own money on {d.to}</strong></td><td className={'num ' + (negative(d.bridge.own_now) ?? '')}><strong>{money(d.bridge.own_now)}</strong></td></tr>
+                  <tr><td>+ Clients' money in the company's accounts</td><td className={'num ' + (negative(d.bridge.clients_money) ?? '')}>{money(d.bridge.clients_money)}</td></tr>
+                  {d.bridge.clients.map((row) => (
+                    <tr key={row.project_id ?? 'none'}><td className="stat-note">&nbsp;&nbsp;{row.project_name ?? 'No project'}</td><td className={'num stat-note ' + (negative(row.amount) ?? '')}>{money(row.amount)}</td></tr>
+                  ))}
+                  <tr className={styles.totalRow}><td><strong>= In the company's accounts now</strong></td><td className={'num ' + (negative(d.bridge.now) ?? '')}><strong>{money(d.bridge.now)}</strong></td></tr>
+                </tbody>
+              </table>
+              <p className="stat-note">Clients' money in the company's accounts is worked out from the lines, never typed: money that came into a company account on its way to a project's own account, less what was passed on. It is not the company's, and is in neither money in nor money out.</p>
+            </div>
+          )}
 
           {d.client_money && (
             <div className="card">

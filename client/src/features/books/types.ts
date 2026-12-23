@@ -140,6 +140,9 @@ export type Overview = {
   project_accounts_total: string
   client_money_held: string
   company_money: string
+  // clients' money on its way to a project's own account, and the company's own money in its own accounts
+  clients_money_in_company_accounts: string
+  own_money_in_company_accounts: string
   month: string
   this_month: PlSummary
   this_year: PlSummary
@@ -264,6 +267,11 @@ export type ReportDocument = { name: string; title: string; subtitle: string; se
 export type PartnerRow = { id: string; code: string | null; name: string; is_active: boolean; opening: string; put_in: string; paid: string; balance: string }
 export type Partners = { partners: PartnerRow[]; totals: { put_in: string; paid: string; balance: string } }
 
+export type FeeSummary = { payments: string; fees_on_payments: string; payments_and_fees: string; taken_from_site: string; fees_charged: string; collected: string; not_collected: string }
+// One page of a money list. count: every line the filters keep; lines and total: the live ones among them;
+// mirrors_hidden: lines the import shows on another account too, left out so that the money counts once.
+export type EntriesPage = { entries: Entry[]; count: number; lines: number; total: string; mirrors_hidden: number; offset: number; limit: number; fee_summary: FeeSummary | null }
+
 export type Dashboard = {
   year: number
   scope: 'company' | 'projects' | 'project'
@@ -282,4 +290,7 @@ export type Dashboard = {
   // only for client money (all projects, or one): how the project accounts get to today's money
   client_money: { opening: string; received: string; paid_out: string; moved_to_company: string; put_back: string; today: string } | null
   glance: { income: string; costs: string; result_before_partners: string; paid_to_partners: string; result_after_partners: string; to_collect: string } | null
+  // only for the company: opening + money in - money out = the company's own money; with the clients' money that
+  // sits in the company's accounts (worked out from the lines) that is what the accounts hold
+  bridge: { own_opening: string; money_in: string; money_out: string; corrections: string; put_back: string; other: string; own_now: string; clients_money: string; now: string; clients: { project_id: string | null; project_name: string | null; amount: string }[] } | null
 }

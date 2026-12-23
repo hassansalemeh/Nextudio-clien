@@ -105,7 +105,7 @@ export type EntryFilters = {
   limit: number
 }
 
-export async function selectEntries(organizationId: string, filters: EntryFilters) {
+function entriesWhere(organizationId: string, filters: Omit<EntryFilters, 'limit'>): Prisma.books_entriesWhereInput {
   // A corrected line shows once, as its corrected version: the line first entered, the reversal that cancelled it,
   // and a correction that was undone again stay in the ledger but are left out of the lists.
   const superseded: Prisma.books_entriesWhereInput = { OR: [{ corrected_by: { isNot: null } }, { correction: { is: { undone_at: { not: null } } } }] }
@@ -124,9 +124,29 @@ export async function selectEntries(organizationId: string, filters: EntryFilter
     const contains = { contains: filters.q, mode: 'insensitive' as const }
     where.OR = [{ description: contains }, { counterparty_name: contains }, { external_ref: contains }]
   }
-  const rows = await prisma.books_entries.findMany({ where, include: ENTRY_INCLUDE, orderBy: [{ entry_date: 'desc' }, { id: 'desc' }], take: filters.limit })
+  return where
+}
+
+export async function selectEntries(organizationId: string, filters: EntryFilters) {
+  const rows = await prisma.books_entries.findMany({ where: entriesWhere(organizationId, filters), include: ENTRY_INCLUDE, orderBy: [{ entry_date: 'desc' }, { id: 'desc' }], take: filters.limit })
   const names = await namesFor(organizationId, rows)
   return rows.map((row) => mapEntry(row, names))
+}
+
+// One page of a money list, with the totals of EVERY line the filters keep (not of the page). A line the import
+// marked as shown on another account too (a mirror) is left out: the same money is in the list once, on its other
+// account. Reversed lines and their reversals are listed (struck through) and never counted.
+export async function selectEntriesPage(organizationId: string, filters: Omit<EntryFilters, 'limit'>, page: { offset: number; limit: number }) {
+  const every = entriesWhere(organizationId, filters)
+  const where: Prisma.books_entriesWhereInput = { ...every, is_mirror: false }
+  const [rows, count, live, mirrors] = await Promise.all([
+    prisma.books_entries.findMany({ where, include: ENTRY_INCLUDE, orderBy: [{ entry_date: 'desc' }, { id: 'desc' }], skip: page.offset, take: page.limit }),
+    prisma.books_entries.count({ where }),
+    prisma.books_entries.aggregate({ where: { ...where, ...LIVE_ENTRY }, _sum: { amount: true }, _count: { _all: true } }),
+    prisma.books_entries.count({ where: { ...every, is_mirror: true, ...LIVE_ENTRY } }),
+  ])
+  const names = await namesFor(organizationId, rows)
+  return { entries: rows.map((row) => mapEntry(row, names)), count, lines: live._count._all, total: cents(live._sum.amount ?? 0), mirrors_hidden: mirrors }
 }
 
 export async function selectEntry(organizationId: string, id: string, db: Db = prisma) {

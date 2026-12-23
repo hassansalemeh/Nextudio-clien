@@ -150,6 +150,8 @@ export async function projectsReport(organizationId: string, range: Range) {
     const site = mine.filter((row) => row.kind === 'project')
     const siteOf = (entryKind: string, side: 'debit' | 'credit') => sumOf(site.filter((row) => row.entry_kind === entryKind).map((row) => row[side]))
     const feesCharged = sumOf(mine.filter((row) => row.kind === 'income' && row.entry_kind === 'money_out').map((row) => row.credit - row.debit))
+    // the fee lines an import brought in are entries of their own (a discount is a debit there, and is not a charge)
+    const feesChargedApart = sumOf(mine.filter((row) => row.kind === 'income' && row.entry_kind === 'fee_adjust').map((row) => row.credit))
     const held = sumOf(toDate.filter((row) => row.project_id === project.id && row.kind === 'project').map((row) => row.credit - row.debit))
     return {
       project_id: project.id,
@@ -167,7 +169,7 @@ export async function projectsReport(organizationId: string, range: Range) {
       site_money_received: fromCents(siteOf('money_in', 'credit') + siteOf('opening', 'credit')),
       // a site cost entry also carries its fee (income credited in the same entry), which is not a site cost
       site_costs_paid: fromCents(siteOf('money_out', 'debit') - feesCharged + siteOf('opening', 'debit')),
-      fees_charged: fromCents(feesCharged),
+      fees_charged: fromCents(feesCharged + feesChargedApart),
       fees_taken_from_site: fromCents(siteOf('fee_from_site', 'debit')),
       site_money_held: fromCents(held),
     }
@@ -315,6 +317,10 @@ export async function overview(organizationId: string) {
   const centsOf = (value: string) => Math.round(Number(value) * 100)
   const money = accounts.filter((account) => account.kind === 'money')
   const moneyTotal = sumOf(money.map((account) => centsOf(account.balance)))
+  // money in transit belongs with the money accounts: a minus there is clients' money still in a company account
+  const inTransit = sumOf(accounts.filter((account) => account.kind === 'clearing').map((account) => centsOf(account.balance)))
+  const companyTotal = sumOf(money.filter((account) => account.project_id === null).map((account) => centsOf(account.balance)))
+  const clientsInCompany = sumOf((await reportsRepository.selectMoneyThrough(organizationId, null)).map((row) => row.cents))
   const held = sumOf(accounts.filter((account) => account.kind === 'project').map((account) => centsOf(account.balance)))
   const today = new Date().toISOString().slice(0, 10)
   const month = today.slice(0, 7)
@@ -331,11 +337,15 @@ export async function overview(organizationId: string) {
   return {
     money_accounts: money.map((account) => ({ id: account.id, code: account.code, name: account.name, money_type: account.money_type, balance: account.balance, is_active: account.is_active, project_id: account.project_id })),
     // the company's own accounts and the projects' accounts (client money) each have their total; they are never added
-    company_accounts_total: fromCents(sumOf(money.filter((account) => account.project_id === null).map((account) => centsOf(account.balance)))),
+    company_accounts_total: fromCents(companyTotal),
+    // clients' money on its way to a project's own account, worked out from the lines, and what is left: the
+    // company's own money in its own accounts
+    clients_money_in_company_accounts: fromCents(clientsInCompany),
+    own_money_in_company_accounts: fromCents(companyTotal - clientsInCompany),
     project_accounts_total: fromCents(sumOf(money.filter((account) => account.project_id !== null).map((account) => centsOf(account.balance)))),
     // client money held for site work sits inside the accounts above but is not the company's
     client_money_held: fromCents(held),
-    company_money: fromCents(moneyTotal - held),
+    company_money: fromCents(moneyTotal + inTransit - held),
     month,
     this_month: summary(thisMonth),
     this_year: summary(thisYear),

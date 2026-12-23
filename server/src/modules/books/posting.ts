@@ -30,6 +30,8 @@ export type EntryHeader = {
   partner_id?: string | null
   // counts on the partners' statements although no line is on a partners account (an imported line)
   for_partners?: boolean
+  // an imported line the source showed on two accounts: left out of the money lists and of people's statements
+  is_mirror?: boolean
   fee_percent?: number | null
   fee_amount?: number | null
   external_ref?: string | null
@@ -106,6 +108,7 @@ export async function postEntry(
       corrects_entry_id: bigIdOrNull(header.corrects_entry_id),
       partner_id: bigIdOrNull(header.partner_id),
       for_partners: header.for_partners ?? false,
+      is_mirror: header.is_mirror ?? false,
       fee_percent: header.fee_percent ?? null,
       fee_amount: header.fee_amount === null || header.fee_amount === undefined ? null : fromCents(cents(header.fee_amount)),
       external_ref: header.external_ref ?? null,
@@ -162,6 +165,7 @@ export async function reverseEntry(tx: Prisma.TransactionClient, organizationId:
       payment_id: original.payment_id,
       partner_id: original.partner_id,
       for_partners: original.for_partners,
+      is_mirror: original.is_mirror,
       corrects_entry_id: original.corrects_entry_id,
       fee_percent: original.fee_percent,
       fee_amount: original.fee_amount,

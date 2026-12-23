@@ -13,8 +13,9 @@
 // The admin's files are read from a folder OUTSIDE the repository (by default "books-import" next to the repo
 // folder) and are never copied anywhere. The project map (project-map.csv) is used for every name it has settled;
 // names it has not settled yet go to one stand-in project called "Unmapped", in memory only. When they are in the
-// folder, the client map (client-map.csv), the admin's decisions on shared invoice numbers (invoice-numbers.csv) and
-// the workbook ("...final.xlsx", for the project types) are used too.
+// folder, the client map (client-map.csv), the admin's decisions on shared invoice numbers (invoice-numbers.csv),
+// the admin's decisions on single lines of the ledger (ledger-decisions.csv) and the workbook ("...final.xlsx", for
+// the project types) are used too.
 //
 // Usage (from the repo root):
 //   node server/tools/test-harness/run-books-demo.cjs [--files <folder>] [--export <file.xlsx>]
@@ -53,8 +54,17 @@ function readArguments(argv) {
 
 const inside = (folder, file) => !path.relative(folder, file).startsWith('..') && !path.isAbsolute(path.relative(folder, file))
 
-// the day the export's own books were closed, as its "Money accounts" sheet names it; else the end of last month
+// The books are locked as the demo locks them: through the day before its open start date, which the export's
+// "DB month locks" sheet names. Else the day the export's own books were closed, as its "Money accounts" sheet
+// names it; else the end of last month.
 function lockDate(sheets) {
+  const locks = sheets.find((entry) => entry.sheet === 'DB month locks')
+  for (const row of locks ? locks.data.slice(0, 5) : []) {
+    for (const cell of row ?? []) {
+      const found = /open start date\s+(\d{4}-\d{2}-\d{2})/i.exec(String(cell ?? ''))
+      if (found && !Number.isNaN(Date.parse(found[1]))) return new Date(Date.parse(`${found[1]}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
+    }
+  }
   const sheet = sheets.find((entry) => entry.sheet === 'Money accounts')
   for (const row of sheet ? sheet.data.slice(0, 5) : []) {
     for (const cell of row ?? []) {
@@ -78,6 +88,7 @@ async function main() {
   const mapFile = path.resolve(args['--project-map'] ?? path.join(folder, 'project-map.csv'))
   const clientMapFile = path.join(folder, 'client-map.csv')
   const numbersFile = path.join(folder, 'invoice-numbers.csv')
+  const decisionsFile = path.join(folder, 'ledger-decisions.csv')
   const workbooks = fs.readdirSync(folder).filter((name) => /\.xlsx$/i.test(name) && !/export/i.test(name) && !name.startsWith('~$'))
   const workbookFile = workbooks.length === 1 ? path.join(folder, workbooks[0]) : null
   for (const file of [folder, exportFile, mapFile]) if (inside(REPO_ROOT, file)) throw new Error(`${file} is inside the repository: the admin's files must stay outside it`)
@@ -88,6 +99,7 @@ async function main() {
   const { parseProjectMap } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'projectMap.js'))
   const { parseClientMap } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'clientMap.js'))
   const { parseInvoiceNumbers } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'invoices.js'))
+  const { parseLedgerDecisions } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'ledgerDecisions.js'))
 
   const company = await h.seedCompany('Demo company')
   const book = await readWorkbook(exportFile)
@@ -100,10 +112,11 @@ async function main() {
   const projectMap = hasMap ? parseProjectMap(fs.readFileSync(mapFile, 'utf8')) : { rows: [], problems: [] }
   const clientMap = fs.existsSync(clientMapFile) ? parseClientMap(fs.readFileSync(clientMapFile, 'utf8')) : undefined
   const invoiceNumbers = fs.existsSync(numbersFile) ? parseInvoiceNumbers(fs.readFileSync(numbersFile, 'utf8')) : undefined
+  const ledgerDecisions = fs.existsSync(decisionsFile) ? parseLedgerDecisions(fs.readFileSync(decisionsFile, 'utf8')) : undefined
   const workbook = workbookFile ? await readWorkbook(workbookFile) : undefined
   const lockedThrough = args['--locked-through'] ?? lockDate(book)
   h.log(`loading the export into the in-memory database (locked through ${lockedThrough})...`)
-  const result = await runImport(book, { organizationId: company.orgId, lockedThrough, label: 'demo', apply: true, createMissingProjects: true, projectMap, clientMap, invoiceNumbers, workbook, unmappedProject: UNMAPPED, allowPending: true })
+  const result = await runImport(book, { organizationId: company.orgId, lockedThrough, label: 'demo', apply: true, createMissingProjects: true, projectMap, clientMap, invoiceNumbers, ledgerDecisions, workbook, unmappedProject: UNMAPPED, allowPending: true })
 
   for (const check of result.checks) if (!check.ok) h.log(`${check.required ? 'FAIL' : 'look'}: ${check.check}: ${check.workbook} / ${check.books}`)
   if (!result.applied) {
@@ -122,7 +135,7 @@ async function main() {
     for (const item of pending) console.log(`  - ${item}`)
     console.log('')
   }
-  for (const note of result.notes.filter((entry) => /admin's decision|project types|without a type|still have no type/.test(entry))) console.log(`  note: ${note}`)
+  for (const note of result.notes.filter((entry) => /admin's decision|project types|without a type|still have no type|salary line|shown on another account/.test(entry))) console.log(`  note: ${note}`)
   if (!clientMap) console.log(`No client map at ${clientMapFile}: clients were matched by exact name only.`)
   if (!hasMap) console.log(`No project map at ${mapFile}: every project name went to "${UNMAPPED}".`)
   else if (projectMap.problems.length > 0) console.log(`The project map still has ${projectMap.problems.length} open line(s): ${unmapped.rows[0].lines} entries are on the stand-in project "${UNMAPPED}" for now.`)

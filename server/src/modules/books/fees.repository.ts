@@ -121,6 +121,21 @@ export async function selectFeeTotals(organizationId: string, projectId: string 
   return { charged: cents(charged._sum.fee_amount ?? 0), moved: cents(moved._sum.amount ?? 0), discounted: cents(discounts._sum.discount_amount ?? 0), invoiced: cents(discounts._sum.charged_total ?? 0) }
 }
 
+// Fees between two dates, for one project or (null) all of them: charged on site costs, taken straight from site
+// money, and earned fees moved to the company (whole cents, live entries only)
+export async function selectFeeSummary(organizationId: string, range: { from: string | null; to: string | null }, projectId: string | null, db: Db = prisma) {
+  const where = {
+    organization_id: BigInt(organizationId),
+    ...(projectId === null ? {} : { project_id: BigInt(projectId) }),
+    ...LIVE_ENTRY,
+    ...(range.from || range.to ? { entry_date: { ...(range.from ? { gte: dateInput(range.from) } : {}), ...(range.to ? { lte: dateInput(range.to) } : {}) } } : {}),
+  }
+  const charged = await db.books_entries.aggregate({ where: { ...where, kind: { in: FEE_CHARGE_KINDS } }, _sum: { fee_amount: true } })
+  const taken = await db.books_entries.aggregate({ where: { ...where, kind: 'fee_from_site' }, _sum: { amount: true } })
+  const moved = await db.books_entries.aggregate({ where: { ...where, kind: 'fee_move' }, _sum: { amount: true } })
+  return { charged: cents(charged._sum.fee_amount ?? 0), taken: cents(taken._sum.amount ?? 0), moved: cents(moved._sum.amount ?? 0) }
+}
+
 const INVOICE_INCLUDE = { entries: { include: { entry: { select: { entry_date: true, description: true } } }, orderBy: { entry_id: 'asc' } } } satisfies Prisma.books_fee_invoicesInclude
 type InvoiceRow = Prisma.books_fee_invoicesGetPayload<{ include: typeof INVOICE_INCLUDE }>
 

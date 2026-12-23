@@ -252,4 +252,4 @@ async function makeBooksFixture(serverDir, dir, change = () => undefined) {
   return writeBook(serverDir, path.join(dir, 'invented-export.xlsx'), sheets)
 }
 
-module.exports = { makeBooksFixture, ledgerPairs }
+module.exports = { makeBooksFixture, ledgerPairs, ACCOUNTS: { SAFE, BANK, VILLA, OFFICE }, CODES, NAMES }

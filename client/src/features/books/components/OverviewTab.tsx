@@ -16,7 +16,7 @@ function OverviewTab() {
   return (
     <>
       <dl className="dashboard-metrics">
-        <div className={styles.kpiMain}><dt>The company's own money</dt><dd className={negative(data.company_money)}>{money(data.company_money)}<span>Safe, Whish, banks and cards, without client money</span></dd></div>
+        <div className={styles.kpiMain}><dt>The company's own money</dt><dd className={negative(data.own_money_in_company_accounts)}>{money(data.own_money_in_company_accounts)}<span>In its own accounts (safe, Whish, banks and cards), without clients' money</span></dd></div>
         <div><dt>Client money held</dt><dd className={negative(data.client_money_held)}>{money(data.client_money_held)}<span>For site work, not the company's. Never added to the company's money</span></dd></div>
         <div><dt>Still to collect</dt><dd>{money(data.to_collect)}<span><Link to="/books/to-collect">Invoices to collect</Link></span></dd></div>
       </dl>
@@ -30,8 +30,8 @@ function OverviewTab() {
       )}
 
       {[
-        { title: "The company's accounts", accounts: data.money_accounts.filter((account) => account.project_id === null), total: data.company_accounts_total },
-        { title: 'Project accounts (client money)', accounts: data.money_accounts.filter((account) => account.project_id !== null), total: data.project_accounts_total },
+        { title: "The company's accounts", accounts: data.money_accounts.filter((account) => account.project_id === null), total: data.company_accounts_total, own: true },
+        { title: 'Project accounts (client money)', accounts: data.money_accounts.filter((account) => account.project_id !== null), total: data.project_accounts_total, own: false },
       ].filter((group) => group.accounts.length > 0).map((group) => (
         <div className="card" key={group.title}>
           <h2>{group.title}</h2>
@@ -47,6 +47,8 @@ function OverviewTab() {
                 </tr>
               ))}
               <tr className={styles.totalRow}><td></td><td><strong>Total</strong></td><td></td><td className={'num ' + (negative(group.total) ?? '')}><strong>{money(group.total)}</strong></td></tr>
+              {group.own && Number(data.clients_money_in_company_accounts) !== 0 && <tr><td></td><td>Less clients' money in these accounts (worked out from the lines)</td><td></td><td className="num">{money(data.clients_money_in_company_accounts)}</td></tr>}
+              {group.own && Number(data.clients_money_in_company_accounts) !== 0 && <tr className={styles.totalRow}><td></td><td><strong>The company's own money</strong></td><td></td><td className={'num ' + (negative(data.own_money_in_company_accounts) ?? '')}><strong>{money(data.own_money_in_company_accounts)}</strong></td></tr>}
             </tbody>
           </table>
         </div>

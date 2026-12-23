@@ -9,6 +9,7 @@ import type { EntryFilters } from './entries.repository'
 import {
   accountBody,
   categoryBody,
+  entriesPageQuery,
   entriesQuery,
   feeFromSiteBody,
   idParams,
@@ -30,6 +31,7 @@ import {
   createMoneyOut,
   createTransfer,
   listEntries,
+  listEntriesPage,
   listPaymentsToPost,
   loadEntry,
   postPayment,
@@ -109,6 +111,15 @@ export function registerBooksRoutes(app: Express) {
   app.get('/api/books/entries', allow(Role.Admin), booksEnabled, validate({ query: entriesQuery }), async (req, res) => {
     try {
       res.json(await listEntries(organizationIdOf(req), req.query as unknown as EntryFilters))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the entries')
+    }
+  })
+
+  // one page of a list, with the totals of every line the filters keep (mirror lines left out)
+  app.get('/api/books/entries/page', allow(Role.Admin), booksEnabled, validate({ query: entriesPageQuery }), async (req, res) => {
+    try {
+      res.json(await listEntriesPage(organizationIdOf(req), req.query as unknown as Parameters<typeof listEntriesPage>[1]))
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the entries')
     }

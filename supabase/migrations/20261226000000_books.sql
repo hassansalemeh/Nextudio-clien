@@ -202,6 +202,9 @@ create table books_entries (
     partner_id        bigint,
     -- counts on the partners' statements although no line is on a partners account (lines of the imported history)
     for_partners      boolean not null default false,
+    -- an imported line that the source showed on two accounts (a company account and a project's own account):
+    -- this copy keeps its account's balance right, and is left out of the money lists and of people's statements
+    is_mirror         boolean not null default false,
     fee_percent       numeric(5,2) check (fee_percent between 0 and 100),
     -- a site cost: the fee it was charged at that rate (charged, not collected)
     fee_amount        numeric(14,2) check (fee_amount >= 0),

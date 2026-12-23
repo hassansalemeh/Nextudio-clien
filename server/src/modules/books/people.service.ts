@@ -158,6 +158,7 @@ function companyCash(flow: Flow): Flow | null {
   return flow.kind === 'transfer' ? null : flow
 }
 const DASHBOARD_LABELS: Record<string, string> = { ...FLOW_LABELS, from_project: 'Moved from project accounts' }
+const dayBefore = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
 
 export type DashboardQuery = { year: number | null; scope: 'company' | 'projects' | 'project'; project_id: string | null; month: string | null }
 
@@ -206,6 +207,38 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
           put_back: fromCents(sumFlows('in', other)),
           today: fromCents(sumOf(balances.map((row) => row.closing))),
         }
+  // How the company gets from the opening to today's money. Clients' money that sits in the company's accounts on
+  // its way to a project's own account is not the company's: it is worked out from the lines (never typed) and
+  // kept apart, so that opening + money in - money out is the company's own money, and that plus the clients'
+  // money is what the accounts hold.
+  let bridge = null
+  if (query.scope === 'company') {
+    const net = (kinds: (flow: Flow) => boolean) => sumOf(everyFlow.filter(kinds).map((flow) => flow.in - flow.out))
+    const clients = await reportsRepository.selectMoneyThrough(organizationId, to)
+    const clientsNow = sumOf(clients.map((row) => row.cents))
+    const clientsBefore = sumOf((await reportsRepository.selectMoneyThrough(organizationId, dayBefore(from))).map((row) => row.cents))
+    const now = sumOf(balances.map((row) => row.closing))
+    const ownOpening = sumOf(balances.map((row) => row.opening)) + net((flow) => flow.entry_kind === 'opening') - clientsBefore
+    const moneyIn = sumOf(flows.map((flow) => flow.in))
+    const moneyOut = sumOf(flows.map((flow) => flow.out))
+    const corrections = net((flow) => flow.entry_kind === 'correction')
+    // cash a company account gave back to a project's own account: neither money in nor money out
+    const putBack = sumOf(everyFlow.filter((flow) => MOVES.has(flow.entry_kind) && flow.with_project).map((flow) => flow.out))
+    const ownNow = now - clientsNow
+    bridge = {
+      own_opening: fromCents(ownOpening),
+      money_in: fromCents(moneyIn),
+      money_out: fromCents(moneyOut),
+      corrections: fromCents(corrections),
+      put_back: fromCents(putBack),
+      // anything the rows above do not explain: shown, so that the table always adds up
+      other: fromCents(ownNow - (ownOpening + moneyIn - moneyOut + corrections - putBack)),
+      own_now: fromCents(ownNow),
+      clients_money: fromCents(clientsNow),
+      now: fromCents(now),
+      clients: clients.map((row) => ({ project_id: row.project_id, project_name: row.project_name, amount: fromCents(row.cents) })),
+    }
+  }
   return {
     year,
     scope: query.scope,
@@ -220,6 +253,7 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
     fees_not_moved: fromCents(fees.charged - fees.discounted - fees.moved),
     accounts: balances.filter((row) => row.opening !== 0 || row.in !== 0 || row.out !== 0).map((row) => ({ account_id: row.id, code: row.code, name: row.name, opening: fromCents(row.opening), in: fromCents(row.in), out: fromCents(row.out), now: fromCents(row.closing) })),
     client_money: clientMoney,
+    bridge,
     months,
     month,
     categories: [...byCategory.entries()].map(([label, sum]) => ({ label, in: fromCents(sum.in), out: fromCents(sum.out) })).sort((x, y) => Number(y.in) + Number(y.out) - Number(x.in) - Number(x.out)),

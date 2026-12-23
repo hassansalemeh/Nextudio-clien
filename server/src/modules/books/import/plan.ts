@@ -46,6 +46,10 @@ export type EntrySpec = {
   category: { direction: 'in' | 'out'; name: string } | null
   project: string | null
   who: string | null
+  // the employee a salary line without a name is for: the one employee its description names
+  employee: string | null
+  // the demo shows this money on another account too: this copy is left out of the money lists
+  mirror: boolean
   partner: string | null
   // on the partners' statements although it is not posted to a partners account (shared when no partner is named)
   forPartners: boolean
@@ -166,6 +170,20 @@ export function buildPlan(data: ExportData): Plan {
   // ---- how the demo itself read each line: a transfer, or money in / out ----
   const lineKinds = new Map<string, string>()
   for (const line of data.bookLines) lineKinds.set([line.accountId, line.date, line.cents, line.description].join('|'), line.kind)
+  // how many lines the demo marks as shown on another account too, per line
+  const mirrors = new Map<string, number>()
+  for (const line of data.bookLines) if (line.mirror) mirrors.set([line.accountId, line.date, line.cents, line.description].join('|'), (mirrors.get([line.accountId, line.date, line.cents, line.description].join('|')) ?? 0) + 1)
+  const isMirror = (row: LedgerRow) => {
+    const line = [row.accountId, row.date, row.debit + row.credit, row.description].join('|')
+    const left = mirrors.get(line) ?? 0
+    if (left > 0) mirrors.set(line, left - 1)
+    return left > 0
+  }
+  // a salary line that names nobody is for the one employee whose name is in its description, as the demo reads it
+  const words = (value: string) => ` ${value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `
+  const employeesNamed = (description: string) => data.employees.filter((employee) => employee.name.trim() !== '' && words(description).includes(words(employee.name)))
+  const unnamedStaff: string[] = []
+  const namedStaff: string[] = []
   const typedKinds = new Map<string, Set<string>>()
   for (const entry of data.typedEntries) typedKinds.set(`${entry.date}|${entry.cents}`, (typedKinds.get(`${entry.date}|${entry.cents}`) ?? new Set()).add(entry.kind))
   const readAs = (row: LedgerRow) => {
@@ -238,7 +256,20 @@ export function buildPlan(data: ExportData): Plan {
     } else kind = 'correction'
 
     const partnerLine = kind === 'money_in' || kind === 'money_out' ? partnersOf(debit) : null
-    const lineProject = (role: Role | undefined) => (role === 'client_money' || role === 'project_account' ? accountProject : null)
+    // A line on a project's own account or on client money held belongs to that account's project. A line on an
+    // income, cost or passed-on account carries the project the ledger names, as an entry typed in Books does (so
+    // the per-project report sees its fees). The company's own money, transit, openings and partners carry none.
+    const NO_PROJECT: (Role | undefined)[] = ['money', 'transit', 'opening', 'partners']
+    const lineProject = (role: Role | undefined) => (role === 'client_money' || role === 'project_account' ? accountProject : NO_PROJECT.includes(role) ? null : project)
+    const who = debit.who || credit.who || null
+    let employee: string | null = null
+    if (kind === 'money_out' && who === null && accounts.get(debit.code)?.report_group === 'staff') {
+      const named = employeesNamed(debit.description)
+      if (named.length === 1) {
+        employee = named[0].name
+        namedStaff.push(`row ${debit.row} to ${employee}`)
+      } else unnamedStaff.push(`row ${debit.row} (${named.length === 0 ? 'its description names no employee' : `its description names ${named.map((row) => row.name).join(' and ')}`})`)
+    }
     entries.push({
       source: `General ledger rows ${debit.row} and ${credit.row}${debit.type ? `: ${debit.type}` : ''}`.slice(0, 300),
       date: debit.date,
@@ -247,7 +278,9 @@ export function buildPlan(data: ExportData): Plan {
       description: (debit.description || debit.type || 'Imported line').slice(0, 500),
       category,
       project,
-      who: debit.who || credit.who || null,
+      who,
+      employee,
+      mirror: (kind === 'money_in' || kind === 'money_out') && isMirror(debit),
       partner: partnerLine && partnerLine.partners.size === 1 ? [...partnerLine.partners][0] : null,
       forPartners: partnerLine !== null,
       feeCents,
@@ -260,6 +293,10 @@ export function buildPlan(data: ExportData): Plan {
   }
   const unplaced = [...partnerGroups.values()].flat().filter((group) => !group.used).length
   if (unplaced > 0) notes.push(`${unplaced} line(s) of the "Partner lines" sheet match no money line of the General ledger`)
+  const unplacedMirrors = [...mirrors.values()].reduce((sum, left) => sum + left, 0)
+  if (unplacedMirrors > 0) notes.push(`${unplacedMirrors} line(s) the "2026 book lines" sheet marks as shown on another account too match no money line of the General ledger`)
+  if (namedStaff.length > 0) notes.push(`${namedStaff.length} salary line(s) without a name were given to the employee their description names: General ledger ${namedStaff.join(', ')}`)
+  if (unnamedStaff.length > 0) notes.push(`ASK: ${unnamedStaff.length} salary line(s) name nobody and could not be given to one employee: General ledger ${unnamedStaff.join(', ')}. They are loaded without an employee`)
   const uncategorised = entries.filter((entry) => (entry.kind === 'money_in' || entry.kind === 'money_out') && entry.category === null).length
   if (uncategorised > 0) notes.push(`${uncategorised} money lines post to an account that no money-in type or money-out category names: they are loaded without a category`)
   return { accounts: [...accounts.values()], categories, entries, designProjects: [...designProjects], ledger, problems, notes }

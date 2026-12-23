@@ -134,8 +134,11 @@ async function balanceSheetDoc(organizationId: string, query: DocumentQuery): Pr
     total: ['', `Total ${heading.toLowerCase()}`, money(sumOf(mine.map((row) => row.closing)) + extraCents)],
   })
   const assets = list(['money', 'clearing'])
-  const ownMoney = assets.filter((row) => row.project_id === null)
-  const clientMoney = assets.filter((row) => row.project_id !== null)
+  const ownMoney = assets.filter((row) => row.kind === 'money' && row.project_id === null)
+  const clientMoney = assets.filter((row) => row.kind === 'money' && row.project_id !== null)
+  // money in transit is not the company's money: it has its own section and is never added to the company's accounts
+  const transit = assets.filter((row) => row.kind === 'clearing')
+  const transitSection = { ...section('Money in transit (not the company\'s money)', transit), note: "Money on its way between a company account and a project's own account. A minus amount is clients' money that is still inside the company's accounts." }
   const owed = list(['project', 'pass_through'])
   const own = list(['equity', 'partners'])
   const result = sumOf(rows.filter((row) => row.kind === 'income').map((row) => row.closing)) - sumOf(rows.filter((row) => row.kind === 'expense').map((row) => row.closing))
@@ -148,9 +151,10 @@ async function balanceSheetDoc(organizationId: string, query: DocumentQuery): Pr
     sections: [
       section("In the company's accounts", ownMoney),
       ...(clientMoney.length > 0 ? [section('In project accounts (client money)', clientMoney)] : []),
+      ...(transit.length > 0 ? [transitSection] : []),
       section('Held for others', owed),
       section('Partners and results', own, [['', 'Result to date (income less costs)', money(result)]], result),
-      { columns: [{ label: '' }, { label: 'Amount', right: R }], rows: [["In the company's accounts", money(sumOf(ownMoney.map((row) => row.closing)))], ...(clientMoney.length > 0 ? [['In project accounts (client money)', money(sumOf(clientMoney.map((row) => row.closing)))]] : []), ['Held for others', money(sumOf(owed.map((row) => row.closing)))], ['Partners and results', money(sumOf(own.map((row) => row.closing)) + result)]], total: [totalAssets === totalOther ? 'Balanced' : 'NOT balanced', money(totalAssets - totalOther)] },
+      { columns: [{ label: '' }, { label: 'Amount', right: R }], rows: [["In the company's accounts", money(sumOf(ownMoney.map((row) => row.closing)))], ...(clientMoney.length > 0 ? [['In project accounts (client money)', money(sumOf(clientMoney.map((row) => row.closing)))]] : []), ...(transit.length > 0 ? [['Money in transit (not the company\'s money)', money(sumOf(transit.map((row) => row.closing)))]] : []), ['Held for others', money(sumOf(owed.map((row) => row.closing)))], ['Partners and results', money(sumOf(own.map((row) => row.closing)) + result)]], total: [totalAssets === totalOther ? 'Balanced' : 'NOT balanced', money(totalAssets - totalOther)] },
     ],
   }
 }
@@ -300,6 +304,7 @@ async function personDoc(organizationId: string, query: DocumentQuery, who: 'sup
       organization_id: org,
       [who === 'supplier' ? 'supplier_id' : 'employee_id']: BigInt(id),
       kind: { in: ['money_in', 'money_out'] },
+      is_mirror: false,
       reversal_of_id: null,
       reversed_at: null,
       entry_date: { ...(query.from ? { gte: dateInput(query.from) } : {}), ...(query.to ? { lte: dateInput(query.to) } : {}) },

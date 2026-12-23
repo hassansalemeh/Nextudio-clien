@@ -5,6 +5,7 @@ import { postEntry } from '../posting'
 import { type CheckRow, computeChecks, customerChecks } from './checks'
 import { type ClientMap, settledClients } from './clientMap'
 import { invoiceChecks, type InvoiceNumberDecisions, loadedInvoiceNumbers, loadInvoices } from './invoices'
+import { applyLedgerDecisions, type LedgerDecisions } from './ledgerDecisions'
 import { buildPlan, type Plan } from './plan'
 import { mapKey, type ProjectMap, settledNames } from './projectMap'
 import { type ExportData, key, parseExport, parseProjectOverview, type Sheets } from './workbook'
@@ -51,6 +52,8 @@ export type ImportOptions = {
   clientMap?: ClientMap
   // the admin's decision for every number two invoices of the export share (see invoices.ts)
   invoiceNumbers?: InvoiceNumberDecisions
+  // the admin's decisions about single lines of the ledger (see ledgerDecisions.ts)
+  ledgerDecisions?: LedgerDecisions
   // the admin's workbook (not the export): only its "Projects overview" sheet is read, for the project types
   workbook?: Sheets
 }
@@ -68,11 +71,15 @@ export type ImportResult = {
 const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value))
 
 // Everything that can be worked out, and refused, without a database
-export function prepare(exportBook: Sheets, options: Pick<ImportOptions, 'lockedThrough'>): { plan: Plan; data: ExportData; problems: string[] } {
+export function prepare(exportBook: Sheets, options: Pick<ImportOptions, 'lockedThrough' | 'ledgerDecisions'>): { plan: Plan; data: ExportData; problems: string[] } {
   const { data, problems } = parseExport(exportBook)
+  // the admin's decisions change the ledger first, so that the plan and every check read one ledger
+  const decided = problems.length === 0 && options.ledgerDecisions ? applyLedgerDecisions(data, options.ledgerDecisions) : { problems: options.ledgerDecisions?.problems ?? [], notes: [] }
+  problems.push(...decided.problems)
   if (!isDate(options.lockedThrough)) problems.push('the lock date must be a date like 2026-01-31')
   if (problems.length > 0) return { plan: { accounts: [], categories: [], entries: [], designProjects: [], ledger: { rows: 0, debit: 0, credit: 0 }, problems, notes: [] }, data, problems }
   const plan = buildPlan(data)
+  plan.notes.unshift(...decided.notes)
   return { plan, data, problems: [...new Set([...problems, ...plan.problems])] }
 }
 
@@ -562,7 +569,7 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
   for (const entry of plan.entries) {
     const who = entry.who ? key(entry.who) : null
     const supplierId = who ? (supplierIds.get(who)?.toString() ?? null) : null
-    const employeeId = who && supplierId === null ? (employeeIds.get(who) ?? null) : null
+    const employeeId = entry.employee ? (employeeIds.get(key(entry.employee)) ?? null) : who && supplierId === null ? (employeeIds.get(who) ?? null) : null
     await postEntry(
       tx,
       organizationId,
@@ -578,6 +585,7 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
         counterparty_name: supplierId === null && employeeId === null ? entry.who : null,
         partner_id: entry.partner ? (partnerIds.get(key(entry.partner)) ?? null) : null,
         for_partners: entry.forPartners,
+        is_mirror: entry.mirror,
         fee_amount: entry.feeCents === null ? null : entry.feeCents / 100,
         import_batch_id: batch.id.toString(),
         import_source: entry.source,
@@ -610,7 +618,7 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
 }
 
 // Reads only: are the books still what the export says? Run any time after the import.
-export async function runCheck(exportBook: Sheets, options: Pick<ImportOptions, 'organizationId' | 'lockedThrough' | 'label' | 'names'>): Promise<ImportResult> {
+export async function runCheck(exportBook: Sheets, options: Pick<ImportOptions, 'organizationId' | 'lockedThrough' | 'label' | 'names' | 'ledgerDecisions'>): Promise<ImportResult> {
   const { plan, data, problems } = prepare(exportBook, options)
   const result: ImportResult = { applied: false, ok: false, problems, notes: [...plan.notes], checks: [], counts: emptyCounts(plan) }
   if (problems.length > 0) return result

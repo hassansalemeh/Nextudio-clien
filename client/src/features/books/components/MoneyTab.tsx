@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { useToast } from '../../../shared/components/Toast'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
@@ -8,9 +7,9 @@ import { booksGet, booksPost } from '../api'
 import styles from '../Books.module.css'
 import { money } from '../format'
 import type { BooksData, Entry, PaymentToPost } from '../types'
-import EntriesTable from './EntriesTable'
-import EntryFilters, { ListTotal } from './EntryFilters'
-import { filterQuery, NO_FILTERS } from '../listTools'
+import EntryFilters from './EntryFilters'
+import EntryList from './EntryList'
+import { NO_FILTERS } from '../listTools'
 import type { Filters } from '../listTools'
 import EntryForm from './EntryForm'
 
@@ -20,8 +19,8 @@ function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksDat
   const toast = useToast()
   const kind = direction === 'in' ? 'money_in' : 'money_out'
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
-  const listPath = `/entries${filterQuery(kind, filters)}`
-  const entries = useLoadData(() => booksGet<Entry[]>(listPath), [listPath], 'Could not load the entries.')
+  // goes up after every save, so that the list (and its totals) loads again
+  const [version, setVersion] = useState(0)
   const toPost = useLoadData(() => (direction === 'in' ? booksGet<PaymentToPost[]>('/payments-to-post') : Promise.resolve([])), [direction], 'Could not load the payments.')
   const [postAccount, setPostAccount] = useState('')
   const [postCategory, setPostCategory] = useState('')
@@ -31,7 +30,8 @@ function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksDat
   const feeCategories = data.categories.filter((c) => c.direction === 'in' && c.is_active && c.records_payment)
 
   async function refresh() {
-    await Promise.all([entries.reload(), toPost.reload(), data.reload()])
+    setVersion((current) => current + 1)
+    await Promise.all([toPost.reload(), data.reload()])
   }
 
   function saved(entry: Entry) {
@@ -104,9 +104,7 @@ function MoneyTab({ direction, data }: { direction: 'in' | 'out'; data: BooksDat
       <div className="card">
         <h2>Recorded</h2>
         <EntryFilters data={data} filters={filters} onChange={setFilters} direction={direction} />
-        {entries.data && <ListTotal entries={entries.data} />}
-        {entries.error && <p className="error-message">{entries.error}</p>}
-        {entries.loading && !entries.data ? <PageLoader label="Loading..." /> : <EntriesTable entries={entries.data ?? []} onChanged={refresh} data={data} emptyMessage={Object.values(filters).some(Boolean) ? 'Nothing matches these filters.' : undefined} />}
+        <EntryList kind={kind} filters={filters} version={version} onChanged={refresh} data={data} emptyMessage={Object.values(filters).some(Boolean) ? 'Nothing matches these filters.' : undefined} feeSummary={direction === 'out'} />
       </div>
     </>
   )

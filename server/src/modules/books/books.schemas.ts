@@ -123,6 +123,12 @@ export const entriesQuery = z.object({
   limit: z.coerce.number().int().min(1).max(5000).optional().default(1000),
 })
 
+// one page of a money list; its totals are of every line the filters keep
+export const entriesPageQuery = entriesQuery.omit({ limit: true }).extend({
+  limit: z.coerce.number().int().min(1).max(500).optional().default(100),
+  offset: z.coerce.number().int().min(0).optional().default(0),
+})
+
 export const lockMonthBody = z.object({ confirm_unmatched: z.boolean().optional().default(false) })
 // a month is never reopened without a written reason
 export const reopenMonthBody = z.object({ reason: text('Reason', { max: 500 }) })

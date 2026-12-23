@@ -1,5 +1,4 @@
 import { query } from './api'
-import type { Entry } from './types'
 
 // Sort and search for the Partners, Suppliers and Employees lists
 export type SortKey = 'name' | 'code' | 'amount'
@@ -31,10 +30,12 @@ export const yearEnd = (date: string) => `${date.slice(0, 4)}-12-31`
 export type Filters = { account: string; project: string; category: string; q: string; from: string; to: string }
 export const NO_FILTERS: Filters = { account: '', project: '', category: '', q: '', from: '', to: '' }
 
+// how many lines of a money list are on screen at a time (the totals are always of every line)
+export const PAGE_SIZE = 100
+
 export const filterQuery = (kind: string, filters: Filters) =>
   query({
     kind,
-    limit: '1000',
     account_id: filters.account && filters.account !== 'company' ? filters.account : null,
     scope: filters.account === 'company' ? 'company' : null,
     project_id: filters.project,
@@ -44,5 +45,4 @@ export const filterQuery = (kind: string, filters: Filters) =>
     to: filters.to,
   })
 
-// reversed lines and their reversals are shown struck through and never counted
-export const liveTotal = (entries: Entry[]) => entries.filter((e) => e.reversed_at === null && e.reversal_of_id === null).reduce((total, e) => total + Number(e.amount), 0)
+export const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
