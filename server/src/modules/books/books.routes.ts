@@ -205,8 +205,8 @@ export function registerBooksRoutes(app: Express) {
   app.put('/api/books/locked-through', allow(Role.Admin), booksEnabled, validate({ body: lockedThroughBody }), async (req, res) => {
     try {
       // locked_before is the start date of the open books: everything up to the day before it is locked
-      const { locked_before, locked_through } = req.body as { locked_before: string | null; locked_through: string | null }
-      const through = locked_before ? new Date(Date.parse(`${locked_before}T00:00:00Z`) - 86400000).toISOString().slice(0, 10) : locked_through
+      const { locked_before, locked_through } = req.body as { locked_before?: string | null; locked_through?: string | null }
+      const through = locked_before ? new Date(Date.parse(`${locked_before}T00:00:00Z`) - 86400000).toISOString().slice(0, 10) : locked_before === null ? null : (locked_through ?? null)
       res.json(await moveLockedThrough(organizationIdOf(req), through))
     } catch (err) {
       sendBooksError(res, err, 'Failed to move the lock date')

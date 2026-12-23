@@ -195,6 +195,31 @@ node dist/scripts/check-books.js  --org <id> --workbook <path> --export <path> -
 - Fixed open invoices: one open item per row, and the total still to collect is equal.
 - Output: a table of check, workbook value, Books value and difference. Any difference over half a cent fails the check.
 
+### 8.5 As built: the scripts and the mapping file
+
+```
+node dist/scripts/import-books.js --org <company> --workbook <file.xlsx> --map <mapping.json>
+     --locked-through <YYYY-MM-DD> [--export <demo-export.xlsx>] [--demo-rows-entered-by-hand] [--apply]
+node dist/scripts/check-books.js  (same arguments, reads only)
+```
+
+Without `--apply` everything is posted and checked inside a transaction that is rolled back. With it, the load is kept only if every check passes; then the books are locked through the lock date and Site Accounts is archived. The scripts use whatever database the server is configured for, so running them against the live database is the admin's decision alone; they were only ever run on the in-memory test database.
+
+The mapping file is JSON, kept beside the workbook, never in the repository. It is the only place a real name or code appears:
+
+| Key | What it says |
+|---|---|
+| `label`, `opening_date` | The import's name (a second load with the same name is refused) and the date opening balances are posted on. |
+| `equity_account`, `accounts` | Code, name, kind (and money type or profit-and-loss heading) of every account the rules post to. Existing codes are reused, missing ones are created. |
+| `categories` | Optional categories to create, so imported lines show a type. |
+| `sheets` | Each sheet by name: `{ account }` for a company account, `{ project_id, account, cash_account }` for a project account, `{ check: true }` for a totals sheet, `{ ignore: true }`. A sheet not listed stops the import. |
+| `rules` | Each Category or Type label (optionally `"Sheet|label"`): `{ post: code }`, `{ site: true }`, `{ pair: group, fee?: income code, else?: "site" }`, `{ opening: true }`. A label not listed stops the import. |
+| `projects`, `who`, `dates` | Project labels → project ids (or null for the office); names → supplier, employee or client; a date for a line the sheet left undated. |
+| `export` | For the demo export: fee-rate projects, suppliers (an id, `"create"` or `"skip"`), employees (an id or `"skip"`), open invoices (client and project). |
+| `checks` | The workbook's own totals to compare with: labelled amounts on a totals sheet, a per-project table, and line lists. |
+
+When the admin's newest workbook differs (a renamed sheet, a split project, a line moved to another category), only this file changes. The dry run prints every sheet, label, project and name it can't place.
+
 ### 8.4 Testing it without the real files
 
 A committed generator (`server/tools/test-harness/make-books-fixture.cjs`) writes an **invented** workbook and export of exactly the same shape (every sheet kind A–E, the undated row, float noise, a two-sheet transfer, a text reference, a blank fee rate) into a temp folder, with a matching mapping file. Everything in them is made up. `run-books-import-test.cjs` then runs the import and check scripts against PGlite: a clean apply, a re-run refused, a changed amount making the check fail with nothing written, an unmapped label refusing `--apply`, and an unpaired transfer refusing `--apply`.
@@ -245,6 +270,23 @@ Each was taken as the safest option that can be changed later.
 6. **`employees`, `invoices` and `payments` get a `(organization_id, id)` unique key**, so Books' same-company foreign keys can point to them. `id` was already unique, so no data changes.
 7. **Libraries:** `read-excel-file` (server) and `signature_pad` (client). Its sibling `write-excel-file` is a development-only dependency, used only to build the invented test workbook. CSV statements are read by a small parser in Books, rather than adding a third library.
 8. **The migration can't be mirrored into `deploy/godaddy/` from the branch**: that folder is gitignored and isn't in the worktree. Copy `supabase/migrations/20261225000000_books.sql` there by hand before deploying.
+
+9. **A project account is created the first time the project is used**, with the code `PRJ-<project id>`. The admin can change the code in Accounts & categories. The import uses the codes of its mapping file instead.
+10. **`books_enabled` is switched on per company by hand in the database** (`update organizations set books_enabled = true where id = …`). There is no screen for it, so a company can't switch it on by accident.
+11. **Reversing a Books entry never cancels the payment it recorded.** The payment goes back to "Payments not in the books yet". If the money itself was wrong, the payment is cancelled on the Payments page.
+12. **Transfers are only between two money accounts, or between two project accounts.** Money moving between the company and a project is client site money, a site cost, or a fee taken from site money, never a plain transfer.
+13. **The receipt reader in Books uses the same company consent switch as Site Accounts** (`site_accounts_reader_enabled`). A voucher's photo is saved once, in its own table, and never replaced.
+14. **Statements travel as base64 inside JSON, up to 3 MB.** Two statements of the same account can't overlap in dates. Matching by hand waives the 3-day rule only, never the account, the amount or the direction.
+15. **Profit and loss "after partners" = result before partners − what was paid to partners.** Money the partners put in is shown beside it and not counted as income.
+16. **"Pay salary" refuses a second salary for the same employee and month** unless the admin confirms. Books has its own "add supplier" on the shared `suppliers` table.
+17. **The import pairs the two sides of an event in memory** (same amount, at most 3 days apart, different sheets) and posts one entry, instead of passing both through a clearing account. The clearing account kind stays in the chart for a later need.
+18. **The import never creates a project, client or employee**, and never loads rows typed into the demo after the lock date. It stops and lists them; the admin enters them in Books by hand and runs again with `--demo-rows-entered-by-hand`.
+19. **Imported site costs are charged no fee.** The fees of the locked history are the ones the workbook lists.
+20. **A fee invoice is numbered `FEE-0001…` inside Books**, not in the Invoices module (OQ-A5).
+21. **Each project says what its fees count as** (design or contracting), default contracting, instead of guessing from the free-text service types (OQ-A4).
+22. **The duplicate warning is a question on the page, not a refusal by the server**, so one-click actions (adding a statement line, a voucher) are never blocked by it.
+23. **Without an import, the start date can be set, moved back or removed by the admin.** After an import it only moves forward.
+24. **A line that recorded a payment can have its text, type and counterparty corrected, not its amount, date or project.** A line with a signed voucher can't be corrected (OQ-A6).
 
 ## 13. Admin additions
 

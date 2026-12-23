@@ -52,3 +52,16 @@ invoices, work assignments...) is created by driving the real UI, since that's w
 verified. Add new scenarios the same way: navigate with `page.getByRole('link', ...)`, scope a form with the
 `cardByHeading()` helper when a page has more than one, assert on the resulting toast or empty-state text,
 and call `recordRoute(route, role, ok, detail)` once per route you visit so it shows up in the final table.
+
+## Books tests
+
+Books (FEAT-08) has its own scripts, all on the same in-memory database and all sharing `books-harness.cjs`. Each
+prints its checks and exits 1 if any fails. Set `BOOKS_TEST_SKIP_BUILD=1` to skip rebuilding the server.
+
+- `run-books-test.cjs`: accounts, categories, postings that always balance, reversals, payments posted at most once, locks, company isolation, roles.
+- `run-books-vouchers-test.cjs`: vouchers with both signatures, numbering, PDF, cancel.
+- `run-books-statements-test.cjs`: statement upload, column mapping, matching rules, leftovers.
+- `run-books-reports-test.cjs`: account statement, profit and loss, trial balance, per project, salaries.
+- `run-books-fees-test.cjs`: fees charged on site costs, fee invoices, corrections and undo, duplicates, start date.
+- `run-books-import-test.cjs`: the workbook import and its checks, on the invented workbook built by `make-books-fixture.cjs`.
+- `run-books-ui-test.cjs`: the Books pages in a real browser.

@@ -116,7 +116,9 @@ export const entriesQuery = z.object({
 
 export const lockMonthBody = z.object({ confirm_unmatched: z.boolean().optional().default(false) })
 // locked_before: the start date of the open books; everything dated before it is locked. null: nothing is locked.
-export const lockedThroughBody = z.object({ locked_through: optionalIsoDate('Locked through'), locked_before: optionalIsoDate('Start date') })
+export const lockedThroughBody = z
+  .object({ locked_through: isoDate('Locked through').nullable().optional(), locked_before: isoDate('Start date').nullable().optional() })
+  .refine((body) => body.locked_through !== undefined || body.locked_before !== undefined, { message: 'Give the start date', path: ['locked_before'] })
 
 // ---- corrections: only what is sent changes; the account never does ----
 export const correctionBody = z.object({
