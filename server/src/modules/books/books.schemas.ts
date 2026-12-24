@@ -27,6 +27,8 @@ export const accountBody = z.object({
   project_id: optionalIdString('Project'),
   external_number: optionalText('Statement number', { max: 80 }),
   is_active: z.boolean().optional().default(true),
+  // a few words kept with the account, shown under its name; not sent: left as it is
+  note: z.string().trim().max(500, 'The note is too long').nullable().optional(),
 })
 
 export const categoryBody = z.object({

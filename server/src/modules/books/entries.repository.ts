@@ -9,6 +9,8 @@ const ENTRY_INCLUDE = {
   // a receipt made later for this line (it recorded no money)
   voucher_links: { where: { voucher: { cancelled_at: null } }, select: { voucher: { select: { id: true, voucher_type: true, voucher_number: true } } }, take: 1 },
   correction: { select: { id: true, undone_at: true } },
+  // the fees charged on this line that are entries of their own (the lines an import brought in)
+  children: { where: { kind: 'fee_adjust', fee_amount: { gt: 0 }, reversal_of_id: null, reversed_at: null }, select: { fee_amount: true } },
   lines: { include: { account: { select: { code: true, name: true, kind: true } } }, orderBy: { id: 'asc' } },
 } satisfies Prisma.books_entriesInclude
 
@@ -64,6 +66,11 @@ function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
     partner_id: idText(row.partner_id),
     fee_percent: row.fee_percent === null ? null : row.fee_percent.toFixed(2),
     fee_amount: row.fee_amount === null ? null : moneyText(row.fee_amount),
+    // the fee charged on a site cost, wherever it is written: on the line itself, or as fee entries that point to it
+    fee_charged: row.kind !== 'money_out' ? null : row.fee_amount !== null ? moneyText(row.fee_amount) : row.children.length > 0 ? fromCents(row.children.reduce((sum, child) => sum + cents(child.fee_amount ?? 0), 0)) : null,
+    // how the imported books named the line and whether it is of their closed year or typed after (null: made in Books)
+    source_label: row.source_label,
+    source_part: row.source_part,
     // a correction replaced the line first entered: this is the corrected version
     edited: row.correction !== null && row.correction.undone_at === null,
     correction_id: row.correction !== null && row.correction.undone_at === null ? row.correction.id.toString() : null,

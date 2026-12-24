@@ -58,8 +58,8 @@ function addLines(sheets) {
   sheets['Money accounts'][3][5] = 2477.5
   sheets['Project accounts'][2][6] = 1749.45
   sheets['Project accounts'][3][6] = 890
-  // the export counts a supplier's mirror line too (the same money on two accounts)
-  sheets['Suppliers 2026'][2][4] = 2250.55
+  // the export counts a supplier's money once: not again on the other account that shows the same line
+  sheets['Suppliers 2026'][2][4] = 1750.55
   sheets['Employees 2026'][2][2] = 645
   sheets['Employees 2026'].push(['E-002', 'Example Planner', 0, 0, null, 0])
 }

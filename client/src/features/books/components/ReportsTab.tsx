@@ -112,7 +112,10 @@ function ProjectsReportView({ from, to }: { from: string; to: string }) {
   if (!report.data) return <p className="error-message">{report.error}</p>
   const r = report.data
   if (r.projects.length === 0) return <EmptyState message="Nothing recorded against a project in these dates." />
+  const blank = (value: string | null) => (value === null || Number(value) === 0 ? '' : money(value))
+  const received = r.projects.filter((p) => [p.imported.received, p.since_import, p.project_account ?? '0'].some((value) => Number(value) !== 0))
   return (
+    <>
     <table className="data-table">
       <thead>
         <tr><th>Project</th><th className="num">Fees</th><th className="num">Paid back</th><th className="num">Sub-consultants</th><th className="num">Client costs</th><th className="num">Earned</th><th className="num">Site money in</th><th className="num">Site costs</th><th className="num">Fee taken</th><th className="num">Client money held</th></tr>
@@ -135,6 +138,33 @@ function ProjectsReportView({ from, to }: { from: string; to: string }) {
         <tr className={styles.totalRow}><td>Total</td><td className="num">{money(r.totals.fees)}</td><td></td><td></td><td></td><td className="num">{money(r.totals.earnings)}</td><td></td><td></td><td></td><td className="num">{money(r.totals.site_money_held)}</td></tr>
       </tbody>
     </table>
+    {received.length > 0 && (
+      <>
+        <h3>Money received per project</h3>
+        <p className="stat-note">Cash into the company's own accounts. "Received" and the fees in it are the lines of the imported books, as those books counted them; "New entries" is what was entered since (cash in, and fees charged whose cash is still in the project's account).</p>
+        <table className="data-table" data-received>
+          <thead>
+            <tr><th>Project</th><th className="num">Received</th><th className="num">Design fees</th><th className="num">Contracting fees</th><th className="num">Other fees</th><th className="num">Paid back</th><th className="num">New entries</th><th className="num">Project account today</th></tr>
+          </thead>
+          <tbody>
+            {received.map((p) => (
+              <tr key={p.project_id}>
+                <td data-label="Project">{p.project_name}</td>
+                <td data-label="Received" className="num">{money(p.imported.received)}</td>
+                <td data-label="Design fees" className="num">{blank(p.imported.design_fees)}</td>
+                <td data-label="Contracting fees" className="num">{blank(p.imported.contracting_fees)}</td>
+                <td data-label="Other fees" className="num">{blank(p.imported.other_fees)}</td>
+                <td data-label="Paid back" className="num">{blank(p.imported.paid_back)}</td>
+                <td data-label="New entries" className="num">{blank(p.since_import)}</td>
+                <td data-label="Project account today" className={'num' + red(p.project_account ?? '0')}>{p.project_account === null ? '' : money(p.project_account)}</td>
+              </tr>
+            ))}
+            <tr className={styles.totalRow}><td>Total (with money that names no project)</td><td className="num">{money(r.totals.imported.received)}</td><td className="num">{money(r.totals.imported.design_fees)}</td><td className="num">{money(r.totals.imported.contracting_fees)}</td><td className="num">{money(r.totals.imported.other_fees)}</td><td className="num">{money(r.totals.imported.paid_back)}</td><td className="num">{money(r.totals.since_import)}</td><td></td></tr>
+          </tbody>
+        </table>
+      </>
+    )}
+    </>
   )
 }
 

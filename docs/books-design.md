@@ -498,7 +498,7 @@ To leave an app project out of this (an old project that is none of the official
 
 Nothing here touches a real database: the server runs on an in-memory database that is gone when the script stops, `server/.env` is not read, and nothing is written to disk.
 
-1. In one terminal, from the repo root: `node server/tools/test-harness/run-books-demo.cjs`. It builds the server, starts it on port 4000, switches Books on for one demo company, loads the admin's export from the folder `books-import` next to the repo folder (or `--files <folder>`), and prints an admin email and password. It keeps running until Ctrl+C.
+1. In one terminal, from the repo root: `node server/tools/test-harness/run-books-demo.cjs` (add `--port 4100` when port 4000 is in use). It builds the server, starts it on port 4000, switches Books on for one demo company, loads the admin's books from the folder `books-import` next to the repo folder (or `--files <folder>`), and prints an admin email and password. It keeps running until Ctrl+C. The books come from the admin's demo as it is now when that folder has a `demo-live` folder (section 23), else from the export file.
 2. In another terminal: `cd client && npm run dev`.
 3. Open http://localhost:5173 and log in with the email and password the script printed.
 
@@ -509,7 +509,7 @@ Notes:
 - The lock date is the day before the "open start date" the export's "DB month locks" sheet names; without one, the closing day its "Money accounts" sheet names (or `--locked-through <YYYY-MM-DD>`). See section 22.
 - A file `ledger-decisions.csv` in the files folder, when there is one, is applied before the import (section 22.3).
 - Employees are added in memory from the export so that salaries link to them. On the real system employees are added by hand before the import.
-- Port 4000 must be free: stop the normal dev server first.
+- The port must be free: stop the normal dev server first, or give another port with `--port`. The client's dev server then needs to be pointed at that port.
 
 ## 17. Version 2 of the admin's files (23 Dec 2026)
 
@@ -767,4 +767,66 @@ The export names the first open day ("open start date") on its "DB month locks" 
 ### 22.9 Known limits
 
 - Client money typed in Books **straight into a company account** as money in (not through the transit account) still counts as the company's money in. The admin's way is to receive it on the project's account.
-- A petty cash account arrives with the next export that lists it. Nothing in the code names it.
+- A petty cash account arrives with the books that list it (the demo as it is now does, section 23). Nothing in the code names it.
+
+## 23. Books shows the same figures as the admin's demo (25 Dec 2026)
+
+The admin's rule of 25 Dec 2026: **Books must show the same numbers as the admin's demo on every screen, from the same data. Where the demo and a written rule or an earlier answer of the admin disagree, the demo wins.** This replaces, for every figure it changes, sections 14, 18 and 22 (the rules summary, the decision files and the "worked out from the lines" rules). Those stay in the code and are used when the books are loaded from an export file with the decision files.
+
+### 23.1 Loading from the demo itself
+
+The demo is one HTML page with its saved data beside it (a folder `demo-live` inside the admin's files folder, outside the repository). `server/tools/test-harness/books-demo-live.cjs` opens that page without a browser (jsdom, installed in that folder, never in the repo), gives it its saved data, and asks the page itself for its ledger, accounts, invoices, estimates, receipts, people and settings. Nothing of the page is copied or rebuilt: Books is loaded from what the page computes, with the ordinary import (`runImport`). The same file reads the text of every screen of the page, for the check (23.4).
+
+The loader does not apply `ledger-decisions.csv` or `invoice-numbers.csv` unless asked (`--decisions yes`): the demo wins. The next invoice and estimate numbers are set from the demo's own. Receipts saved in the demo are saved in Books for the same lines, with the demo's numbers.
+
+### 23.2 How the imported books read their own lines
+
+To show the demo's figures, and not figures Books works out with its own rules, an import can now say how the books it comes from counted each line. All of it is optional: an export without it loads as before.
+
+- **General ledger, new optional columns.** `part`: `history` (the locked year), `typed` (entered after the lock) or `calculated` (a fee the source works out and never lists as a line). `counted`: how the source counted the line in its money in and money out (`in`, `out`, `none` on a company account; `opening`, `received`, `paid_out`, `moved`, `put_back` on a project's account). `label`: the name the source shows the line under. `line`: the source's own line id; several entries with one id are one line of the source. `fee of`: the line id of the site cost a fee was charged on. They are kept on the entry (`source_part`, `source_counted`, `source_label`, `source_line`; the fee points to its cost with `parent_entry_id`). A `counted` value the import does not know stops the import.
+- **Money accounts, new optional columns.** `client money kept`: clients' money the source states is kept in that company account (`books_accounts.clients_money_kept`). `note`: a few words shown under the account's name (`books_accounts.note`, also on project accounts; the accounts API accepts it, the accounts screen has no field for it yet).
+- **New optional sheet "Monthly corrections".** Money in and money out a month's total states on top of its lines (`books_month_corrections`).
+
+What reads them:
+
+- **Dashboard.** A line with `counted` is counted as the source counted it, under the source's label. This is how a client's money that passed through a company account shows as money in and money out (net zero) when the source shows it so. Month corrections show as one row, "Small book corrections". When an account states clients' money kept, the company's own money is the total less that stated amount, and what the lines do not explain is shown as "Difference"; without it the figure is worked out from the lines as before (22.5). The opening is given per account.
+- **Projects report.** Each project also shows what the locked history counts for it (`imported`: received, design fees, contracting fees, other fees, paid back), what was entered since (`since_import`), and what its own account holds. A history line the source counted as `none` is left out of these columns.
+- **Fees.** "Taken from site money" also counts the history's money-in lines the source labels as a fee taken from site money.
+- **Month close.** `GET /api/books/locks` also returns the open months with their number of lines (lines of the source counted once, calculated fees not counted), money in and money out.
+- **Account statement.** An opening balance dated inside the period is part of the opening balance, not a line of money in.
+- **Trial balance.** An account whose debits and credits cancel out is not listed.
+- **Suppliers check of the import.** A payment shown on two accounts (a mirror line, 22.2) counts once, as the demo now does.
+- **Entries list.** A site cost carries the fee charged on it (`fee_charged`), wherever the fee is written.
+
+The import still lists, in its notes, every line it counted as the source does and not as Books would, the stated client money and the month corrections, so that none of it is silent.
+
+### 23.3 What follows the demo and not the earlier rules
+
+These are for the admin to see. Each is how the demo shows it today; none is decided by Books.
+
+- A client's money for another party that passes through a company account is counted as money in and as money out (net zero), not left out.
+- A fee line the decision file moved to client money stays a design fee, as in the demo's ledger.
+- Two invoices that share one number stay as the demo has them; Books cannot hold one number twice, so the second carries "(2)" (see 23.5).
+- Clients' money in a company account is the amount the demo states, not the amount its lines give; the gap shows as "Difference".
+- Month totals carry the small corrections the demo states for the locked months.
+- The short notes the demo prints under some account names are carried as the accounts' notes. Amounts written inside those notes are wording, not figures Books works out.
+
+### 23.4 The check
+
+`node server/tools/test-harness/run-books-demo-check.cjs` (port 4100; `--port`, `--files`, `--demo`, `--out <file outside the repository>`, `--with-decisions`, `--all`). It reads every screen of the demo, loads Books from the same data into the in-memory database, and for **every figure on every screen** asks Books' own API for the same figure: dashboard, money in, money out, transfers, projects, customers, suppliers, employees, partners, accounts (every statement, line by line), reports, month close, invoices, estimates, receipts. Amounts are compared in cents. Cells the demo leaves empty must be empty or zero in Books and are counted apart. Amounts written inside sentences and notes must equal a figure Books has for that screen. A figure the check has no rule for is reported as not agreeing: nothing is skipped silently. It prints "N of N" per screen and in all, lists every figure that does not agree with the reason, and exits with an error while any is left.
+
+It reads the admin's files where they are and writes nothing into the repository. Like every script here it refuses to run when `DATABASE_URL` is set.
+
+`run-books-source-test.cjs` tests the new import columns and the figures built on them with invented data only.
+
+### 23.5 What cannot be the same
+
+- **Two invoices with one number.** Invoice numbers are unique in the database. The second one is shown with "(2)" after its number; its amounts are the same. The admin decides which invoice keeps the number (17.2).
+- **A receipt whose line was deleted.** The demo still lists a receipt made for a line that was deleted afterwards. In Books a receipt always stands on a line of the books, so that receipt is not loaded.
+
+### 23.6 Decisions made without the admin
+
+76. **The lines of the locked history keep the source's reading** (`source_counted`) after the import. New entries typed in Books follow Books' own rules. To be confirmed: whether new entries of the same kind should be counted the demo's way too.
+77. **Stated client money is a fixed amount.** It is set by the import and does not move when new client money comes in or goes out; there is no screen to change it yet. To be confirmed: who keeps it up to date, or whether it goes back to being worked out from the lines once the admin settles the difference.
+78. **Account notes are free text.** Books does not check an amount written in a note against the lines.
+79. **The lock and reopen answers** do not carry the list of open months; the list is read again from `GET /api/books/locks`.

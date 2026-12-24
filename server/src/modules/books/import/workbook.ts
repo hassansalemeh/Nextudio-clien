@@ -77,11 +77,19 @@ export type LedgerRow = {
   type: string
   description: string
   opening: boolean
+  // how the source itself read the line, when its sheet says so (see the three optional columns below)
+  part: string
+  counted: string
+  label: string
+  // the source's own name for the line a posting came from, and for a fee the line (a site cost) it was charged on
+  line: string
+  feeOf: string
 }
 
 export type ExportData = {
-  moneyAccounts: { id: string; name: string; code: string; balance: number }[]
-  projectAccounts: { id: string; name: string; code: string; client: string; balance: number; feePercent: number | null }[]
+  // kept: clients' money the source states is in this account of the company's (null when it states none)
+  moneyAccounts: { id: string; name: string; code: string; balance: number; kept: number | null; note: string }[]
+  projectAccounts: { id: string; name: string; code: string; client: string; balance: number; feePercent: number | null; note: string }[]
   ledgerCodes: { key: string; code: string; name: string }[]
   inTypes: { name: string; code: string }[]
   outCategories: { name: string; code: string }[]
@@ -102,6 +110,8 @@ export type ExportData = {
   bookLines: { accountId: string; date: string; kind: string; cents: number; description: string; mirror: boolean }[]
   typedEntries: { date: string; cents: number; kind: string }[]
   monthly: { month: string; in: number; out: number }[]
+  // what the source's own monthly figures hold on top of its lines ("small book corrections"), per month
+  monthCorrections: { month: string; in: number; out: number }[]
   // the invoices list (amounts in cents), and the detail of each invoice as it was written in Wave
   invoices: { row: number; number: string; waveNo: string; kind: 'normal' | 'retention' | 'site_works'; date: string; client: string; project: string; total: number; paid: number; writtenOff: number; open: number; note: string }[]
   waveInvoices: { number: string; waveNo: string; date: string; due: string; billTo: string; email: string; subject: string; subtotal: number; discount: number; vat: number; total: number; notes: string }[]
@@ -131,14 +141,15 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
   const has = (name: string) => sheets.some((entry) => entry.sheet === name)
 
   const data: ExportData = {
-    moneyAccounts: rows('Money accounts', ['id', 'name', 'code', 'balance today']).map((row) => ({ id: row.text('id'), name: row.text('name'), code: row.text('code'), balance: row.cents('balance today') })),
-    projectAccounts: rows('Project accounts', ['id', 'name', 'code', 'client', 'balance today', 'contracting fee %']).map((row) => ({
+    moneyAccounts: rows('Money accounts', ['id', 'name', 'code', 'balance today'], ['client money kept', 'note']).map((row) => ({ id: row.text('id'), name: row.text('name'), code: row.text('code'), balance: row.cents('balance today'), kept: row.text('client money kept') === '' ? null : row.cents('client money kept'), note: row.text('note') })),
+    projectAccounts: rows('Project accounts', ['id', 'name', 'code', 'client', 'balance today', 'contracting fee %'], ['note']).map((row) => ({
       id: row.text('id'),
       name: row.text('name'),
       code: row.text('code'),
       client: row.text('client'),
       balance: row.cents('balance today'),
       feePercent: percent(row.value('contracting fee %')),
+      note: row.text('note'),
     })),
     ledgerCodes: rows('Ledger codes', ['key', 'code', 'name']).map((row) => ({ key: row.text('key'), code: row.text('code'), name: row.text('name') })),
     inTypes: rows('Money-in types', ['type', 'account code']).map((row) => ({ name: row.text('type'), code: row.text('account code') })),
@@ -154,7 +165,12 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
     suppliers: rows('Suppliers 2026', ['code', 'name', 'service', 'paid in 2026', 'paid since'], ['email']).map((row) => ({ code: row.text('code'), name: row.text('name'), service: row.text('service'), email: row.text('email'), paid: row.cents('paid in 2026') + row.cents('paid since') })),
     employees: rows('Employees 2026', ['code', 'name', 'paid in 2026', 'paid since']).map((row) => ({ code: row.text('code'), name: row.text('name'), paid: row.cents('paid in 2026') + row.cents('paid since') })),
     providers: has('Service providers') ? rows('Service providers', ['name', 'service', 'category', 'monthly fee']).map((row) => ({ name: row.text('name'), service: row.text('service'), category: row.text('category'), monthly: row.cents('monthly fee') })) : [],
-    ledger: rows('General ledger', ['date', 'account code', 'account name', 'debit', 'credit', 'counter code', 'counter name', 'account id', 'project', 'who', 'type', 'description', 'opening entry']).map((row) => ({
+    // Optional columns, for a source that says how it read each line itself: "part" (history: a line of the year's
+    // books; typed: a line typed after they were closed; calculated: a line it does not keep but works out from
+    // another one), "counted" (how it counted the line in the year's money)
+    // and "label" (the name it gives the line in its money in / money out by category); "line" (its own name for
+    // the line) and "fee of" (for a fee charged on a site cost: the "line" of that site cost).
+    ledger: rows('General ledger', ['date', 'account code', 'account name', 'debit', 'credit', 'counter code', 'counter name', 'account id', 'project', 'who', 'type', 'description', 'opening entry'], ['part', 'counted', 'label', 'line', 'fee of']).map((row) => ({
       row: row.number,
       date: row.text('date'),
       code: row.text('account code'),
@@ -169,6 +185,11 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
       type: row.text('type'),
       description: row.text('description'),
       opening: row.text('opening entry') !== '' && row.text('opening entry') !== '0',
+      part: key(row.text('part')),
+      counted: key(row.text('counted')),
+      label: row.text('label'),
+      line: row.text('line'),
+      feeOf: row.text('fee of'),
     })),
     bookLines: has('2026 book lines') ? rows('2026 book lines', ['account id', 'date', 'kind', 'description', 'amount'], ['mirror']).map((row) => ({ accountId: row.text('account id'), date: row.text('date'), kind: row.text('kind'), cents: Math.abs(row.cents('amount')), description: row.text('description'), mirror: /^(y|true|1|x)/i.test(row.text('mirror')) })) : [],
     typedEntries: has('DB entries') ? rows('DB entries', ['amount', 'date', 'kind']).map((row) => ({ date: row.text('date'), cents: Math.abs(row.cents('amount')), kind: row.text('kind') })) : [],
@@ -218,12 +239,14 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
         }))
       : [],
     monthly: has('Monthly 2026') ? rows('Monthly 2026', ['month', 'money in', 'money out']).map((row) => ({ month: row.text('month'), in: row.cents('money in'), out: row.cents('money out') })) : [],
+    monthCorrections: has('Monthly corrections') ? rows('Monthly corrections', ['month', 'money in', 'money out']).map((row) => ({ month: row.text('month'), in: row.cents('money in'), out: row.cents('money out') })) : [],
   }
   for (const row of data.ledger) {
     if (!isDate(row.date)) problems.push(`General ledger row ${row.row}: "${row.date}" is not a date like 2026-01-31`)
     if (row.code === '' || row.counterCode === '') problems.push(`General ledger row ${row.row} has no account code or no counter code`)
     if (row.debit < 0 || row.credit < 0 || (row.debit > 0) === (row.credit > 0)) problems.push(`General ledger row ${row.row} needs either a debit or a credit`)
   }
+  for (const row of data.monthCorrections) if (!/^\d{4}-\d{2}$/.test(row.month)) problems.push(`Monthly corrections: "${row.month}" is not a month like 2026-01`)
   for (const invoice of data.invoices) {
     if (invoice.number === '') problems.push(`Invoices row ${invoice.row} has no number`)
     if ((invoice.kind as string) === '') problems.push(`Invoices row ${invoice.row}: the kind must start with inv, ret or site`)

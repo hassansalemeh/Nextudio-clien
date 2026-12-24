@@ -382,6 +382,21 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
     accountIds.set(account.code, created.id.toString())
   }
   if (problems.length > 0) stop()
+  // clients' money the source states is in one of the company's accounts: kept as stated (never changed when the
+  // account already states one)
+  for (const account of data.moneyAccounts) {
+    if (account.kept === null) continue
+    const id = BigInt(accountIds.get(account.code)!)
+    const now = await tx.books_accounts.findUniqueOrThrow({ where: { id }, select: { clients_money_kept: true } })
+    if (now.clients_money_kept === null) await tx.books_accounts.update({ where: { id }, data: { clients_money_kept: account.kept / 100 } })
+    result.notes.push(`${(account.kept / 100).toFixed(2)} in ${account.code} ${account.name} is stated as clients' money kept there: it is taken off the company's own money as stated, not worked out from the lines`)
+  }
+
+  // the few words the source keeps with an account (never changed when the account already has a note)
+  for (const account of [...data.moneyAccounts, ...data.projectAccounts]) {
+    if (!account.note || !accountIds.has(account.code)) continue
+    await tx.books_accounts.updateMany({ where: { id: BigInt(accountIds.get(account.code)!), organization_id: org, note: null }, data: { note: account.note.slice(0, 500) } })
+  }
 
   // ---- the categories ----
   const categories = await tx.books_categories.findMany({ where: { organization_id: org }, select: { id: true, name: true, direction: true, position: true } })
@@ -566,16 +581,21 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
   const batch = await tx.books_import_batches.create({ data: { organization_id: org, label: options.label, checked_totals: [] }, select: { id: true } })
 
   // ---- the postings ----
+  // a fee charged on a site cost points to that site cost (so the money-out list shows the fee next to its payment)
+  const siteCostOfLine = new Map<string, string>()
   for (const entry of plan.entries) {
     const who = entry.who ? key(entry.who) : null
-    const supplierId = who ? (supplierIds.get(who)?.toString() ?? null) : null
+    // a salary line is the employee's, also when a supplier has the same name
+    const salaryOf = entry.staff && who ? (employeeIds.get(who) ?? null) : null
+    const supplierId = who && salaryOf === null ? (supplierIds.get(who)?.toString() ?? null) : null
     const employeeId = entry.employee ? (employeeIds.get(key(entry.employee)) ?? null) : who && supplierId === null ? (employeeIds.get(who) ?? null) : null
-    await postEntry(
+    const posted = await postEntry(
       tx,
       organizationId,
       {
         entry_date: entry.date,
         kind: entry.kind,
+        parent_entry_id: entry.feeOf ? (siteCostOfLine.get(entry.feeOf) ?? null) : null,
         amount: entry.cents / 100,
         description: entry.description,
         category_id: entry.category ? (categoryIds.get(`${entry.category.direction}|${key(entry.category.name)}`)?.toString() ?? null) : null,
@@ -589,12 +609,24 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
         fee_amount: entry.feeCents === null ? null : entry.feeCents / 100,
         import_batch_id: batch.id.toString(),
         import_source: entry.source,
+        source_label: entry.sourceLabel,
+        source_counted: entry.sourceCounted,
+        source_part: entry.sourcePart,
+        source_line: entry.lineId ? entry.lineId.slice(0, 200) : null,
         created_by: null,
       },
       entry.lines.map((line) => ({ account_id: accountIds.get(line.code)!, debit: line.debit / 100, credit: line.credit / 100, project_id: line.project ? (projectIds.get(line.project) ?? null) : null })),
       // the lock is passed only for the history: a later line must fall in an open month like any other
       { loadingLockedHistory: entry.date <= options.lockedThrough }
     )
+    if (entry.lineId && entry.kind === 'money_out') siteCostOfLine.set(entry.lineId, posted)
+  }
+
+  // ---- what the source's monthly figures hold on top of its lines ----
+  for (const row of data.monthCorrections) {
+    if (row.in === 0 && row.out === 0) continue
+    await tx.books_month_corrections.create({ data: { organization_id: org, month: new Date(`${row.month}-01T00:00:00Z`), money_in: row.in / 100, money_out: row.out / 100, import_batch_id: batch.id } })
+    result.notes.push(`${row.month}: the imported books state ${(row.in / 100).toFixed(2)} more money in and ${(row.out / 100).toFixed(2)} more money out than their lines add up to. Kept as that month's "small book corrections", as they show it`)
   }
 
   // ---- the invoices: into the app's own invoices, nothing posted ----

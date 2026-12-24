@@ -8,6 +8,8 @@ import { isNegative, money } from '../format'
 import type { BooksData, Dashboard } from '../types'
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+// money in less money out, to the cent
+const difference = (moneyIn: string, moneyOut: string) => ((Math.round(Number(moneyIn) * 100) - Math.round(Number(moneyOut) * 100)) / 100).toFixed(2)
 const monthName = (month: string) => `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`
 
 // Two thin bars, money in above money out, each as a share of the largest amount in the table
@@ -81,21 +83,29 @@ function DashboardTab({ data }: { data: BooksData }) {
               <h2>How the company gets to today's money</h2>
               <table className="data-table">
                 <tbody>
-                  <tr><td>The company's own money on {d.from}</td><td className={'num ' + (negative(d.bridge.own_opening) ?? '')}>{money(d.bridge.own_opening)}</td></tr>
+                  <tr>
+                    <td>
+                      The company's own money on {d.from}
+                      {d.bridge.opening_accounts.length > 0 && <div className="stat-note">{d.bridge.opening_accounts.map((a) => `${a.name} ${money(a.amount)}`).join(', ')}</div>}
+                    </td>
+                    <td className={'num ' + (negative(d.bridge.own_opening) ?? '')}>{money(d.bridge.own_opening)}</td>
+                  </tr>
                   <tr><td>+ Money in</td><td className="num">{money(d.bridge.money_in)}</td></tr>
                   <tr><td>&minus; Money out</td><td className="num">{money(d.bridge.money_out)}</td></tr>
                   {Number(d.bridge.put_back) !== 0 && <tr><td>&minus; Put back into project accounts</td><td className="num">{money(d.bridge.put_back)}</td></tr>}
                   {Number(d.bridge.corrections) !== 0 && <tr><td>+ Correction entries</td><td className={'num ' + (negative(d.bridge.corrections) ?? '')}>{money(d.bridge.corrections)}</td></tr>}
-                  {Number(d.bridge.other) !== 0 && <tr><td>+ Other moves</td><td className={'num ' + (negative(d.bridge.other) ?? '')}>{money(d.bridge.other)}</td></tr>}
+                  {Number(d.bridge.other) !== 0 && <tr><td>{d.bridge.clients_money_stated ? '+ Difference (small amounts outside money in and money out)' : '+ Other moves'}</td><td className={'num ' + (negative(d.bridge.other) ?? '')}>{money(d.bridge.other)}</td></tr>}
                   <tr className={styles.totalRow}><td><strong>= The company's own money on {d.to}</strong></td><td className={'num ' + (negative(d.bridge.own_now) ?? '')}><strong>{money(d.bridge.own_now)}</strong></td></tr>
                   <tr><td>+ Clients' money in the company's accounts</td><td className={'num ' + (negative(d.bridge.clients_money) ?? '')}>{money(d.bridge.clients_money)}</td></tr>
-                  {d.bridge.clients.map((row) => (
+                  {!d.bridge.clients_money_stated && d.bridge.clients.map((row) => (
                     <tr key={row.project_id ?? 'none'}><td className="stat-note">&nbsp;&nbsp;{row.project_name ?? 'No project'}</td><td className={'num stat-note ' + (negative(row.amount) ?? '')}>{money(row.amount)}</td></tr>
                   ))}
                   <tr className={styles.totalRow}><td><strong>= In the company's accounts now</strong></td><td className={'num ' + (negative(d.bridge.now) ?? '')}><strong>{money(d.bridge.now)}</strong></td></tr>
                 </tbody>
               </table>
-              <p className="stat-note">Clients' money in the company's accounts is worked out from the lines, never typed: money that came into a company account on its way to a project's own account, less what was passed on. It is not the company's, and is in neither money in nor money out.</p>
+              {d.bridge.clients_money_stated
+                ? <p className="stat-note">Clients' money in the company's accounts is the amount stated on the accounts themselves, as the imported books state it. The lines add up to {money(d.bridge.clients_money_from_lines)}; the difference is the row above. It is not the company's money.</p>
+                : <p className="stat-note">Clients' money in the company's accounts is worked out from the lines, never typed: money that came into a company account on its way to a project's own account, less what was passed on. It is not the company's, and is in neither money in nor money out.</p>}
             </div>
           )}
 
@@ -107,8 +117,7 @@ function DashboardTab({ data }: { data: BooksData }) {
                   <tr><td>Opening</td><td className={'num ' + (negative(d.client_money.opening) ?? '')}>{money(d.client_money.opening)}</td></tr>
                   <tr><td>+ Received from clients</td><td className="num">{money(d.client_money.received)}</td></tr>
                   <tr><td>&minus; Paid out for the site</td><td className="num">{money(d.client_money.paid_out)}</td></tr>
-                  <tr><td>&minus; Moved to the company (fees, payments to the company)</td><td className="num">{money(d.client_money.moved_to_company)}</td></tr>
-                  <tr><td>+ Put back</td><td className="num">{money(d.client_money.put_back)}</td></tr>
+                  <tr><td>&minus; Moved to the company (fees, payments to the company){Number(d.client_money.put_back) !== 0 && `, less ${money(d.client_money.put_back)} put back`}</td><td className="num">{money(String(Number(d.client_money.moved_to_company) - Number(d.client_money.put_back)))}</td></tr>
                   <tr className={styles.totalRow}><td><strong>= Today</strong></td><td className={'num ' + (negative(d.client_money.today) ?? '')}><strong>{money(d.client_money.today)}</strong></td></tr>
                   {Number(d.fees_not_moved) !== 0 && <tr><td>Of which fees earned by the company, not yet moved</td><td className="num">{money(d.fees_not_moved)}</td></tr>}
                 </tbody>
@@ -133,18 +142,19 @@ function DashboardTab({ data }: { data: BooksData }) {
             <h2>Money in and out by month</h2>
             <p className="stat-note"><span className={styles.keyIn} /> Money in <span className={styles.keyOut} /> Money out. Choose a month to see it by category.</p>
             <table className="data-table">
-              <thead><tr><th>Month</th><th className="num">In</th><th className="num">Out</th><th className={styles.barCell}></th><th></th></tr></thead>
+              <thead><tr><th>Month</th><th className="num">In</th><th className="num">Out</th><th className="num">Difference</th><th className={styles.barCell}></th><th></th></tr></thead>
               <tbody>
                 {d.months.map((m) => (
                   <tr key={m.month} className={m.month === d.month ? styles.groupRow : undefined}>
                     <td data-label="Month">{monthName(m.month)}</td>
                     <td data-label="In" className="num">{money(m.in)}</td>
                     <td data-label="Out" className="num">{money(m.out)}</td>
+                    <td data-label="Difference" className={'num' + (Number(m.in) < Number(m.out) ? ' negative' : '')}>{money(difference(m.in, m.out))}</td>
                     <td className={styles.barCell}><Bars moneyIn={Number(m.in)} moneyOut={Number(m.out)} max={monthMax} /></td>
                     <td data-label="Actions">{m.month !== d.month && <button type="button" className="btn-sm btn-ghost" onClick={() => setMonth(m.month)}>By category</button>}</td>
                   </tr>
                 ))}
-                <tr className={styles.totalRow}><td>Total</td><td className="num">{money(d.money_in)}</td><td className="num">{money(d.money_out)}</td><td></td><td></td></tr>
+                <tr className={styles.totalRow}><td>Total</td><td className="num">{money(d.money_in)}</td><td className="num">{money(d.money_out)}</td><td className={'num' + (Number(d.money_in) < Number(d.money_out) ? ' negative' : '')}>{money(difference(d.money_in, d.money_out))}</td><td></td><td></td></tr>
               </tbody>
             </table>
           </div>
@@ -177,7 +187,7 @@ function DashboardTab({ data }: { data: BooksData }) {
                   {d.accounts.map((a) => (
                     <tr key={a.account_id}>
                       <td data-label="Code">{a.code}</td>
-                      <td data-label="Account">{a.name}</td>
+                      <td data-label="Account">{a.name}{a.note && <div className="stat-note">{a.note}</div>}</td>
                       <td data-label="Opening" className="num">{money(a.opening)}</td>
                       <td data-label="In" className="num">{money(a.in)}</td>
                       <td data-label="Out" className="num">{money(a.out)}</td>

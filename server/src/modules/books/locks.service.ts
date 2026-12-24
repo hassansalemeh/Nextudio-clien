@@ -13,6 +13,27 @@ export async function loadLocks(organizationId: string) {
   return locksRepository.selectLockState(organizationId)
 }
 
+// The months that are still open, oldest first: from the first day after the locked history to this month, without
+// the months locked on their own. Each with its number of lines and the company's money in and money out, as the
+// dashboard counts them.
+export async function openMonths(organizationId: string, moneyOfYear: (year: number) => Promise<{ month: string; in: string; out: string }[]>) {
+  const state = await locksRepository.selectLockState(organizationId)
+  const today = new Date().toISOString().slice(0, 10)
+  const firstOpenDay = state.locked_through === null ? null : new Date(Date.parse(`${state.locked_through}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
+  const counts = await locksRepository.selectLineCountsByMonth(organizationId, firstOpenDay)
+  const first = (firstOpenDay ?? [...counts.keys()].sort()[0] ?? today).slice(0, 7)
+  const locked = new Set(state.months.map((row) => row.month))
+  const months: string[] = []
+  for (let month = first > today.slice(0, 7) ? today.slice(0, 7) : first; month <= today.slice(0, 7) && months.length < 120; ) {
+    months.push(month)
+    const [year, index] = month.split('-').map(Number)
+    month = index === 12 ? `${year + 1}-01` : `${year}-${String(index + 1).padStart(2, '0')}`
+  }
+  const money = new Map<string, { in: string; out: string }>()
+  for (const year of new Set(months.map((month) => Number(month.slice(0, 4))))) for (const row of await moneyOfYear(year)) money.set(row.month, row)
+  return months.filter((month) => !locked.has(month)).map((month) => ({ month, lines: counts.get(month) ?? 0, money_in: money.get(month)?.in ?? '0.00', money_out: money.get(month)?.out ?? '0.00' }))
+}
+
 export async function lockMonth(organizationId: string, month: string, userId: string, confirmUnmatched: boolean) {
   const monthStart = monthStartOf(month)
   await prisma.$transaction(async (tx) => {

@@ -48,14 +48,29 @@ export type EntrySpec = {
   who: string | null
   // the employee a salary line without a name is for: the one employee its description names
   employee: string | null
+  // a line posted to a staff cost account: when it names somebody who is both an employee and a supplier, it is the
+  // employee's (a salary), as the demo reads it
+  staff: boolean
   // the demo shows this money on another account too: this copy is left out of the money lists
   mirror: boolean
   partner: string | null
   // on the partners' statements although it is not posted to a partners account (shared when no partner is named)
   forPartners: boolean
   feeCents: number | null
+  // how the source itself read the line (null when it does not say): the name it gives it by category, how it
+  // counted it in the year's money, and whether it is a line of the year's books or one typed after them
+  sourceLabel: string | null
+  sourceCounted: SourceCounted | null
+  sourcePart: 'history' | 'typed' | 'calculated' | null
+  // the source's own name for the line, and for a fee charged on a site cost the name of that site cost's line
+  lineId: string | null
+  feeOf: string | null
   lines: { code: string; debit: number; credit: number; project: string | null }[]
 }
+// on a company account: in, out or none. On a project's own account: the other five.
+export const COMPANY_COUNTED = ['in', 'out', 'none'] as const
+export const PROJECT_COUNTED = ['opening', 'received', 'paid_out', 'moved', 'put_back'] as const
+export type SourceCounted = (typeof COMPANY_COUNTED)[number] | (typeof PROJECT_COUNTED)[number]
 export type Plan = {
   accounts: AccountSpec[]
   categories: CategorySpec[]
@@ -181,7 +196,13 @@ export function buildPlan(data: ExportData): Plan {
   }
   // a salary line that names nobody is for the one employee whose name is in its description, as the demo reads it
   const words = (value: string) => ` ${value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `
-  const employeesNamed = (description: string) => data.employees.filter((employee) => employee.name.trim() !== '' && words(description).includes(words(employee.name)))
+  // (by the full name; else by the first name, as long as it is the first name of one employee only)
+  const firstName = (name: string) => words(name).trim().split(' ')[0] ?? ''
+  const employeesNamed = (description: string) => {
+    const named = data.employees.filter((employee) => employee.name.trim() !== '' && words(description).includes(words(employee.name)))
+    if (named.length > 0) return named
+    return data.employees.filter((employee) => firstName(employee.name) !== '' && words(description).includes(` ${firstName(employee.name)} `) && data.employees.filter((other) => firstName(other.name) === firstName(employee.name)).length === 1)
+  }
   const unnamedStaff: string[] = []
   const namedStaff: string[] = []
   const typedKinds = new Map<string, Set<string>>()
@@ -224,6 +245,9 @@ export function buildPlan(data: ExportData): Plan {
 
   const entries: EntrySpec[] = []
   const designProjects = new Set<string>()
+  // lines the source counts in the year's money otherwise than Books would on its own
+  const countedOtherwise: string[] = []
+  const badCounted = new Set<string>()
   for (const { debit, credit } of pairs) {
     const [debitRole, creditRole] = [roles.get(debit.code), roles.get(credit.code)]
     const cents = debit.debit
@@ -270,7 +294,28 @@ export function buildPlan(data: ExportData): Plan {
         namedStaff.push(`row ${debit.row} to ${employee}`)
       } else unnamedStaff.push(`row ${debit.row} (${named.length === 0 ? 'its description names no employee' : `its description names ${named.map((row) => row.name).join(' and ')}`})`)
     }
+    // ---- how the source itself read the line ----
+    const moneyRole = isMoney(debitRole) ? debitRole : isMoney(creditRole) ? creditRole : undefined
+    const said = debit.counted || credit.counted
+    let sourceCounted: SourceCounted | null = null
+    if (said !== '' && kind !== 'opening') {
+      const allowed: readonly string[] = moneyRole === 'money' ? COMPANY_COUNTED : moneyRole === 'project_account' ? PROJECT_COUNTED : []
+      if (allowed.includes(said)) sourceCounted = said as SourceCounted
+      else badCounted.add(`row ${debit.row} ("${said}")`)
+    }
+    if (moneyRole === 'money' && sourceCounted !== null) {
+      // Books on its own: money in and money out on a company account, unless the line goes through money in transit
+      const transit = debitRole === 'transit' || creditRole === 'transit'
+      const own = transit ? 'none' : kind === 'money_in' || kind === 'fee_from_site' ? 'in' : kind === 'money_out' ? 'out' : 'none'
+      if (own !== sourceCounted) countedOtherwise.push(`row ${debit.row} (${debit.date}, ${(cents / 100).toFixed(2)}: ${sourceCounted === 'none' ? 'not counted' : `money ${sourceCounted}`})`)
+    }
+    const part = debit.part || credit.part
     entries.push({
+      sourceLabel: debit.label || credit.label || null,
+      sourceCounted,
+      sourcePart: part === 'history' || part === 'typed' || part === 'calculated' ? part : null,
+      lineId: debit.line || credit.line || null,
+      feeOf: feeCents !== null ? debit.feeOf || credit.feeOf || null : null,
       source: `General ledger rows ${debit.row} and ${credit.row}${debit.type ? `: ${debit.type}` : ''}`.slice(0, 300),
       date: debit.date,
       kind,
@@ -280,6 +325,7 @@ export function buildPlan(data: ExportData): Plan {
       project,
       who,
       employee,
+      staff: kind === 'money_out' && accounts.get(debit.code)?.report_group === 'staff',
       mirror: (kind === 'money_in' || kind === 'money_out') && isMirror(debit),
       partner: partnerLine && partnerLine.partners.size === 1 ? [...partnerLine.partners][0] : null,
       forPartners: partnerLine !== null,
@@ -291,6 +337,8 @@ export function buildPlan(data: ExportData): Plan {
     })
     if ((debitRole === 'client_money' || creditRole === 'client_money') && accountProject === null) problems.push(`General ledger row ${debit.row} moves client money, but its account id is not a project account`)
   }
+  if (badCounted.size > 0) problems.push(`the "counted" column of the General ledger must be ${COMPANY_COUNTED.join(', ')} on a company account and ${PROJECT_COUNTED.join(', ')} on a project's account: ${[...badCounted].slice(0, 10).join(', ')}`)
+  if (countedOtherwise.length > 0) notes.push(`${countedOtherwise.length} line(s) are counted in the year's money in and money out as the imported books count them, not as Books would on its own: General ledger ${countedOtherwise.join(', ')}`)
   const unplaced = [...partnerGroups.values()].flat().filter((group) => !group.used).length
   if (unplaced > 0) notes.push(`${unplaced} line(s) of the "Partner lines" sheet match no money line of the General ledger`)
   const unplacedMirrors = [...mirrors.values()].reduce((sum, left) => sum + left, 0)

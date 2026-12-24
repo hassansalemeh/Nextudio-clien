@@ -1,0 +1,569 @@
+// Books (FEAT-08): the admin's demo page, run as it is, as the source of an import. Zero production connection.
+//
+// The admin's demo is one HTML page that keeps its saved lines in a small database and reads the year's books from
+// a sheets file. A copy of the page and of its saved data (pulled by hand) sits in a folder OUTSIDE the repository.
+// This file opens that page without a browser (jsdom, installed in that folder, never in the repo), gives it its
+// own saved data, and asks the page itself for everything Books needs:
+//
+//   - the sheets the import reads (the same contract as the demo's export file, see import/workbook.ts), built from
+//     the page's own ledger, accounts, invoices, suppliers, employees, partners and settings;
+//   - the receipts and payment vouchers saved in the demo;
+//   - the figures the demo's dashboard is built from, and every screen as the demo draws it (for the check in
+//     run-books-demo-check.cjs).
+//
+// Nothing here knows a name, a code or an amount: all of it is read from the page while it runs. Nothing is written
+// to disk, and nothing here opens a network or a database connection: the page's own "fetch" and its database are
+// replaced by the files of the folder.
+
+const fs = require('fs')
+const path = require('path')
+
+const SCREENS = ['dash', 'in', 'out', 'tr', 'proj', 'cus', 'sup', 'emp', 'par', 'acc', 'rep', 'close', 'inv', 'est', 'rcp', 'stm']
+const COLLECTIONS = ['entries', 'settings', 'hedits', 'invoices', 'projects', 'employees', 'customers', 'suppliers', 'receipts']
+
+const lines = (file) =>
+  fs.existsSync(file)
+    ? fs
+        .readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => line.trim() !== '')
+        .map((line) => JSON.parse(line))
+    : []
+
+// The files a demo folder must hold: the page, the sheets it fetches and the lines saved in its database
+function demoFiles(folder) {
+  const page = fs.readdirSync(folder).filter((name) => /\.html$/i.test(name))
+  const sheets = fs.readdirSync(folder).filter((name) => /sheets.*\.json$/i.test(name))
+  if (page.length !== 1) throw new Error(`Expected one .html page in ${folder}, found ${page.length}`)
+  if (sheets.length !== 1) throw new Error(`Expected one "...sheets....json" file in ${folder}, found ${sheets.length}`)
+  return { page: path.join(folder, page[0]), sheets: path.join(folder, sheets[0]) }
+}
+
+// Opens the page and waits until it has read its books. `ask(code)` runs code inside the page's own script, where
+// its functions and its data are in reach.
+async function openDemo(folder) {
+  let jsdom
+  try {
+    jsdom = require(require.resolve('jsdom', { paths: [folder] }))
+  } catch {
+    throw new Error(`jsdom is not installed in ${folder}. Run there (outside the repository): npm i jsdom@24`)
+  }
+  const files = demoFiles(folder)
+  const source = fs.readFileSync(files.page, 'utf8')
+  // the page's script is one block: a small door is left open at its end, in memory only
+  const scriptEnd = source.lastIndexOf('</script>')
+  const blockEnd = source.lastIndexOf('}', scriptEnd)
+  if (scriptEnd < 0 || blockEnd < 0) throw new Error('The demo page has no script block to read')
+  const html = `${source.slice(0, blockEnd)};window.__ask=(code)=>eval(code);\n${source.slice(blockEnd)}`
+  const sheets = fs.readFileSync(files.sheets, 'utf8')
+  const saved = Object.fromEntries(COLLECTIONS.map((name) => [name, lines(path.join(folder, `db-${name}.jsonl`))]))
+
+  const errors = []
+  const virtualConsole = new jsdom.VirtualConsole()
+  virtualConsole.on('jsdomError', (error) => errors.push(error.message))
+  const dom = new jsdom.JSDOM(html, {
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    url: 'https://demo.invalid/',
+    virtualConsole,
+    beforeParse(window) {
+      window.fetch = async () => ({ ok: true, json: async () => JSON.parse(sheets) })
+      const snapshot = (name) => ({ docs: (saved[name] ?? []).map((doc) => ({ id: doc.id, data: () => doc.data })) })
+      const database = {
+        collection: (name) => ({
+          onSnapshot: (callback) => {
+            setTimeout(() => callback(snapshot(name)), 0)
+            return () => {}
+          },
+        }),
+        doc: (docPath) => {
+          const [name, id] = docPath.split('/')
+          const doc = (saved[name] ?? []).find((entry) => entry.id === id)
+          return {
+            onSnapshot: (callback) => {
+              setTimeout(() => callback({ exists: !!doc, data: () => doc && doc.data }), 0)
+              return () => {}
+            },
+            // the page is only read here: nothing it would save is kept
+            set: async () => {},
+            delete: async () => {},
+          }
+        },
+      }
+      window.claude = { use: async (kind) => (kind === 'db' ? database : null) }
+      window.HTMLCanvasElement.prototype.getContext = () => null
+      window.scrollTo = () => {}
+    },
+  })
+  const { window } = dom
+  const ask = (code) => window.__ask(code)
+  const ready = () => {
+    try {
+      return typeof window.__ask === 'function' && ask(`!!hist() && E.length === ${saved.entries.length} && RC.length === ${saved.receipts.length} && PJ.length === ${saved.projects.length}`)
+    } catch {
+      return false
+    }
+  }
+  for (let waited = 0; !ready(); waited += 100) {
+    if (waited > 30000) throw new Error(`The demo page did not finish loading its data${errors.length > 0 ? ` (${errors[0]})` : ''}`)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  // one more turn, so that what the page draws after its last snapshot is drawn
+  await new Promise((resolve) => setTimeout(resolve, 300))
+  return { window, ask, saved, close: () => window.close() }
+}
+
+// Runs inside the page (its text is handed to `ask`): every name below that is not declared here is the page's own.
+/* eslint-disable no-undef */
+function pageSheets() {
+  const yes = (value) => (value ? 'yes' : 'no')
+  // The ledger line by line, as the page posts it (each debit next to its credit, the year's lines before the
+  // typed ones), days in order: the page's own list is sorted by account code, which loses the order of a day.
+  // Books keeps the order it is given, so its statements list a day's lines as the demo does.
+  // While the page posts, each line it posts is noted, so that every posting knows the line it came from.
+  const sortOf = Array.prototype.sort
+  const counterOf = cpart
+  const posted = []
+  const linesPosted = []
+  try {
+    Array.prototype.sort = function () {
+      return this
+    }
+    cpart = function (line, own) {
+      linesPosted.push(line)
+      return counterOf(line, own)
+    }
+    GLc = null
+    posted.push(...GL())
+  } finally {
+    Array.prototype.sort = sortOf
+    cpart = counterOf
+    GLc = null
+  }
+  const openings = ALLACC.filter((account) => account.open26).length * 2
+  if ((posted.length - openings) % 2 !== 0 || posted.length < openings + linesPosted.length * 2) throw new Error('The page posts its ledger otherwise than this reader expects')
+
+  // How the page itself reads one line: its dashboard code is run on that line alone. On a company account that
+  // gives the side it counts the line on (money in, money out or neither) and the name it gives it by category;
+  // on a project's own account the name it gives it, which its client money table sorts into opening, received,
+  // paid out, moved to the company or put back (the same tests as that table's code).
+  const PLUG = 'Small book corrections'
+  const readLine = (line) => {
+    const [savedHistory, savedTyped] = [HIST, E]
+    try {
+      HIST = line.e ? [] : [line]
+      E = line.e ? [line.e] : []
+      const company = isNX(line.acc)
+      const read = company ? catMonth(line.date.slice(0, 7)) : catProj(line.date.slice(0, 7), 'allp')
+      const names = Object.keys(line.amt > 0 ? read.in : read.out).filter((name) => name !== PLUG)
+      const label = names[0] || null
+      if (company) return { counted: label === null ? 'none' : line.amt > 0 ? 'in' : 'out', label: label || line.type || null }
+      if (label === null) return { counted: null, label: line.type || null }
+      if (line.amt > 0) return { counted: label === 'Opening balance' ? 'opening' : /^Transfer in/.test(label) ? 'put_back' : 'received', label }
+      return { counted: /^Transfer out/.test(label) || /^\S+ (fee taken|design fee)$/.test(label) ? 'moved' : 'paid_out', label }
+    } finally {
+      HIST = savedHistory
+      E = savedTyped
+    }
+  }
+  // after the lines come the fees charged on site costs, in the page's own order: each knows the site cost it is for
+  const fees = EA().filter((entry) => entry.kind === 'fee')
+  const reads = posted.map((posting, index) => {
+    if (index < openings) return { part: null, counted: null, label: null, line: null, feeOf: null }
+    const at = (index - openings) >> 1
+    const line = linesPosted[at]
+    // the page shows the fees with the lines typed after its books were closed
+    if (!line) {
+      const fee = fees[at - linesPosted.length] || {}
+      return { part: String(fee.id || '').startsWith('hf-') ? 'calculated' : 'typed', counted: null, label: posting.type || null, line: fee.id || null, feeOf: String(fee.id || '').startsWith('hf-') ? String(fee.id).slice(3) : fee.parent || fee.src || null }
+    }
+    return { part: line.e ? 'typed' : 'history', ...readLine(line), line: line.e ? line.e.id : line.key || null, feeOf: null }
+  })
+  const ledger = posted.map((posting, index) => ({ posting, index, read: reads[index] })).sort((a, b) => a.posting.date.localeCompare(b.posting.date) || a.index - b.index)
+  // what the page's own monthly figures hold on top of its lines
+  const corrections = catMonths()
+    .map((month) => {
+      const read = catMonth(month)
+      return [month, read.in[PLUG] || 0, read.out[PLUG] || 0]
+    })
+    .filter((row) => row[1] !== 0 || row[2] !== 0)
+    .sort((a, b) => a[0].localeCompare(b[0]))
+  const kept = typeof KEPT === 'object' && KEPT ? KEPT : {}
+  const history = hist()
+  const list = invoices()
+  // the customer card the page counts an invoice on (it has its own table of other spellings of a customer's name)
+  const cards = new Map(customers().map((card) => [norm(card.name), card.name]))
+  const cardOf = (invoice) => cards.get(cuKey(invoice.client)) || cards.get(cuKey(invoice.billto)) || invoice.client || null
+  const documents = list.map((invoice) => ({ invoice, doc: ivDoc(invoice) }))
+  const partnerLines = PTN.map(([name, code]) => ({ name, code, lines: ptLines(name) }))
+  const sum = (values) => r2(values.reduce((total, value) => total + value, 0))
+  const months = monthly()
+  const monthRows = Array.isArray(months) ? months.map((row) => (Array.isArray(row) ? row : [row.m ?? row.month, row.in ?? row.i, row.out ?? row.o])) : Object.entries(months).map(([month, value]) => [month, value[0], value[1]])
+  const start = typeof START === 'string' ? START : ''
+  const bankDetails = typeof BANK0 === 'string' ? BANK0 : ''
+  return [
+    {
+      sheet: 'Money accounts',
+      data: [['id', 'name', 'code', 'opening', 'closing (locked books)', 'balance today', 'client money kept', 'statement sheet', 'note'], ...NX.map((a) => [a.id, a.name, a.code, a.open26 || 0, a.close, bal(a.id), kept[a.id] ?? null, a.sheet || null, a.note || null])],
+    },
+    {
+      sheet: 'Project accounts',
+      data: [['id', 'name', 'code', 'client', 'opening', 'closing (locked books)', 'balance today', 'contracting fee %', 'statement sheet'], ...SAall.map((a) => [a.id, a.name, a.code, a.client || null, a.open26 || 0, a.close, bal(a.id), pctOf(a.id) ? String(pctOf(a.id)) : null, a.sheet || null])],
+    },
+    { sheet: 'Ledger codes', data: [['key', 'code', 'name'], ...Object.entries(KCODE).map(([key, account]) => [key, account.code, account.name])] },
+    { sheet: 'Money-in types', data: [['type', 'account code'], ...INT.map(([type, code]) => [type, code])] },
+    { sheet: 'Money-out categories', data: [['category', 'account code'], ...OUTT.map(([category, code]) => [category, code])] },
+    {
+      sheet: 'Partner accounts',
+      data: [
+        ['partner', 'code', 'lines', 'taken', 'put in', 'net taken'],
+        ...partnerLines.map((partner) => {
+          const taken = sum(partner.lines.filter((line) => line.amt < 0).map((line) => -line.amt))
+          const putIn = sum(partner.lines.filter((line) => line.amt > 0).map((line) => line.amt))
+          return [partner.name, partner.code, partner.lines.length, taken, putIn, r2(taken - putIn)]
+        }),
+      ],
+    },
+    {
+      sheet: 'Partner lines',
+      data: [['partner', 'date', 'account id', 'project', 'type', 'description', 'amount (+ put in / - taken)'], ...partnerLines.flatMap((partner) => partner.lines.map((line) => [partner.name, line.date, line.acc, line.project || null, line.type || null, line.desc || null, line.amt]))],
+    },
+    { sheet: 'Projects and clients', data: [['project', 'client'], ...projs().map((name) => [name, CL0[name] || (PJ.find((project) => project.name === name) || {}).client || null])] },
+    { sheet: 'DB projects', data: [['name', 'type', 'pct', 'client'], ...PJ.map((project) => [project.name, project.type || null, project.pct || null, project.client || null])] },
+    {
+      sheet: 'Company details',
+      data: [
+        ['field', 'value'],
+        ['name', CO.name],
+        ...(CO.lines || []).map((line, index) => [`address line ${index + 1}`, line]),
+        ['phone', CO.phone || null],
+        ['mobile', CO.mobile || null],
+        ['website', CO.web || null],
+        ['VAT number', typeof VATNO === 'string' ? VATNO : null],
+        ['footer', typeof FOOT0 === 'string' ? FOOT0 : null],
+        ['bank details', bankDetails || null],
+      ],
+    },
+    {
+      sheet: 'Suppliers 2026',
+      data: [['code', 'name', 'service', 'projects', 'paid in 2026 books', 'paid since (demo entries)', 'email'], ...suppliers().map((s) => [s.code || null, s.name, s.service || null, (s.projects || []).join(', ') || null, s.paid || 0, s.since || 0, s.email || null])],
+    },
+    { sheet: 'Employees 2026', data: [['code', 'name', 'paid in 2026', 'salary payments', 'last paid', 'paid since (demo entries)'], ...employees().map((e) => [e.code || null, e.name, e.paid || 0, e.n || 0, e.last || null, e.since || 0])] },
+    { sheet: 'Service providers', data: [['name', 'service', 'category', 'monthly fee'], ...MCT.map((provider) => [provider.name, provider.service || null, provider.cat || null, provider.fee || 0])] },
+    {
+      sheet: 'General ledger',
+      data: [
+        ['date', 'account code', 'account name', 'debit', 'credit', 'counter code', 'counter name', 'account id', 'project', 'who', 'type', 'description', 'opening entry', 'part', 'counted', 'label', 'line', 'fee of'],
+        ...ledger.map(({ posting: p, read }) => [p.date, p.code, p.name, p.dr, p.cr, p.ctr.code, p.ctr.name, p.acc, p.project || null, p.who || null, p.type || null, p.desc || null, p.op ? 1 : null, read.part, read.counted, read.label, read.line, read.feeOf]),
+      ],
+    },
+    {
+      sheet: '2026 book lines',
+      data: [['key', 'account id', 'date', 'kind', 'type', 'project', 'who', 'description', 'amount', 'mirror'], ...history.map((h) => [h.key, h.acc, h.date, h.kind, h.type || null, h.project || null, h.who || null, h.desc || null, h.amt, yes(h.mirror)])],
+    },
+    { sheet: 'DB entries', data: [['id', 'kind', 'date', 'amount', 'account', 'from', 'to', 'type', 'project', 'who', 'desc', 'parent'], ...E.map((e) => [e.id, e.kind, e.date, +e.amount, e.account || null, e.from || null, e.to || null, e.type || null, e.project || null, e.who || null, e.desc || null, e.parent || null])] },
+    { sheet: 'DB month locks', data: [[start ? `Books before the open start date ${start} are locked.` : 'No open start date.']] },
+    // (an invoice names its client as the customer card the page counts it on)
+    {
+      sheet: 'Invoices',
+      data: [
+        ['id', 'no', 'Wave no', 'kind', 'date', 'client', 'project', 'total', 'paid total', 'written off', 'open', 'note'],
+        ...list.map((i) => [i.id, i.no, i.wave || null, i.kind, i.date || null, cardOf(i), i.project || null, i.total, i.paid, i.off || 0, Math.max(i.open, 0), i.note || null]),
+      ],
+    },
+    { sheet: 'Open invoices', data: [['no', 'open'], ...list.filter((i) => i.open > 0).map((i) => [i.no, i.open])] },
+    {
+      sheet: 'Wave invoices',
+      data: [
+        ['invoice no', 'Wave no', 'date', 'payment due', 'bill to', 'client email', 'summary / subject', 'subtotal', 'discount', 'VAT', 'total', 'notes / terms'],
+        ...documents.map(({ invoice, doc }) => [invoice.no, invoice.wave || null, doc.date || null, doc.due || null, doc.client || null, doc.email || null, doc.sub || null, doc.st, doc.da, doc.vat, doc.total, doc.memo || null]),
+      ],
+    },
+    {
+      sheet: 'Wave invoice lines',
+      data: [
+        ['invoice no', 'Wave no', 'line', 'service', 'description', 'qty', 'unit price', 'amount', 'VAT'],
+        ...documents.flatMap(({ invoice, doc }) => (doc.items || []).map((item, index) => [invoice.no, invoice.wave || null, index + 1, item.s || null, item.d || null, +item.q || 0, +item.p || 0, r2((+item.q || 0) * (+item.p || 0)), yes(item.vat)])),
+      ],
+    },
+    {
+      sheet: 'Customers',
+      data: [
+        ['code', 'name', 'projects', 'contact', 'email', 'phone', 'address', 'invoiced', 'paid', 'still to pay'],
+        ...customers().map((c) => [c.code || null, c.name, (c.projects || []).join(', ') || null, c.contact || null, c.email || null, c.phone || null, c.address || null, c.invoiced || 0, c.paid || 0, c.open || 0]),
+      ],
+    },
+    { sheet: 'Monthly 2026', data: [['month', 'money in', 'money out'], ...monthRows] },
+    { sheet: 'Monthly corrections', data: [['month', 'money in', 'money out'], ...corrections] },
+  ]
+}
+
+// The receipts and payment vouchers saved in the demo, without their pictures
+function pageReceipts() {
+  return RC.map((r) => ({ id: r.id, number: r.no, kind: r.kind, date: r.date, account: r.account || null, total: +r.total || 0, party: r.party || '', signedBy: r.sname || '', project: r.project || '', category: r.category || '', entry: r.entry || null, transfer: !!r.tr, items: (r.items || []).map((item) => ({ amount: +item.a || 0, description: item.d || '' })) }))
+}
+/* eslint-enable no-undef */
+
+// The sheets of the import, with the few words the page prints under an account's name on its screens kept as that
+// account's note.
+function sheetsFromDemo(demo) {
+  const sheets = JSON.parse(demo.ask(`JSON.stringify((${pageSheets.toString()})())`))
+  const notes = new Map()
+  for (const screen of SCREENS) {
+    for (const table of readScreen(demo, screen).filter((item) => item.type === 'table')) {
+      for (const row of table.rows) {
+        const cell = row.cells[0]
+        if (!cell || !cell.note || row.total) continue
+        const mine = notes.get(cell.text) ?? []
+        if (!mine.includes(cell.note)) notes.set(cell.text, [...mine, cell.note])
+      }
+    }
+  }
+  for (const sheet of sheets.filter((one) => one.sheet === 'Money accounts' || one.sheet === 'Project accounts')) {
+    const nameAt = sheet.data[0].indexOf('name')
+    sheet.data[0].push('note')
+    for (const row of sheet.data.slice(1)) row.push((notes.get(row[nameAt]) ?? []).join(' · ') || null)
+  }
+  return sheets
+}
+const receiptsFromDemo = (demo) => JSON.parse(demo.ask(`JSON.stringify((${pageReceipts.toString()})())`))
+
+// Shows one screen of the page and hands back its element, as the page draws it by default
+function showScreen(demo, screen) {
+  const button = demo.window.document.querySelector(`aside button[data-v="${screen}"]`)
+  if (button) button.click()
+  return demo.window.document.getElementById(`v-${screen}`)
+}
+
+// ---- what a screen of the demo shows, as plain items (for the check) ----
+//
+// Every screen is read as the page draws it by default, into a flat list of items:
+//   { type: 'tile', section, label, text, notes }           a big figure with its label
+//   { type: 'bar', section, label, text }                   one bar of a chart with its amount
+//   { type: 'pair', section, label, text }                  a label and its value (a document's summary lines)
+//   { type: 'table', section, index, inside, head, rows }   a table: rows of cells { text, note, numeric, input }
+//   { type: 'sentence', section, text }                     a sentence that has an amount in it
+// `section` is the heading the item sits under. The forms to add a line, an invoice or a receipt are left out:
+// they show nothing of the books.
+
+const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim()
+const AMOUNT_IN_TEXT = /\$\s?\d/
+
+function readCell(cell) {
+  const copy = cell.cloneNode(true)
+  for (const element of copy.querySelectorAll('.note, .pill, button:not(.lnk), input, select, svg, img')) element.remove()
+  const input = cell.querySelector('input[type="number"]')
+  return { text: clean(copy.textContent), note: [...cell.querySelectorAll('.note')].map((note) => clean(note.textContent)).join(' · '), numeric: cell.classList.contains('n'), heading: cell.tagName === 'TH', input: input ? input.value : null }
+}
+
+function readTable(table) {
+  const rows = [...table.rows].map((row) => ({ total: row.classList.contains('tot'), cells: [...row.cells].map(readCell), span: [...row.cells].some((cell) => cell.colSpan > 1) }))
+  const headAt = rows.findIndex((row) => row.cells.length > 1 && row.cells.every((cell) => cell.heading))
+  return { head: headAt >= 0 ? rows[headAt].cells.map((cell) => cell.text) : [], rows: rows.filter((row, index) => index !== headAt) }
+}
+
+function readScreen(demo, screen) {
+  const root = showScreen(demo, screen)
+  const items = []
+  if (!root) return items
+  let tables = 0
+  const SKIP = new Set(['FORM', 'SCRIPT', 'STYLE', 'SVG', 'CANVAS', 'SELECT', 'BUTTON', 'TEXTAREA', 'DATALIST', 'IMG', 'INPUT', 'LABEL'])
+  const ownText = (element) => clean([...element.childNodes].filter((node) => node.nodeType === 3).map((node) => node.textContent).join(' '))
+  const walk = (element, place) => {
+    for (const child of element.children) {
+      if (SKIP.has(child.tagName.toUpperCase()) || child.hidden || child.id === 'ivcard' || child.classList.contains('tabs')) continue
+      const section = () => [place.h2, place.h3].filter(Boolean).join(' / ')
+      if (child.tagName === 'H1') continue
+      if (child.tagName === 'H2') {
+        place.h2 = ownText(child) || clean(child.textContent)
+        place.h3 = ''
+        continue
+      }
+      if (child.tagName === 'H3') {
+        place.h3 = clean(child.textContent)
+        continue
+      }
+      if (child.tagName === 'SUMMARY') {
+        place.h2 = clean(child.textContent)
+        continue
+      }
+      if (child.tagName === 'TABLE') {
+        items.push({ type: 'table', section: section(), index: tables++, inside: child.closest('details') ? 'details' : child.closest('.stp') ? 'document' : '', ...readTable(child) })
+        continue
+      }
+      if (child.tagName === 'DL') {
+        const terms = [...child.children]
+        terms.forEach((term, index) => {
+          if (term.tagName === 'DT' && terms[index + 1] && terms[index + 1].tagName === 'DD' && clean(terms[index + 1].textContent) !== '') items.push({ type: 'pair', section: section(), label: clean(term.textContent), text: clean(terms[index + 1].textContent) })
+        })
+        continue
+      }
+      if (child.classList.contains('k')) {
+        const value = child.querySelector('b')
+        const spans = [...child.querySelectorAll('span')].map((span) => clean(span.textContent))
+        items.push({ type: 'tile', section: section(), label: spans[0] ?? '', text: value ? clean(value.textContent) : '', notes: spans.slice(1).filter((note) => note !== '') })
+        continue
+      }
+      if (child.classList.contains('bar')) {
+        const values = child.querySelectorAll('b')
+        const label = child.querySelector('span')
+        items.push({ type: 'bar', section: section(), label: label ? clean(label.textContent) : '', text: values.length > 0 ? clean(values[values.length - 1].textContent) : '' })
+        continue
+      }
+      if (['P', 'LI'].includes(child.tagName) || (child.children.length === 0 && child.tagName !== 'DIV') || child.classList.contains('note') || child.classList.contains('ft')) {
+        const text = clean(child.textContent)
+        if (AMOUNT_IN_TEXT.test(text)) items.push({ type: 'sentence', section: section(), text })
+        continue
+      }
+      // a card starts its own headings; anything else inherits those of where it sits
+      walk(child, child.classList.contains('card') || child.tagName === 'DETAILS' ? { h2: child.parentElement === root ? '' : place.h2, h3: '' } : place)
+    }
+  }
+  walk(root, { h2: '', h3: '' })
+  return items
+}
+
+const screensFromDemo = (demo) => Object.fromEntries(SCREENS.map((screen) => [screen, readScreen(demo, screen)]))
+
+// ---- shared by run-books-demo.cjs and run-books-demo-check.cjs ----
+
+const SERVER_DIR = path.resolve(__dirname, '..', '..')
+const REPO_ROOT = path.resolve(SERVER_DIR, '..')
+const UNMAPPED = 'Unmapped'
+
+// server/.env is never read: the module that would load it is replaced by an empty one, before anything else
+function refuseRealDatabase() {
+  process.env.DOTENV_CONFIG_PATH = path.join(__dirname, 'no-such-file.env')
+  for (const name of ['dotenv/config', 'dotenv']) {
+    const file = require.resolve(name, { paths: [SERVER_DIR] })
+    require.cache[file] = { id: file, filename: file, loaded: true, exports: { config: () => ({ parsed: {} }) }, children: [], paths: [] }
+  }
+  if (process.env.DATABASE_URL) {
+    console.error('DATABASE_URL is set in this terminal. Open a new terminal without it: this must never be near a real database.')
+    process.exit(1)
+  }
+}
+
+const inside = (folder, file) => !path.relative(folder, file).startsWith('..') && !path.isAbsolute(path.relative(folder, file))
+
+// The books are locked as the demo locks them: through the day before its open start date, which the "DB month
+// locks" sheet names. Else the day the export's own books were closed, as its "Money accounts" sheet names it;
+// else the end of last month.
+function lockDate(sheets) {
+  const locks = sheets.find((entry) => entry.sheet === 'DB month locks')
+  for (const row of locks ? locks.data.slice(0, 5) : []) {
+    for (const cell of row ?? []) {
+      const found = /open start date\s+(\d{4}-\d{2}-\d{2})/i.exec(String(cell ?? ''))
+      if (found && !Number.isNaN(Date.parse(found[1]))) return new Date(Date.parse(`${found[1]}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
+    }
+  }
+  const sheet = sheets.find((entry) => entry.sheet === 'Money accounts')
+  for (const row of sheet ? sheet.data.slice(0, 5) : []) {
+    for (const cell of row ?? []) {
+      const found = /closing\s+([A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})/.exec(String(cell ?? ''))
+      const date = found ? new Date(`${found[1]} UTC`) : null
+      if (date && !Number.isNaN(date.getTime())) return date.toISOString().slice(0, 10)
+    }
+  }
+  const now = new Date()
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)).toISOString().slice(0, 10)
+}
+
+// One demo company with the given sheets loaded by the real import, in memory. `folder` holds the admin's maps and
+// decisions (project-map.csv, client-map.csv, invoice-numbers.csv, ledger-decisions.csv, the workbook): each is used
+// when it is there. What still waits for the admin is loaded so that it can be looked at, and handed back as
+// `pending`; the real import refuses to run with any of it.
+async function loadCompany(h, book, folder, options = {}) {
+  const dist = (name) => require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', `${name}.js`))
+  const { runImport } = dist('run')
+  const { readWorkbook, parseExport } = dist('workbook')
+  const mapFile = path.resolve(options.projectMapFile ?? path.join(folder, 'project-map.csv'))
+  const clientMapFile = path.join(folder, 'client-map.csv')
+  const numbersFile = path.join(folder, 'invoice-numbers.csv')
+  const decisionsFile = path.join(folder, 'ledger-decisions.csv')
+  const workbooks = fs.readdirSync(folder).filter((name) => /\.xlsx$/i.test(name) && !/export/i.test(name) && !name.startsWith('~$'))
+  const workbookFile = workbooks.length === 1 ? path.join(folder, workbooks[0]) : null
+  for (const file of [folder, mapFile]) if (inside(REPO_ROOT, file)) throw new Error(`${file} is inside the repository: the admin's files must stay outside it`)
+
+  const company = await h.seedCompany('Demo company')
+  // the import never adds an employee (on the real system they are added by hand first): here, in memory, they are
+  const { data } = parseExport(book)
+  for (const employee of data.employees ?? []) {
+    await h.db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ($1, 'Employee', 0, $2)", [employee.name, company.orgId])
+  }
+  const read = (file, parse) => (fs.existsSync(file) ? parse(fs.readFileSync(file, 'utf8')) : undefined)
+  const hasMap = fs.existsSync(mapFile)
+  const projectMap = read(mapFile, dist('projectMap').parseProjectMap) ?? { rows: [], problems: [] }
+  const clientMap = read(clientMapFile, dist('clientMap').parseClientMap)
+  // options.decisions === false: the books are loaded as their source has them, without the admin's decisions that
+  // change a figure or a number (single ledger lines, invoices that share a number)
+  const invoiceNumbers = options.decisions === false ? undefined : read(numbersFile, dist('invoices').parseInvoiceNumbers)
+  const ledgerDecisions = options.decisions === false ? undefined : read(decisionsFile, dist('ledgerDecisions').parseLedgerDecisions)
+  const workbook = workbookFile ? await readWorkbook(workbookFile) : undefined
+  const lockedThrough = options.lockedThrough ?? lockDate(book)
+  h.log(`loading the books into the in-memory database (locked through ${lockedThrough})...`)
+  const result = await runImport(book, { organizationId: company.orgId, lockedThrough, label: 'demo', apply: true, createMissingProjects: true, projectMap, clientMap, invoiceNumbers, ledgerDecisions, workbook, unmappedProject: UNMAPPED, allowPending: true })
+  // the next numbers of new invoices and estimates go on where the source's own numbering stands
+  if (result.applied && options.nextNumbers) {
+    const patterns = Object.fromEntries(['invoice', 'estimate'].map((document) => [document, numberPattern(options.nextNumbers[document])]))
+    if (patterns.invoice || patterns.estimate) {
+      const saved = await company.admin.put('/api/books/numbering', patterns)
+      if (saved.status !== 200) throw new Error(`could not save the numbering (${saved.status}): ${JSON.stringify(saved.json)}`)
+    }
+  }
+  const pending = [...projectMap.problems, ...(clientMap ? clientMap.problems : []), ...(invoiceNumbers ? invoiceNumbers.problems : []), ...result.notes.filter((note) => note.startsWith('PENDING'))]
+  return { company, result, pending, lockedThrough, hasMap, mapFile, projectMap, clientMap, clientMapFile, UNMAPPED }
+}
+
+// "ABC_INV_26_277" -> { pattern: "ABC_INV_{YY}_{NNN}", next_number: 277 }: the last digits count, and two digits
+// that are this year's stand for the year. null when the example has no counter.
+function numberPattern(example) {
+  const match = /^(.*?)(\d+)$/.exec(String(example ?? '').trim())
+  if (!match) return null
+  const year = String(new Date().getFullYear() % 100).padStart(2, '0')
+  const head = match[1].replace(new RegExp(`(^|\\D)${year}(\\D)`), '$1{YY}$2')
+  return { pattern: `${head}{${'N'.repeat(match[2].length)}}`, next_number: Number(match[2]) }
+}
+// the demo's own next numbers for a new invoice and a new estimate
+const nextNumbersFromDemo = (demo) => ({ invoice: String(demo.ask('typeof nextInvNo === "function" ? nextInvNo() : ""')), estimate: String(demo.ask('typeof nextEstNo === "function" ? nextEstNo() : ""')) })
+
+// a 1x1 PNG: the demo's own signatures (pictures) are never read out of the page
+const BLANK_SIGNATURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
+// The receipts and payment vouchers saved in the demo, saved in Books for the same lines with the numbers they have
+// in the demo (as "Make receipt" does: nothing is posted). A receipt whose line is no longer in the demo cannot be
+// saved: Books keeps no receipt without a line. Those are handed back in `skipped`.
+async function loadReceipts(h, company, receipts) {
+  const { prisma } = require(path.join(SERVER_DIR, 'dist', 'db'))
+  const { insertVoucher } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'vouchers.repository.js'))
+  const signature = Buffer.from(BLANK_SIGNATURE.split(',')[1], 'base64')
+  const made = []
+  const skipped = []
+  for (const receipt of [...receipts].sort((a, b) => String(a.number).localeCompare(String(b.number)))) {
+    const wanted = receipt.kind === 'in' ? 'money_in' : 'money_out'
+    const lines = receipt.entry
+      ? (await h.db.query('select id, entry_date::text as entry_date, description, amount from books_entries where organization_id = $1 and source_line = $2 and kind = $3 and reversed_at is null and reversal_of_id is null and not is_mirror order by id', [company.orgId, receipt.entry, wanted])).rows
+      : []
+    if (lines.length === 0) {
+      skipped.push({ number: receipt.number, total: receipt.total, reason: 'the line it was made for is no longer in the demo' })
+      continue
+    }
+    const party = receipt.party || 'Not named'
+    const id = await prisma.$transaction((tx) =>
+      insertVoucher(
+        tx,
+        String(company.orgId),
+        { voucher_type: receipt.kind === 'in' ? 'receipt' : 'payment', voucher_number: receipt.number, entry_id: null, for_entry_ids: lines.map((line) => String(line.id)), party_name: party, party_phone: null, service: receipt.category || null, company_signer_id: null, created_by: String(company.adminUserId) },
+        lines.map((line) => ({ description: `${line.entry_date}  ${line.description}`.slice(0, 300), amount: Number(line.amount) })),
+        [
+          { party: 'other_party', signer_name: receipt.signedBy || party, image: signature, mime_type: 'image/png' },
+          { party: 'company', signer_name: 'Demo', image: signature, mime_type: 'image/png' },
+        ],
+      ),
+    )
+    made.push({ number: receipt.number, id: String(id) })
+  }
+  return { loaded: made.length, made, skipped }
+}
+
+module.exports = { SCREENS, UNMAPPED, openDemo, sheetsFromDemo, receiptsFromDemo, showScreen, readScreen, screensFromDemo, refuseRealDatabase, lockDate, loadCompany, loadReceipts, nextNumbersFromDemo, inside, REPO_ROOT, SERVER_DIR }

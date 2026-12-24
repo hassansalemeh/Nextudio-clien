@@ -5,6 +5,7 @@ import * as accountsRepository from './accounts.repository'
 import { balanceCents, DEBIT_KINDS, fromCents, roundCents } from './books.shared'
 import type { openItemBody, paySalaryBody, supplierBody } from './books.schemas'
 import * as entriesRepository from './entries.repository'
+import * as feesRepository from './fees.repository'
 import { createMoneyOutWithinTransaction, loadEntry } from './entries.service'
 import { providerPaidMonths, selectSupplierDetails } from './people.service'
 import * as reportsRepository from './reports.repository'
@@ -38,8 +39,11 @@ export async function accountStatement(organizationId: string, accountId: string
     const before = (await reportsRepository.selectSumsByAccount(organizationId, { from: null, to: dayBefore(range.from) })).get(accountId)
     running = before ? balanceCents(account.kind, before.debit, before.credit) : 0
   }
+  // An opening balance entered inside the period belongs to the opening: it is no money in and no money out.
+  const everyLine = await reportsRepository.selectAccountLines(organizationId, accountId, range)
+  for (const line of everyLine.filter((row) => row.kind === 'opening')) running += sign * (line.debit - line.credit)
   const opening = running
-  const lines = (await reportsRepository.selectAccountLines(organizationId, accountId, range)).map((line) => {
+  const lines = everyLine.filter((row) => row.kind !== 'opening').map((line) => {
     running += sign * (line.debit - line.credit)
     // "in" is what makes this account's balance go up: a debit for money and costs, a credit for the rest
     const up = sign > 0 ? line.debit : line.credit
@@ -118,7 +122,8 @@ export async function trialBalance(organizationId: string, asOf: string | null) 
       const net = sum.debit - sum.credit
       return { account_id: account.id, code: account.code, name: account.name, kind: account.kind, moved: sum.debit !== 0 || sum.credit !== 0, debit: net > 0 ? net : 0, credit: net < 0 ? -net : 0 }
     })
-    .filter((row) => row.moved)
+    // an account whose debits and credits cancel out has no balance to show
+    .filter((row) => row.moved && (row.debit !== 0 || row.credit !== 0))
   const debit = sumOf(rows.map((row) => row.debit))
   const credit = sumOf(rows.map((row) => row.credit))
   return {
@@ -135,9 +140,27 @@ export async function trialBalance(organizationId: string, asOf: string | null) 
 export async function projectsReport(organizationId: string, range: Range) {
   const inRange = await reportsRepository.selectSumsByProject(organizationId, range)
   const toDate = await reportsRepository.selectSumsByProject(organizationId, { from: null, to: range.to })
-  const ids = [...new Set([...inRange, ...toDate].map((row) => row.project_id))]
+  // the company's money per project, apart for the imported history and for what was entered since
+  const company = await reportsRepository.selectCompanyMoneyByProject(organizationId, range)
+  const feeAccounts = await feesRepository.selectFeeAccounts(organizationId)
+  const accountList = await reportsRepository.selectAccountList(organizationId)
+  const balances = await reportsRepository.selectSumsByAccount(organizationId, { from: null, to: range.to })
+  const monthCorrections = await reportsRepository.selectMonthCorrections(organizationId)
+  const ids = [...new Set([...inRange.map((row) => row.project_id), ...toDate.map((row) => row.project_id), ...company.cash.flatMap((row) => (row.project_id === null ? [] : [row.project_id]))])]
   const projects = await reportsRepository.selectProjects(organizationId, ids)
+  const cashIn = (projectId: string, imported: boolean) => sumOf(company.cash.filter((row) => row.project_id === projectId && row.imported === imported).map((row) => row.cents))
   const rows = projects.map((project) => {
+    const lines = company.accounts.filter((row) => row.project_id === project.id)
+    const income = (imported: boolean, which: 'design' | 'contracting' | 'other' | 'charged') =>
+      sumOf(
+        lines
+          .filter((row) => row.kind === 'income' && row.imported === imported)
+          .filter((row) => (which === 'charged' ? row.entry_kind === 'fee_adjust' : which === 'design' ? row.account_id === feeAccounts.design : which === 'contracting' ? row.account_id === feeAccounts.contracting : row.account_id !== feeAccounts.design && row.account_id !== feeAccounts.contracting))
+          .map((row) => row.credit - row.debit),
+      )
+    const paidBackImported = sumOf(lines.filter((row) => row.kind === 'pass_through' && row.imported && row.entry_kind === 'money_in').map((row) => row.credit))
+    const ownAccounts = accountList.filter((account) => account.kind === 'money' && account.project_id === project.id)
+    const accountNow = sumOf(ownAccounts.map((account) => (balances.get(account.id)?.debit ?? 0) - (balances.get(account.id)?.credit ?? 0)))
     const mine = inRange.filter((row) => row.project_id === project.id)
     const net = (kind: string, groups: string[] | null, credit: boolean) =>
       sumOf(mine.filter((row) => row.kind === kind && (groups === null || groups.includes(row.report_group ?? ''))).map((row) => (credit ? row.credit - row.debit : row.debit - row.credit)))
@@ -172,10 +195,45 @@ export async function projectsReport(organizationId: string, range: Range) {
       fees_charged: fromCents(feesCharged + feesChargedApart),
       fees_taken_from_site: fromCents(siteOf('fee_from_site', 'debit')),
       site_money_held: fromCents(held),
+      // the locked history an import brought in: cash received in the company's accounts, as those books counted it,
+      // and the fees in it per kind of fee
+      imported: {
+        received: fromCents(cashIn(project.id, true)),
+        design_fees: fromCents(income(true, 'design')),
+        contracting_fees: fromCents(income(true, 'contracting')),
+        other_fees: fromCents(income(true, 'other')),
+        paid_back: fromCents(paidBackImported),
+      },
+      // entered since: cash into the company's accounts, and fees charged whose cash is still in the project's account
+      since_import: fromCents(cashIn(project.id, false) + income(false, 'charged')),
+      // the cash in the project's own account(s); null when it has none
+      project_account: ownAccounts.length === 0 ? null : fromCents(accountNow),
     }
   })
+  const inRangeMonth = (month: string) => (!range.from || `${month}-31` >= range.from) && (!range.to || `${month}-01` <= range.to)
+  const correctionsIn = sumOf([...monthCorrections.entries()].filter(([month]) => inRangeMonth(month)).map(([, sum]) => sum.in))
+  const importedTotal = (key: keyof (typeof rows)[number]['imported']) => fromCents(sumOf(rows.map((row) => Math.round(Number(row.imported[key]) * 100))))
   const total = (key: 'fees' | 'earnings' | 'site_money_held') => fromCents(sumOf(rows.map((row) => Math.round(Number(row[key]) * 100))))
-  return { from: range.from, to: range.to, projects: rows, totals: { fees: total('fees'), earnings: total('earnings'), site_money_held: total('site_money_held') } }
+  return {
+    from: range.from,
+    to: range.to,
+    projects: rows,
+    totals: {
+      fees: total('fees'),
+      earnings: total('earnings'),
+      site_money_held: total('site_money_held'),
+      imported: {
+        // every line of the imported history, also those that name no project, and what those books state on top of
+        // their lines (the months' small corrections)
+        received: fromCents(sumOf(company.cash.filter((row) => row.imported).map((row) => row.cents)) + correctionsIn),
+        design_fees: importedTotal('design_fees'),
+        contracting_fees: importedTotal('contracting_fees'),
+        other_fees: importedTotal('other_fees'),
+        paid_back: importedTotal('paid_back'),
+      },
+      since_import: fromCents(sumOf(rows.map((row) => Math.round(Number(row.since_import) * 100)))),
+    },
+  }
 }
 
 // ---- to collect: the app's own invoices, and the open invoices carried in from before Books ----
@@ -320,7 +378,8 @@ export async function overview(organizationId: string) {
   // money in transit belongs with the money accounts: a minus there is clients' money still in a company account
   const inTransit = sumOf(accounts.filter((account) => account.kind === 'clearing').map((account) => centsOf(account.balance)))
   const companyTotal = sumOf(money.filter((account) => account.project_id === null).map((account) => centsOf(account.balance)))
-  const clientsInCompany = sumOf((await reportsRepository.selectMoneyThrough(organizationId, null)).map((row) => row.cents))
+  // stated on the accounts themselves when the admin (or the imported books) states it, else worked out from the lines
+  const clientsInCompany = (await reportsRepository.selectClientsMoneyKept(organizationId)) ?? sumOf((await reportsRepository.selectMoneyThrough(organizationId, null)).map((row) => row.cents))
   const held = sumOf(accounts.filter((account) => account.kind === 'project').map((account) => centsOf(account.balance)))
   const today = new Date().toISOString().slice(0, 10)
   const month = today.slice(0, 7)
@@ -338,8 +397,8 @@ export async function overview(organizationId: string) {
     money_accounts: money.map((account) => ({ id: account.id, code: account.code, name: account.name, money_type: account.money_type, balance: account.balance, is_active: account.is_active, project_id: account.project_id })),
     // the company's own accounts and the projects' accounts (client money) each have their total; they are never added
     company_accounts_total: fromCents(companyTotal),
-    // clients' money on its way to a project's own account, worked out from the lines, and what is left: the
-    // company's own money in its own accounts
+    // clients' money on its way to a project's own account, and what is left: the company's own money in its own
+    // accounts
     clients_money_in_company_accounts: fromCents(clientsInCompany),
     own_money_in_company_accounts: fromCents(companyTotal - clientsInCompany),
     project_accounts_total: fromCents(sumOf(money.filter((account) => account.project_id !== null).map((account) => centsOf(account.balance)))),

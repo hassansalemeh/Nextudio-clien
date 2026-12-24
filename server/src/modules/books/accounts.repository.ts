@@ -10,6 +10,8 @@ export type AccountInput = {
   project_id: string | null
   external_number: string | null
   is_active: boolean
+  // a few words kept with the account; left as it is when not given
+  note?: string | null
 }
 
 export type CategoryInput = {
@@ -38,6 +40,7 @@ function mapAccount(row: AccountRow, projectNames: Map<string, string>, sums?: {
     project_id: idText(row.project_id),
     project_name: row.project_id === null ? null : projectNames.get(row.project_id.toString()) ?? null,
     external_number: row.external_number,
+    note: row.note,
     is_active: row.is_active,
     total_debit: fromCents(debit),
     total_credit: fromCents(credit),
@@ -88,6 +91,7 @@ export async function insertAccount(organizationId: string, input: AccountInput,
       project_id: bigIdOrNull(input.project_id),
       external_number: input.external_number,
       is_active: input.is_active,
+      note: input.note ?? null,
     },
     select: { id: true },
   })
@@ -106,6 +110,7 @@ export async function updateAccount(organizationId: string, id: string, input: A
       project_id: bigIdOrNull(input.project_id),
       external_number: input.external_number,
       is_active: input.is_active,
+      ...(input.note !== undefined ? { note: input.note } : {}),
     },
   })
 }

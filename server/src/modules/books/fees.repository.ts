@@ -81,6 +81,17 @@ export async function selectFeeCategory(organizationId: string, projectId: strin
   return db.books_categories.findFirst({ where: { organization_id: BigInt(organizationId), id: BigInt(id), is_active: true }, include: { account: { select: { id: true, kind: true } } } })
 }
 
+// The income accounts behind the company's design fee and contracting fee categories (null: not chosen yet)
+export async function selectFeeAccounts(organizationId: string, db: Db = prisma) {
+  const settings = await selectSettings(organizationId, db)
+  const accountOf = async (id: string | null) => {
+    if (!id) return null
+    const category = await db.books_categories.findFirst({ where: { organization_id: BigInt(organizationId), id: BigInt(id) }, select: { account_id: true } })
+    return category?.account_id?.toString() ?? null
+  }
+  return { design: await accountOf(settings.design_fee_category_id), contracting: await accountOf(settings.contracting_fee_category_id) }
+}
+
 // Fees charged to a project (site costs typed in Books, and the fee lines an import brought in)
 const FEE_CHARGE_KINDS = ['money_out', 'fee_adjust']
 
@@ -121,6 +132,9 @@ export async function selectFeeTotals(organizationId: string, projectId: string 
   return { charged: cents(charged._sum.fee_amount ?? 0), moved: cents(moved._sum.amount ?? 0), discounted: cents(discounts._sum.discount_amount ?? 0), invoiced: cents(discounts._sum.charged_total ?? 0) }
 }
 
+// how the imported books name a fee the company took straight from a project's site money
+const FEE_TAKEN_LABEL = 'fee taken from site money'
+
 // Fees between two dates, for one project or (null) all of them: charged on site costs, taken straight from site
 // money, and earned fees moved to the company (whole cents, live entries only)
 export async function selectFeeSummary(organizationId: string, range: { from: string | null; to: string | null }, projectId: string | null, db: Db = prisma) {
@@ -131,7 +145,8 @@ export async function selectFeeSummary(organizationId: string, range: { from: st
     ...(range.from || range.to ? { entry_date: { ...(range.from ? { gte: dateInput(range.from) } : {}), ...(range.to ? { lte: dateInput(range.to) } : {}) } } : {}),
   }
   const charged = await db.books_entries.aggregate({ where: { ...where, kind: { in: FEE_CHARGE_KINDS } }, _sum: { fee_amount: true } })
-  const taken = await db.books_entries.aggregate({ where: { ...where, kind: 'fee_from_site' }, _sum: { amount: true } })
+  // also a money-in line of the imported books that those books name a fee taken from site money
+  const taken = await db.books_entries.aggregate({ where: { ...where, OR: [{ kind: 'fee_from_site' }, { kind: 'money_in', is_mirror: false, source_label: { contains: FEE_TAKEN_LABEL, mode: 'insensitive' } }] }, _sum: { amount: true } })
   const moved = await db.books_entries.aggregate({ where: { ...where, kind: 'fee_move' }, _sum: { amount: true } })
   return { charged: cents(charged._sum.fee_amount ?? 0), taken: cents(taken._sum.amount ?? 0), moved: cents(moved._sum.amount ?? 0) }
 }

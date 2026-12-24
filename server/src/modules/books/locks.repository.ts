@@ -1,4 +1,4 @@
-import type { Prisma } from '../../generated/prisma/client'
+import { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
 import { dateInput, dateOnly, type Db } from './books.shared'
 
@@ -29,6 +29,20 @@ export async function selectLockState(organizationId: string, db: Db = prisma) {
       .filter((lock) => lock.unlocked_at !== null)
       .map((lock) => ({ month: dateOnly(lock.month).slice(0, 7), locked_at: lock.locked_at, unlocked_at: lock.unlocked_at, reason: lock.unlock_reason })),
   }
+}
+
+// How many lines each month holds, from a day on (YYYY-MM -> lines). Live entries only, and a line shown on a second
+// account too counts once. An import can make several entries from one line of the imported books (a transfer is
+// two): they count as that one line, and what those books only work out, and do not keep, is not a line.
+export async function selectLineCountsByMonth(organizationId: string, from: string | null, db: Db = prisma) {
+  const rows = await db.$queryRaw<{ month: string; lines: bigint }[]>`
+    SELECT to_char(e.entry_date, 'YYYY-MM') AS month, count(DISTINCT coalesce('line:' || e.source_line, 'entry:' || e.id::text)) AS lines
+    FROM books_entries e
+    WHERE e.organization_id = ${BigInt(organizationId)} AND e.reversal_of_id IS NULL AND e.reversed_at IS NULL AND NOT e.is_mirror
+      AND e.source_part IS DISTINCT FROM 'calculated'
+      ${from ? Prisma.sql`AND e.entry_date >= ${dateInput(from)}` : Prisma.empty}
+    GROUP BY 1`
+  return new Map(rows.map((row) => [row.month, Number(row.lines)]))
 }
 
 export async function selectActiveMonthLock(tx: Db, organizationId: string, monthStart: string) {

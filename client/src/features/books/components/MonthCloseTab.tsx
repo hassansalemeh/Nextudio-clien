@@ -93,16 +93,21 @@ function MonthCloseTab() {
         <h2>Months</h2>
         <p className="empty-state">Lock a month after its bank and Whish statements are matched. A locked month refuses every change.</p>
         <table className="data-table">
-          <thead><tr><th>Month</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th>Month</th><th className="num">Lines</th><th className="num">Money in (company)</th><th className="num">Money out (company)</th><th>Status</th><th></th></tr></thead>
           <tbody>
             {recentMonths().map((month) => {
               const [year, number] = month.split('-').map(Number)
               const lastDay = `${month}-${String(new Date(year, number, 0).getDate()).padStart(2, '0')}`
               const history = through !== null && lastDay <= through
               const locked = lockedMonths.has(month)
+              // an open month: its number of lines and the company's money, as the dashboard counts them
+              const open = locks.data?.open_months?.find((row) => row.month === month)
               return (
                 <tr key={month} className={history || locked ? styles.lockedRow : undefined}>
                   <td data-label="Month">{month}</td>
+                  <td data-label="Lines" className="num">{open ? open.lines : ''}</td>
+                  <td data-label="Money in (company)" className="num">{open ? money(open.money_in) : ''}</td>
+                  <td data-label="Money out (company)" className="num">{open ? money(open.money_out) : ''}</td>
                   <td data-label="Status">
                     {history ? <span className="status-badge">Locked history</span> : locked ? <span className="status-badge status-paid">Locked</span> : <span className="status-badge status-draft">Open</span>}
                   </td>

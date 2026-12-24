@@ -1152,6 +1152,8 @@ model books_accounts {
   report_group    String?
   project_id      BigInt?
   external_number String?
+  clients_money_kept Decimal?           @db.Decimal(14, 2)
+  note            String?
   is_active       Boolean               @default(true)
   created_at      DateTime              @default(now()) @db.Timestamptz(6)
   categories      books_categories[]
@@ -1240,6 +1242,10 @@ model books_entries {
   reverse_reason    String?
   import_batch_id   BigInt?
   import_source     String?
+  source_label      String?
+  source_counted    String?
+  source_part       String?
+  source_line       String?
   created_by        BigInt?
   created_at        DateTime            @default(now()) @db.Timestamptz(6)
   category          books_categories?   @relation(fields: [category_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -1495,6 +1501,18 @@ model books_corrections {
   replacement          books_entries @relation("books_corrections_replacement", fields: [replacement_entry_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
 
   @@index([organization_id, created_at], map: "books_corrections_org_idx")
+}
+
+model books_month_corrections {
+  id              BigInt   @id @default(autoincrement())
+  organization_id BigInt
+  month           DateTime @db.Date
+  money_in        Decimal  @default(0) @db.Decimal(14, 2)
+  money_out       Decimal  @default(0) @db.Decimal(14, 2)
+  import_batch_id BigInt?
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([organization_id, month], map: "books_month_corrections_key")
 }
 
 model books_month_locks {

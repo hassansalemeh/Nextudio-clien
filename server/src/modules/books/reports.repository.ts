@@ -16,7 +16,7 @@ const LIVE_SQL = Prisma.sql`AND e.reversal_of_id IS NULL AND e.reversed_at IS NU
 export async function selectAccountList(organizationId: string, db: Db = prisma) {
   const rows = await db.books_accounts.findMany({
     where: { organization_id: BigInt(organizationId) },
-    select: { id: true, code: true, name: true, kind: true, report_group: true, project_id: true, money_type: true },
+    select: { id: true, code: true, name: true, kind: true, report_group: true, project_id: true, money_type: true, note: true },
     orderBy: [{ code: 'asc' }, { id: 'asc' }],
   })
   return rows.map((row) => ({ ...row, id: row.id.toString(), project_id: row.project_id === null ? null : row.project_id.toString() }))
@@ -44,6 +44,41 @@ export async function selectSumsByProject(organizationId: string, range: Range) 
   return rows.map((row) => ({ project_id: row.project_id.toString(), kind: row.kind, report_group: row.report_group, entry_kind: row.entry_kind, debit: cents(row.debit), credit: cents(row.credit) }))
 }
 
+// The company's money per project, apart for the locked history an import brought in and for what was entered
+// since. cash: what came into the company's own accounts, counted as the dashboard counts it (a line of the imported
+// books as those books counted it, else Books' own rule); project_id is null for money that names no project.
+// accounts: the lines on income accounts and on the "paid for clients / paid back" account, without the lines the
+// imported books did not count as the company's money in. Live entries only.
+export async function selectCompanyMoneyByProject(organizationId: string, range: Range) {
+  const clearing = Prisma.sql`EXISTS (SELECT 1 FROM books_entry_lines t JOIN books_accounts ta ON ta.id = t.account_id WHERE t.entry_id = e.id AND ta.kind = 'clearing')`
+  const fromProject = Prisma.sql`EXISTS (SELECT 1 FROM books_entry_lines q JOIN books_accounts qa ON qa.id = q.account_id WHERE q.entry_id = e.id AND qa.kind = 'money' AND qa.project_id IS NOT NULL)`
+  const cash = await prisma.$queryRaw<{ project_id: bigint | null; imported: boolean; cash_in: Prisma.Decimal }[]>`
+    SELECT e.project_id, coalesce(e.source_part = 'history', false) AS imported, sum(abs(x.net)) AS cash_in
+    FROM (
+      SELECT l.entry_id, sum(l.debit - l.credit) AS net
+      FROM books_entry_lines l JOIN books_accounts a ON a.id = l.account_id
+      WHERE l.organization_id = ${BigInt(organizationId)} AND a.kind = 'money' AND a.project_id IS NULL
+      GROUP BY l.entry_id
+    ) x
+    JOIN books_entries e ON e.id = x.entry_id
+    WHERE x.net <> 0 AND e.kind NOT IN ('opening', 'correction') ${LIVE_SQL} ${rangeSql(range)}
+      AND (e.source_counted = 'in' OR (e.source_counted IS NULL AND x.net > 0 AND (
+        (e.kind IN ('money_in', 'fee_from_site') AND NOT ${clearing}) OR (e.kind IN ('transfer', 'fee_move') AND ${fromProject}))))
+    GROUP BY 1, 2`
+  const accounts = await prisma.$queryRaw<{ project_id: bigint; imported: boolean; account_id: bigint; kind: string; entry_kind: string; debit: Prisma.Decimal; credit: Prisma.Decimal }[]>`
+    SELECT l.project_id, coalesce(e.source_part = 'history', false) AS imported, l.account_id, a.kind, e.kind AS entry_kind, sum(l.debit) AS debit, sum(l.credit) AS credit
+    FROM books_entry_lines l
+    JOIN books_entries e ON e.id = l.entry_id
+    JOIN books_accounts a ON a.id = l.account_id
+    WHERE l.organization_id = ${BigInt(organizationId)} AND l.project_id IS NOT NULL AND a.kind IN ('income', 'pass_through') ${LIVE_SQL} ${rangeSql(range)}
+      AND e.source_counted IS DISTINCT FROM 'none'
+    GROUP BY 1, 2, 3, 4, 5`
+  return {
+    cash: cash.map((row) => ({ project_id: row.project_id === null ? null : row.project_id.toString(), imported: row.imported, cents: cents(row.cash_in) })),
+    accounts: accounts.map((row) => ({ project_id: row.project_id.toString(), imported: row.imported, account_id: row.account_id.toString(), kind: row.kind, entry_kind: row.entry_kind, debit: cents(row.debit), credit: cents(row.credit) })),
+  }
+}
+
 // Clients' money inside the company's own accounts, per project, up to a day: what came into a company account
 // through the money in transit account (money on its way to a project's own account), less what was passed on.
 // It is worked out from the lines, never typed. Live entries only; openings, correction entries and the moves that
@@ -67,6 +102,29 @@ export async function selectMoneyThrough(organizationId: string, to: string | nu
     HAVING sum(x.net) <> 0
     ORDER BY p.name NULLS LAST`
   return rows.map((row) => ({ project_id: row.project_id === null ? null : row.project_id.toString(), project_name: row.project_name, cents: cents(row.net) }))
+}
+
+// Opening balances entered between two dates, per account (debit less credit, whole cents). Live entries only.
+export async function selectOpeningEntriesByAccount(organizationId: string, range: Range) {
+  const rows = await prisma.$queryRaw<{ account_id: bigint; net: Prisma.Decimal }[]>`
+    SELECT l.account_id, sum(l.debit - l.credit) AS net
+    FROM books_entry_lines l JOIN books_entries e ON e.id = l.entry_id
+    WHERE l.organization_id = ${BigInt(organizationId)} AND e.kind = 'opening' ${LIVE_SQL} ${rangeSql(range)}
+    GROUP BY l.account_id`
+  return new Map(rows.map((row) => [row.account_id.toString(), cents(row.net)]))
+}
+
+// Clients' money in the company's own accounts as the admin states it on the accounts themselves (the imported
+// books state it): null when no account states any, and then it is worked out from the lines.
+export async function selectClientsMoneyKept(organizationId: string) {
+  const rows = await prisma.books_accounts.findMany({ where: { organization_id: BigInt(organizationId), kind: 'money', project_id: null, clients_money_kept: { not: null } }, select: { clients_money_kept: true } })
+  return rows.length === 0 ? null : rows.reduce((sum, row) => sum + cents(row.clients_money_kept ?? 0), 0)
+}
+
+// The small corrections of a month's money in and money out that the imported books state, per month (YYYY-MM)
+export async function selectMonthCorrections(organizationId: string) {
+  const rows = await prisma.books_month_corrections.findMany({ where: { organization_id: BigInt(organizationId) }, select: { month: true, money_in: true, money_out: true } })
+  return new Map(rows.map((row) => [row.month.toISOString().slice(0, 7), { in: cents(row.money_in), out: cents(row.money_out) }]))
 }
 
 export async function selectProjects(organizationId: string, ids: string[]) {

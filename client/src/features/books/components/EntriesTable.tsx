@@ -77,7 +77,7 @@ function EntriesTable({ entries, onChanged, showKind = false, emptyMessage = 'No
                   <td data-label="Description">
                     {entry.description}
                     <div className="stat-note">
-                      {[entry.category_name, entry.who, entry.fee_amount && Number(entry.fee_amount) > 0 && `Fee ${Number(entry.fee_percent)}%: ${money(entry.fee_amount)} charged`, entry.invoice_number && `Invoice ${entry.invoice_number}`, entry.open_item_ref && `Invoice ${entry.open_item_ref}`, entry.voucher?.voucher_number ?? entry.external_ref]
+                      {[entry.category_name, entry.who, entry.fee_amount && Number(entry.fee_amount) > 0 ? `Fee ${Number(entry.fee_percent)}%: ${money(entry.fee_amount)} charged` : entry.fee_charged && Number(entry.fee_charged) > 0 && `Fee ${money(entry.fee_charged)} charged`, entry.invoice_number && `Invoice ${entry.invoice_number}`, entry.open_item_ref && `Invoice ${entry.open_item_ref}`, entry.voucher?.voucher_number ?? entry.external_ref]
                         .filter(Boolean)
                         .join(' · ')}
                     </div>

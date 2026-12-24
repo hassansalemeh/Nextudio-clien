@@ -37,6 +37,11 @@ export type EntryHeader = {
   external_ref?: string | null
   import_batch_id?: string | null
   import_source?: string | null
+  // how the imported books themselves read the line (see the migration): set by the import only
+  source_label?: string | null
+  source_counted?: string | null
+  source_part?: string | null
+  source_line?: string | null
   created_by: string | null
 }
 
@@ -114,6 +119,10 @@ export async function postEntry(
       external_ref: header.external_ref ?? null,
       import_batch_id: bigIdOrNull(header.import_batch_id),
       import_source: header.import_source ?? null,
+      source_label: header.source_label ?? null,
+      source_counted: header.source_counted ?? null,
+      source_part: header.source_part ?? null,
+      source_line: header.source_line ?? null,
       created_by: bigIdOrNull(header.created_by),
       lines: {
         create: prepared.map((line) => ({

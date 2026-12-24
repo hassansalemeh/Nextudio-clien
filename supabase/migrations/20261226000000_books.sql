@@ -79,13 +79,19 @@ create table books_accounts (
     project_id      bigint,
     -- the account or card number the bank prints on its own statements
     external_number text,
+    -- clients' money that sits in this account of the company's, as the admin states it. Empty: it is worked out
+    -- from the lines. (The imported books state it; the dashboard takes it off the company's own money.)
+    clients_money_kept numeric(14,2) check (clients_money_kept >= 0),
+    -- a few words the admin keeps with the account, shown under its name
+    note            text check (char_length(note) <= 500),
     is_active       boolean not null default true,
     created_at      timestamptz not null default now(),
     constraint books_accounts_org_id_key unique (organization_id, id),
     constraint books_accounts_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete restrict,
     constraint books_accounts_money_type check ((kind = 'money') = (money_type is not null)),
     constraint books_accounts_report_group check ((kind in ('income', 'expense')) = (report_group is not null)),
-    constraint books_accounts_project_only_for_money check (project_id is null or kind = 'money')
+    constraint books_accounts_project_only_for_money check (project_id is null or kind = 'money'),
+    constraint books_accounts_kept_only_for_company_money check (clients_money_kept is null or (kind = 'money' and project_id is null))
 );
 create unique index books_accounts_code_key on books_accounts(organization_id, lower(trim(code)));
 create unique index books_accounts_one_client_money on books_accounts(organization_id) where kind = 'project';
@@ -218,6 +224,21 @@ create table books_entries (
     import_batch_id   bigint,
     -- where in the imported file the line came from (sheet and row)
     import_source     text,
+    -- How the imported books themselves read a line of theirs, kept so that the year they closed shows the same
+    -- figures here. All four are empty for an entry made in Books, which follows the rules of Books.
+    --   source_label:   the name the imported books gave the line in their money in / money out by category
+    --   source_counted: how they counted it in the year's money. On a company account: 'in', 'out' or 'none'.
+    --                   On a project's own account: 'opening', 'received', 'paid_out', 'moved' (to the company)
+    --                   or 'put_back' (by the company).
+    --   source_part:    'history' for a line of the year's books, 'typed' for a line typed after those books were
+    --                   closed (the imported books show the two apart, per project), 'calculated' for a line they
+    --                   do not keep but work out from another one (a fee on a site cost of the history)
+    --   source_line:    the line's own id in the imported books. One line of theirs can be several entries here
+    --                   (a transfer is two); they count as one line.
+    source_label      text,
+    source_counted    text check (source_counted in ('in', 'out', 'none', 'opening', 'received', 'paid_out', 'moved', 'put_back')),
+    source_part       text check (source_part in ('history', 'typed', 'calculated')),
+    source_line       text,
     created_by        bigint references app_users(id) on delete set null,
     created_at        timestamptz not null default now(),
     constraint books_entries_org_id_key unique (organization_id, id),
@@ -393,6 +414,23 @@ create table books_statement_lines (
 create unique index books_statement_lines_matched_key on books_statement_lines(matched_line_id) where matched_line_id is not null;
 create index books_statement_lines_statement_idx on books_statement_lines(statement_id, position);
 alter table books_statement_lines enable row level security;
+
+-- ---- small corrections of a month's money in and money out, stated by the imported books ----
+-- The imported books state each month's money in and money out, and for a month or two that is a little more or a
+-- little less than their own lines add up to. They show the difference as one line, "small book corrections". It is
+-- kept here, per month, so that the dashboard shows the same months. Written by the import only.
+create table books_month_corrections (
+    id              bigint generated always as identity primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    month           date not null check (month = date_trunc('month', month)::date),
+    money_in        numeric(14,2) not null default 0,
+    money_out       numeric(14,2) not null default 0,
+    import_batch_id bigint,
+    created_at      timestamptz not null default now(),
+    constraint books_month_corrections_key unique (organization_id, month),
+    constraint books_month_corrections_batch_same_org foreign key (organization_id, import_batch_id) references books_import_batches(organization_id, id) on delete restrict
+);
+alter table books_month_corrections enable row level security;
 
 -- ---- month close. A lock is never deleted: unlocking keeps the row, with who and when ----
 create table books_month_locks (

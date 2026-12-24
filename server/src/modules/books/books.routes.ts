@@ -39,7 +39,8 @@ import {
 } from './entries.service'
 import { registerBooksFeeRoutes } from './fees.routes'
 import { registerBooksPeopleRoutes } from './people.routes'
-import { loadLocks, lockMonth, moveLockedThrough, reopenMonth } from './locks.service'
+import { loadLocks, lockMonth, moveLockedThrough, openMonths, reopenMonth } from './locks.service'
+import { dashboard } from './people.service'
 import { registerBooksReportRoutes } from './reports.routes'
 import { registerBooksStatementRoutes } from './statements.routes'
 import { registerBooksVoucherRoutes } from './vouchers.routes'
@@ -204,7 +205,9 @@ export function registerBooksRoutes(app: Express) {
 
   app.get('/api/books/locks', allow(Role.Admin), booksEnabled, async (req, res) => {
     try {
-      res.json(await loadLocks(organizationIdOf(req)))
+      const organizationId = organizationIdOf(req)
+      const open_months = await openMonths(organizationId, async (year) => (await dashboard(organizationId, { year, scope: 'company', project_id: null, month: null })).months)
+      res.json({ ...(await loadLocks(organizationId)), open_months })
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the locks')
     }
