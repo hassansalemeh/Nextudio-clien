@@ -2,117 +2,168 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
-import { useConfirm } from '../../../shared/components/ConfirmDialog'
 import { useToast } from '../../../shared/components/Toast'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
-import { apiPost } from '../../../shared/api/client'
-import { createEmployee, fetchEmployees, updateEmployee } from '../../employees/api'
-import { booksGet, booksPost, booksPut, query } from '../api'
+import { booksBlob, booksDelete, booksGet, booksPost, booksPut, query } from '../api'
 import styles from '../Books.module.css'
 import { money, monthName } from '../format'
-import { nextCode, sortAndSearch, yearEnd, yearStart } from '../listTools'
 import type { SortKey } from '../listTools'
-import type { BooksData, EmployeeRow, SupplierRow } from '../types'
-import DocumentView, { PdfButton } from './DocumentView'
+import type { BooksData } from '../types'
+import StatementPaper from './StatementPaper'
+import type { AccountStatement } from './StatementPaper'
 
-type Suppliers = { suppliers: SupplierRow[]; total_paid: string }
+// A supplier as the Suppliers screen lists it. locked: it came with the imported books and was not changed since.
+type SupplierCard = {
+  id: string
+  name: string
+  code: string | null
+  trade: string | null
+  phone: string | null
+  email: string | null
+  notes: string | null
+  paid: string
+  last_paid: string | null
+  is_monthly_provider: boolean
+  monthly_amount: string | null
+  monthly_service: string | null
+  category_id: string | null
+  project_names: string[]
+  locked: boolean
+  can_rename: boolean
+  can_delete: boolean
+}
+type Suppliers = { suppliers: SupplierCard[] }
+// paid_imported: the part of the year's payments that came with the imported books
+type EmployeeCard = {
+  id: string
+  full_name: string
+  code: string | null
+  role: string
+  status: string
+  monthly_salary: string
+  start_date: string | null
+  phone: string | null
+  nssf_number: string | null
+  paid_in_year: string
+  paid_imported: string
+  last_paid: string | null
+  project_names: string[]
+  can_delete: boolean
+}
+type Employees = { employees: EmployeeCard[]; staff: { category_id: string; category: string; imported: string } | null }
 type Message = { text: string; error: boolean }
 
 // The kinds of service a supplier is listed under
 const SERVICES = ['Office rent', 'Utilities and subscriptions', 'Software subscriptions', 'Marketing, software and website', 'IT and equipment', 'Printing and office supplies', 'Cleaning, labour and maintenance', 'Legal, permits and admin', 'Accounting and audit', 'Commissions', 'Design sub-consultant', 'Contractor / site works', 'Permits and municipality', 'Engineering consultant', 'Other']
+const STATUSES = ['Active', 'On leave', 'Left']
+const SORTS: SortKey[] = ['name', 'code', 'amount']
 const SORT_LABELS: Record<SortKey, string> = { name: 'Name (A to Z)', code: 'Code (account number)', amount: 'Amount paid (highest first)' }
 
 const amount = (value: string | number | null) => (value !== null && Number(value) !== 0 ? money(value) : '')
 const addUp = (values: (string | number | null)[]) => values.reduce<number>((sum, value) => sum + Math.round(Number(value ?? 0) * 100), 0) / 100
+// two names are the same when they only differ by capitals or by spaces around them
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 const note = (message: Message) => <p className={styles.msg + (message.error ? ' ' + styles.msgError : '')} role="status">{message.text}</p>
 
-// The sort order of a list of people, and (for suppliers) the project they were paid for
-function SortBar({ sort, sorts, onSort, projects }: { sort: SortKey; sorts: SortKey[]; onSort: (sort: SortKey) => void; projects?: { list: BooksData['projects']; value: string; onChange: (id: string) => void } }) {
+// The order of a list of people: by name, by code (those without a code last) or the most paid first. Two people
+// paid the same stay in the order of their codes, as the books list them.
+function inOrder<T>(rows: T[], read: (row: T) => { name: string; code: string | null; amount: number }, sort: SortKey): T[] {
+  const code = (row: T) => read(row).code ?? 'zzzzzzzz'
+  const byCode = [...rows].sort((a, b) => code(a).localeCompare(code(b)) || read(a).name.localeCompare(read(b).name))
+  if (sort === 'code') return byCode
+  return byCode.sort((a, b) => (sort === 'name' ? read(a).name.localeCompare(read(b).name) : read(b).amount - read(a).amount))
+}
+
+// The projects the "Project" picker lists: the ones that have a line with someone on it, by name
+function usePeopleProjects(data: BooksData) {
+  const ids = useLoadData(() => booksGet<string[]>('/projects-with-people', 'Could not load the projects.'), [], 'Could not load the projects.')
+  const wanted = new Set(ids.data ?? [])
+  return data.projects.filter((project) => wanted.has(String(project.id))).map((project) => project.name).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+}
+
+// The sort order of a list of people, and the project they have lines for
+function SortBar({ sort, onSort, projects, project, onProject }: { sort: SortKey; onSort: (sort: SortKey) => void; projects: string[]; project: string; onProject: (name: string) => void }) {
   return (
     <div className={styles.form + ' ' + styles.sortBar}>
-      <label>Sort by<select value={sort} onChange={(e) => onSort(e.target.value as SortKey)}>{sorts.map((key) => <option key={key} value={key}>{SORT_LABELS[key]}</option>)}</select></label>
-      {projects && (
-        <label>
-          Project
-          <select value={projects.value} onChange={(e) => projects.onChange(e.target.value)}>
-            <option value="">All projects</option>
-            {projects.list.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select>
-        </label>
-      )}
+      <label>Sort by<select value={sort} onChange={(e) => onSort(e.target.value as SortKey)}>{SORTS.map((key) => <option key={key} value={key}>{SORT_LABELS[key]}</option>)}</select></label>
+      <label>
+        Project
+        <select value={project} onChange={(e) => onProject(e.target.value)}>
+          <option value="">All projects</option>
+          {projects.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </label>
     </div>
   )
 }
 
-// A statement inside the list, under the row it belongs to
-function StatementRow({ span, name, params, onHide }: { span: number; name: string; params: Record<string, string>; onHide: () => void }) {
+// The statement of account of one supplier, employee or monthly service provider, inside the list under the row
+// it belongs to: the sheet of paper, and the same paper saved as a PDF
+function StatementRow({ span, kind, id, provider = false, onHide }: { span: number; kind: 'supplier' | 'employee'; id: string; provider?: boolean; onHide: () => void }) {
+  const params = { kind, id, as: provider ? 'provider' : null, today: localDateString() }
+  const path = `/people/statement${query(params)}`
+  const statement = useLoadData(() => booksGet<AccountStatement>(path, 'Could not load the statement.'), [path], 'Could not load the statement.')
+  const [message, setMessage] = useState('')
+  const s = statement.data
+
+  async function savePdf() {
+    if (!s) return
+    setMessage('Making the PDF…')
+    try {
+      const url = URL.createObjectURL(await booksBlob(`/people/statement${query({ ...params, format: 'pdf' })}`, 'Could not make the PDF.'))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${kind === 'employee' ? 'Employee statement' : 'Statement'} ${s.name.replace(/[^\w ]+/g, '')}.pdf`
+      document.body.append(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      setMessage('PDF saved.')
+    } catch {
+      setMessage("Couldn't make the PDF here.")
+    }
+  }
+
   return (
     <tr>
       <td colSpan={span} className={styles.wrap}>
         <div className={styles.actions}>
-          <PdfButton name={name} params={params} label="Save statement as PDF" primary />
-          <button type="button" className="btn-sm btn-ghost" onClick={onHide}>Hide</button>
+          <button type="button" className="btn-primary" disabled={!s} onClick={savePdf}>Save statement as PDF</button>
+          <button type="button" className="btn-primary btn-ghost" onClick={onHide}>Hide</button>
+          <span className="stat-note" role="status">{message}</span>
         </div>
-        <DocumentView name={name} params={params} showTitle />
+        {statement.loading && !s ? <PageLoader label="Loading the statement..." /> : !s ? <p className="error-message">{statement.error}</p> : (
+          <StatementPaper statement={s} kind={kind} />
+        )}
       </td>
     </tr>
   )
 }
 
-// The account a salary or a monthly provider is paid from, asked for when "Pay" is pressed
-function PayRow({ span, data, accountId, onAccount, label, busy, onPay, onCancel }: { span: number; data: BooksData; accountId: string; onAccount: (id: string) => void; label: string; busy: boolean; onPay: () => void; onCancel: () => void }) {
-  const places = data.accounts.filter((account) => account.kind === 'money' && account.is_active)
-  return (
-    <tr>
-      <td colSpan={span}>
-        <div className={styles.form}>
-          <label>
-            Paid from
-            <select value={accountId} onChange={(e) => onAccount(e.target.value)}>
-              <option value="">Choose an account</option>
-              {places.map((account) => <option key={account.id} value={account.id}>{account.name} ({money(account.balance)})</option>)}
-            </select>
-          </label>
-          <span className={styles.inlineActions}>
-            <button type="button" className="btn-primary" disabled={busy || !accountId} onClick={onPay}>{busy && <Spinner />} {label}</button>
-            <button type="button" className="btn-primary btn-ghost" disabled={busy} onClick={onCancel}>Cancel</button>
-          </span>
-        </div>
-      </td>
-    </tr>
-  )
-}
-
-// What can be changed about a supplier, inside the list: the service, the phone, the email and the notes, and
-// whether they are a monthly service provider (paid every month, but not a salary)
-function SupplierEditRow({ supplier, data, freeCode, onSaved, onCancel }: { supplier: SupplierRow; data: BooksData; freeCode: string; onSaved: () => void; onCancel: () => void }) {
+// What can be changed about a supplier, inside the list: the service, the phone, the email and the notes, and the
+// name while nothing in the books is linked to it
+function SupplierEditRow({ supplier, others, onSaved, onCancel }: { supplier: SupplierCard; others: string[]; onSaved: () => void; onCancel: () => void }) {
+  const [name, setName] = useState(supplier.name)
   const [service, setService] = useState(supplier.trade ?? '')
   const [phone, setPhone] = useState(supplier.phone ?? '')
   const [email, setEmail] = useState(supplier.email ?? '')
   const [notes, setNotes] = useState(supplier.notes ?? '')
-  const [monthly, setMonthly] = useState(supplier.is_monthly_provider)
-  const [monthlyAmount, setMonthlyAmount] = useState(supplier.monthly_amount ? String(Number(supplier.monthly_amount)) : '')
-  const [categoryId, setCategoryId] = useState(supplier.category_id ?? '')
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<Message>({ text: `The name stays as it is because payments in the books are linked to it.${supplier.code ? ` Code ${supplier.code} doesn't change.` : ''}`, error: false })
+  const [message, setMessage] = useState<Message>({ text: supplier.can_rename ? '' : `The name stays as it is because payments in the books are linked to it. Code ${supplier.code ?? ''} doesn't change.`, error: false })
   const services = !supplier.trade || SERVICES.includes(supplier.trade) ? SERVICES : [supplier.trade, ...SERVICES]
-  const categories = data.categories.filter((c) => c.direction === 'out' && !c.to_project_account && (c.is_active || c.id === supplier.category_id))
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
-    if (monthly && !categoryId) return setMessage({ text: 'Choose the category this provider is paid under.', error: true })
+    if (supplier.can_rename && !name.trim()) return setMessage({ text: 'Enter a name.', error: true })
+    if (supplier.can_rename && others.some((other) => sameName(other, name))) return setMessage({ text: 'Another supplier already has that name.', error: true })
     setBusy(true)
     try {
-      await booksPut(
-        `/suppliers/${supplier.id}/details`,
-        { code: supplier.code ?? (freeCode || null), email: email.trim() || null, is_monthly_provider: monthly, monthly_amount: monthly && monthlyAmount ? Number(monthlyAmount) : null, category_id: monthly ? categoryId : null, trade: service || null, phone: phone.trim() || null, notes: notes.trim() || null },
-        'Could not save the supplier.'
-      )
+      await booksPut(`/people/suppliers/${supplier.id}`, { ...(supplier.can_rename ? { name: name.trim() } : {}), trade: service || null, phone: phone.trim() || null, email: email.trim() || null, notes: notes.trim() || null }, 'Could not save: try again')
       onSaved()
     } catch (err) {
-      setMessage({ text: getErrorMessage(err, 'Could not save the supplier.'), error: true })
+      setMessage({ text: getErrorMessage(err, 'Could not save: try again'), error: true })
       setBusy(false)
     }
   }
@@ -120,31 +171,18 @@ function SupplierEditRow({ supplier, data, freeCode, onSaved, onCancel }: { supp
   return (
     <tr>
       <td colSpan={6}>
-        <form className={styles.form} onSubmit={submit} noValidate>
-          <label>Name<input value={supplier.name} readOnly /></label>
+        <form className={styles.form} onSubmit={submit} noValidate data-supplier-edit>
+          <label>Name<input maxLength={150} value={name} readOnly={!supplier.can_rename} onChange={(e) => setName(e.target.value)} /></label>
           <label>
             Type of service
             <select value={service} onChange={(e) => setService(e.target.value)}>
               {!supplier.trade && <option value=""></option>}
-              {services.map((name) => <option key={name} value={name}>{name}</option>)}
+              {services.map((option) => <option key={option} value={option}>{option}</option>)}
             </select>
           </label>
           <label>WhatsApp / phone<input type="tel" maxLength={50} value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
           <label>Email<input type="email" maxLength={200} value={email} onChange={(e) => setEmail(e.target.value)} /></label>
           <label>Notes<input maxLength={500} placeholder="Bank details, MoF number…" value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
-          <label className={styles.tick}><input type="checkbox" checked={monthly} onChange={(e) => setMonthly(e.target.checked)} />Monthly service provider (paid every month, kept out of salaries)</label>
-          {monthly && (
-            <>
-              <label>Monthly amount (USD)<input type="number" min="0" step="0.01" value={monthlyAmount} onChange={(e) => setMonthlyAmount(e.target.value)} /></label>
-              <label>
-                Paid under
-                <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-                  <option value="">Choose a category</option>
-                  {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
-              </label>
-            </>
-          )}
           <span className={styles.inlineActions}>
             <button type="submit" className="btn-primary" disabled={busy}>{busy && <Spinner />} Save changes</button>
             <button type="button" className="btn-primary btn-ghost" disabled={busy} onClick={onCancel}>Cancel</button>
@@ -161,13 +199,13 @@ const noSupplier = () => ({ name: '', service: SERVICES[0], phone: '', email: ''
 // Suppliers: everyone Nextudio pays, with their code, their service, what they were paid this year and a
 // statement of each
 export function SuppliersTab({ data }: { data: BooksData }) {
-  const today = localDateString()
-  const year = today.slice(0, 4)
-  const range = { from: yearStart(today), to: yearEnd(today) }
-  const [projectId, setProjectId] = useState('')
+  const toast = useToast()
+  const year = data.year
+  const list = useLoadData(() => booksGet<Suppliers>(`/people/suppliers?year=${year}`, 'Could not load the suppliers.'), [year], 'Could not load the suppliers.')
+  const projects = usePeopleProjects(data)
+  const [project, setProject] = useState('')
   const [sort, setSort] = useState<SortKey>('amount')
   const [search, setSearch] = useState('')
-  const list = useLoadData(() => booksGet<Suppliers>(`/suppliers${query({ ...range, project_id: projectId })}`, 'Could not load the suppliers.'), [projectId], 'Could not load the suppliers.')
   const [form, setForm] = useState(noSupplier())
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<Message>({ text: '', error: false })
@@ -175,34 +213,42 @@ export function SuppliersTab({ data }: { data: BooksData }) {
   const [statement, setStatement] = useState('')
 
   const all = list.data?.suppliers ?? []
-  const freeCode = nextCode(all.map((supplier) => supplier.code))
   const set = (name: 'name' | 'phone' | 'email' | 'notes') => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [name]: e.target.value })
 
   async function add(event: React.FormEvent) {
     event.preventDefault()
     setMessage({ text: '', error: false })
     const name = form.name.trim()
-    if (!name) return setMessage({ text: 'Type the name of the supplier.', error: true })
+    if (!name) return setMessage({ text: 'Enter a name.', error: true })
+    if (all.some((supplier) => sameName(supplier.name, name))) return setMessage({ text: 'That supplier is already in the list.', error: true })
     setSaving(true)
     try {
-      const created = await booksPost<{ id: string }>('/suppliers', { name, trade: form.service || null, phone: form.phone.trim() || null, notes: form.notes.trim() || null }, 'Could not add the supplier.')
       // a new supplier takes the next free supplier account number
-      await booksPut(`/suppliers/${created.id}/details`, { code: freeCode || null, email: form.email.trim() || null }, 'The supplier was added, but its code and email could not be saved.')
+      await booksPost('/people/suppliers', { name, trade: form.service || null, phone: form.phone.trim() || null, email: form.email.trim() || null, notes: form.notes.trim() || null }, 'Could not save: try again')
       setForm(noSupplier())
-      setMessage({ text: `Supplier saved: ${name}${freeCode ? ` (${freeCode})` : ''}.`, error: false })
+      setMessage({ text: 'Saved.', error: false })
+      await list.reload()
     } catch (err) {
-      setMessage({ text: getErrorMessage(err, 'Could not add the supplier.'), error: true })
+      setMessage({ text: getErrorMessage(err, 'Could not save: try again'), error: true })
     } finally {
       setSaving(false)
-      await list.reload()
     }
   }
 
-  // with a project chosen, only the suppliers paid for it; the search reads the name and the service
+  async function remove(supplier: SupplierCard) {
+    try {
+      await booksDelete(`/people/suppliers/${supplier.id}`, 'Could not delete the supplier.')
+      await list.reload()
+    } catch (err) {
+      toast.error(getErrorMessage(err, 'Could not delete the supplier.'))
+    }
+  }
+
+  // with a project chosen, only the suppliers paid for it (their totals stay whole); the search reads the name and
+  // the service
   const wanted = search.trim().toLowerCase()
-  const kept = (projectId ? all.filter((supplier) => supplier.payments > 0) : all).filter((supplier) => !wanted || supplier.name.toLowerCase().includes(wanted) || (supplier.trade ?? '').toLowerCase().includes(wanted))
-  const rows = sortAndSearch(kept, (supplier) => ({ name: supplier.name, code: supplier.code, amount: Number(supplier.paid) }), sort, '')
-  const totalPaid = list.data && !wanted ? list.data.total_paid : addUp(rows.map((supplier) => supplier.paid))
+  const kept = all.filter((supplier) => !project || supplier.project_names.includes(project)).filter((supplier) => !wanted || supplier.name.toLowerCase().includes(wanted) || (supplier.trade ?? '').toLowerCase().includes(wanted))
+  const rows = inOrder(kept, (supplier) => ({ name: supplier.name, code: supplier.code, amount: Number(supplier.paid) }), sort)
 
   return (
     <>
@@ -223,7 +269,7 @@ export function SuppliersTab({ data }: { data: BooksData }) {
       </div>
 
       <div className="card">
-        <SortBar sort={sort} sorts={['name', 'code', 'amount']} onSort={setSort} projects={{ list: data.projects, value: projectId, onChange: setProjectId }} />
+        <SortBar sort={sort} onSort={setSort} projects={projects} project={project} onProject={setProject} />
         <div className={styles.form + ' ' + styles.sortBar}><label>Search<input value={search} placeholder="Name or service" onChange={(e) => setSearch(e.target.value)} /></label></div>
         {list.loading && !list.data ? <PageLoader label="Loading suppliers..." /> : !list.data ? <p className="error-message">{list.error}</p> : (
           <div className={styles.scroll}>
@@ -231,9 +277,9 @@ export function SuppliersTab({ data }: { data: BooksData }) {
               <thead><tr><th>Code</th><th>Supplier</th><th>Service</th><th>Phone / email</th><th className="num">Paid in {year}</th><th></th></tr></thead>
               <tbody>
                 {rows.flatMap((supplier) => [
-                  <tr key={supplier.id}>
+                  <tr key={supplier.id} className={supplier.locked ? styles.lockedRow : undefined}>
                     <td>{supplier.code ?? ''}</td>
-                    <td>{supplier.name}{supplier.projects && <div className="stat-note">{supplier.projects}</div>}</td>
+                    <td>{supplier.name}{supplier.project_names.length > 0 && <div className="stat-note">{supplier.project_names.join(', ')}</div>}</td>
                     <td>{supplier.trade ?? ''}</td>
                     <td>{supplier.phone ?? ''}{supplier.email && <div className="stat-note">{supplier.email}</div>}</td>
                     <td className="num">{amount(supplier.paid)}</td>
@@ -241,105 +287,85 @@ export function SuppliersTab({ data }: { data: BooksData }) {
                       <span className={styles.inlineActions}>
                         <button type="button" className="btn-sm btn-ghost" onClick={() => setEditing(editing === supplier.id ? '' : supplier.id)}>Edit</button>
                         <button type="button" className="btn-sm btn-ghost" onClick={() => setStatement(statement === supplier.id ? '' : supplier.id)}>Statement</button>
+                        {supplier.can_delete && <button type="button" className="btn-sm btn-ghost" onClick={() => remove(supplier)}>Delete</button>}
                       </span>
                     </td>
                   </tr>,
-                  editing === supplier.id && <SupplierEditRow key={supplier.id + '-edit'} supplier={supplier} data={data} freeCode={freeCode} onCancel={() => setEditing('')} onSaved={() => { setEditing(''); list.reload() }} />,
-                  statement === supplier.id && <StatementRow key={supplier.id + '-statement'} span={6} name="supplier-statement" params={{ supplier_id: supplier.id, ...range }} onHide={() => setStatement('')} />,
+                  editing === supplier.id && <SupplierEditRow key={supplier.id + '-edit'} supplier={supplier} others={all.filter((other) => other.id !== supplier.id).map((other) => other.name)} onCancel={() => setEditing('')} onSaved={() => { setEditing(''); list.reload() }} />,
+                  statement === supplier.id && <StatementRow key={supplier.id + '-statement'} span={6} kind="supplier" id={supplier.id} onHide={() => setStatement('')} />,
                 ])}
-                <tr className={styles.totalRow}><td></td><td>Total ({rows.length} {rows.length === 1 ? 'supplier' : 'suppliers'})</td><td></td><td></td><td className="num">{money(totalPaid)}</td><td></td></tr>
+                <tr className={styles.totalRow}><td></td><td>Total ({rows.length} suppliers)</td><td></td><td></td><td className="num">{money(addUp(rows.map((supplier) => supplier.paid)))}</td><td></td></tr>
               </tbody>
             </table>
           </div>
         )}
-        <p className="stat-note">{year} totals are what was paid to each named supplier from the safe, Whish, the bank and the card. Staff and partners are not suppliers, so they&rsquo;re not listed here. Supplier codes follow the Lebanese chart of accounts (401 Suppliers): site suppliers keep the numbers from your accounting backup, new suppliers get the next free number.</p>
+        <p className="stat-note">{year} totals are what was paid to each named supplier from the safe, Whish, the bank and the card. Staff and partners are not suppliers, so they&apos;re not listed here. Supplier codes follow the Lebanese chart of accounts (401 Suppliers): site suppliers keep the numbers from your accounting backup, new suppliers get the next free number.</p>
       </div>
     </>
   )
 }
 
-const noEmployee = () => ({ name: '', role: '', salary: '', status: 'Active' })
+const noEmployee = () => ({ name: '', role: '', salary: '', start: '', phone: '', nssf: '', status: STATUSES[0] })
 
 // Employees on a fixed salary, with what they were paid this year, "Pay salary" and a statement of each; and the
-// monthly service providers, paid every month but never as a salary
+// monthly service providers, paid every month but never as a salary. "Pay salary" and "Pay this month" open Money
+// out with the payment filled in: the account it is paid from is chosen there.
 export function EmployeesTab({ data }: { data: BooksData }) {
   const toast = useToast()
-  const confirm = useConfirm()
   const navigate = useNavigate()
-  const today = localDateString()
-  const year = today.slice(0, 4)
-  const month = today.slice(0, 7)
-  const range = { from: yearStart(today), to: yearEnd(today) }
-  const list = useLoadData(() => booksGet<{ employees: EmployeeRow[] }>(`/employees?month=${month}`, 'Could not load the employees.'), [month], 'Could not load the employees.')
-  const suppliers = useLoadData(() => booksGet<Suppliers>(`/suppliers${query(range)}`, 'Could not load the service providers.'), [], 'Could not load the service providers.')
+  const year = data.year
+  const thisMonth = monthName(localDateString().slice(0, 7))
+  const list = useLoadData(() => booksGet<Employees>(`/people/employees?year=${year}`, 'Could not load the employees.'), [year], 'Could not load the employees.')
+  const suppliers = useLoadData(() => booksGet<Suppliers>(`/people/suppliers?year=${year}`, 'Could not load the service providers.'), [year], 'Could not load the service providers.')
+  const projects = usePeopleProjects(data)
+  const [project, setProject] = useState('')
   const [form, setForm] = useState(noEmployee())
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<Message>({ text: '', error: false })
   const [sort, setSort] = useState<SortKey>('name')
-  const [accountId, setAccountId] = useState('')
-  // the row whose "Pay" was pressed, and the one being paid
-  const [asking, setAsking] = useState('')
-  const [paying, setPaying] = useState('')
   const [statement, setStatement] = useState('')
 
-  const set = (name: 'name' | 'role' | 'salary') => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [name]: e.target.value })
+  const set = (name: 'name' | 'role' | 'salary' | 'start' | 'phone' | 'nssf') => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [name]: e.target.value })
 
   // Saving a name that is already listed updates that employee; a new name adds an employee
   async function save(event: React.FormEvent) {
     event.preventDefault()
     setMessage({ text: '', error: false })
     const name = form.name.trim()
-    if (!name) return setMessage({ text: 'Type the name of the employee.', error: true })
+    if (!name) return setMessage({ text: 'Enter a name.', error: true })
     const salary = form.salary === '' ? null : Number(form.salary)
     if (salary !== null && (!Number.isFinite(salary) || salary < 0)) return setMessage({ text: 'The monthly salary cannot be negative.', error: true })
     setSaving(true)
     try {
-      const known = (await fetchEmployees()).find((employee) => employee.full_name.trim().toLowerCase() === name.toLowerCase())
-      const active = form.status === 'Active'
-      if (known) {
-        await updateEmployee(known.id, { full_name: known.full_name, position: form.role.trim() || known.position, kind: known.kind, monthly_salary: salary ?? Number(known.monthly_salary), hourly_rate: known.hourly_rate === null ? null : Number(known.hourly_rate), contact_email: known.contact_email, is_active: active })
-        setMessage({ text: `Employee updated: ${known.full_name}.`, error: false })
-      } else {
-        if (!form.role.trim()) return setMessage({ text: 'Type the role of the new employee.', error: true })
-        const created = await createEmployee({ full_name: name, position: form.role.trim(), kind: 'staff', monthly_salary: salary ?? 0, hourly_rate: null, contact_email: null })
-        if (!active) await updateEmployee(created.id, { full_name: created.full_name, position: created.position, kind: created.kind, monthly_salary: Number(created.monthly_salary), hourly_rate: null, contact_email: null, is_active: false })
-        setMessage({ text: `Employee saved: ${name}.`, error: false })
-      }
+      await booksPost('/people/employees', { name, role: form.role.trim() || null, monthly_salary: salary, start_date: form.start || null, phone: form.phone.trim() || null, nssf_number: form.nssf.trim() || null, status: form.status }, 'Could not save: try again')
       setForm(noEmployee())
+      setMessage({ text: 'Saved.', error: false })
       await list.reload()
     } catch (err) {
-      setMessage({ text: getErrorMessage(err, 'Could not save the employee.'), error: true })
+      setMessage({ text: getErrorMessage(err, 'Could not save: try again'), error: true })
     } finally {
       setSaving(false)
     }
   }
 
-  // Records today's payment for this month. A 409 is a question ("already paid, pay again?"), not a failure.
-  async function pay(path: string, body: Record<string, string>, who: string, again = false) {
-    if (!accountId) return toast.error('Choose the account it is paid from.')
-    setPaying(asking)
+  async function remove(employee: EmployeeCard) {
     try {
-      const response = await apiPost(`/api/books/${path}`, { ...body, month, entry_date: today, money_account_id: accountId, confirm_again: again })
-      const answer = await response.json().catch(() => null)
-      if (response.status === 409 && !again) {
-        setPaying('')
-        if (await confirm({ title: 'Pay again?', message: `${answer?.error ?? 'Already paid this month'}. Record another payment for the same month?`, confirmLabel: 'Pay again' })) await pay(path, body, who, true)
-        return
-      }
-      if (!response.ok) throw new Error(answer?.error || 'Could not record the payment.')
-      toast.success(`${who}: paid for ${monthName(month)}, recorded in Money out.`)
-      setAsking('')
-      await Promise.all([list.reload(), suppliers.reload(), data.reload()])
+      await booksDelete(`/people/employees/${employee.id}`, 'Could not delete the employee.')
+      await list.reload()
     } catch (err) {
-      toast.error(getErrorMessage(err, 'Could not record the payment.'))
-    } finally {
-      setPaying('')
+      toast.error(getErrorMessage(err, 'Could not delete the employee.'))
     }
   }
 
-  // employees who left stay listed while they were paid this year
-  const shown = (list.data?.employees ?? []).filter((employee) => employee.is_active || Number(employee.paid_in_year) > 0)
-  const employees = sortAndSearch(shown, (employee) => ({ name: employee.full_name, code: null, amount: Number(employee.paid_in_year) }), sort, '')
+  // Money out opens with the payment filled in: who is paid, under which type, how much and what for
+  const payOut = (params: Record<string, string | null>) => navigate(`/books/money-out${query(params)}`)
+
+  const everyone = list.data?.employees ?? []
+  const shown = everyone.filter((employee) => !project || employee.project_names.includes(project))
+  const employees = inOrder(shown, (employee) => ({ name: employee.full_name, code: employee.code, amount: Number(employee.paid_in_year) }), sort)
+  // the year's total is what the imported books paid to everyone, and what was paid since to the employees shown
+  const paidTotal = addUp(everyone.map((employee) => employee.paid_imported)) + addUp(shown.map((employee) => Number(employee.paid_in_year) - Number(employee.paid_imported)))
+  const staff = list.data?.staff ?? null
   // the monthly service providers, the largest monthly amount first
   const providers = (suppliers.data?.suppliers ?? []).filter((supplier) => supplier.is_monthly_provider).sort((a, b) => Number(b.monthly_amount ?? 0) - Number(a.monthly_amount ?? 0) || a.name.localeCompare(b.name))
   const categoryName = (id: string | null) => data.categories.find((category) => category.id === id)?.name ?? ''
@@ -347,7 +373,7 @@ export function EmployeesTab({ data }: { data: BooksData }) {
   return (
     <>
       <h1>Employees</h1>
-      <p className={styles.sub}>Staff on a fixed salary. Partners are paid through the partners&rsquo; lines, not here. Press Pay salary to record this month&rsquo;s salary in Money out.</p>
+      <p className={styles.sub}>Staff on a fixed salary. Partners are paid through the partners&apos; lines, not here. Press Pay salary to record this month&apos;s salary in Money out.</p>
 
       <div className="card">
         <h2>Add or update an employee</h2>
@@ -355,15 +381,18 @@ export function EmployeesTab({ data }: { data: BooksData }) {
           <label>Name<input maxLength={200} placeholder="Full name" value={form.name} onChange={set('name')} /></label>
           <label>Role<input maxLength={200} placeholder="e.g. Architect" value={form.role} onChange={set('role')} /></label>
           <label>Monthly salary (USD)<input type="number" min="0" step="0.01" value={form.salary} onChange={set('salary')} /></label>
-          <label>Status<select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option>Active</option><option>Left</option></select></label>
+          <label>Start date<input type="date" value={form.start} onChange={set('start')} /></label>
+          <label>WhatsApp / phone<input type="tel" maxLength={50} value={form.phone} onChange={set('phone')} /></label>
+          <label>NSSF number<input maxLength={50} placeholder="If registered" value={form.nssf} onChange={set('nssf')} /></label>
+          <label>Status<select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>{STATUSES.map((status) => <option key={status}>{status}</option>)}</select></label>
           <button type="submit" className="btn-primary" disabled={saving}>{saving && <Spinner />} Save employee</button>
           {note(message)}
         </form>
-        <p className="stat-note">Saving a name that is already listed updates that employee&rsquo;s details.</p>
+        <p className="stat-note">Saving a name that is already listed updates that employee&apos;s details.</p>
       </div>
 
       <div className="card">
-        <SortBar sort={sort} sorts={['name', 'amount']} onSort={setSort} />
+        <SortBar sort={sort} onSort={setSort} projects={projects} project={project} onProject={setProject} />
         {list.loading && !list.data ? <PageLoader label="Loading employees..." /> : !list.data ? <p className="error-message">{list.error}</p> : (
           <div className={styles.scroll}>
             <table className={'data-table ' + styles.lines}>
@@ -372,26 +401,27 @@ export function EmployeesTab({ data }: { data: BooksData }) {
                 {employees.flatMap((employee) => [
                   <tr key={employee.id}>
                     <td>{employee.full_name}</td>
-                    <td>{employee.position}</td>
-                    <td>{employee.is_active ? 'Active' : 'Left'}</td>
+                    <td>{employee.role}</td>
+                    <td>{employee.status}</td>
                     <td className="num">{amount(employee.monthly_salary)}</td>
                     <td className="num">{amount(employee.paid_in_year)}</td>
                     <td>{employee.last_paid ?? ''}</td>
                     <td>
                       <span className={styles.inlineActions}>
-                        <button type="button" className="btn-sm btn-ghost" disabled={!employee.is_active} onClick={() => (Number(employee.monthly_salary) > 0 ? setAsking(asking === employee.id ? '' : employee.id) : navigate(`/books/money-out?employee=${employee.id}`))}>Pay salary</button>
+                        <button type="button" className="btn-sm btn-ghost" onClick={() => payOut({ employee: employee.id, amount: Number(employee.monthly_salary) > 0 ? String(Number(employee.monthly_salary)) : null, description: `Salary ${thisMonth}` })}>Pay salary</button>
                         <button type="button" className="btn-sm btn-ghost" onClick={() => setStatement(statement === employee.id ? '' : employee.id)}>Statement</button>
+                        {employee.can_delete && <button type="button" className="btn-sm btn-ghost" onClick={() => remove(employee)}>Delete</button>}
                       </span>
                     </td>
                   </tr>,
-                  asking === employee.id && <PayRow key={employee.id + '-pay'} span={7} data={data} accountId={accountId} onAccount={setAccountId} label={`Record ${money(employee.monthly_salary)} for ${monthName(month)}`} busy={paying === employee.id} onPay={() => pay('pay-salary', { employee_id: employee.id }, employee.full_name)} onCancel={() => setAsking('')} />,
-                  statement === employee.id && <StatementRow key={employee.id + '-statement'} span={7} name="employee-statement" params={{ employee_id: employee.id, ...range }} onHide={() => setStatement('')} />,
+                  statement === employee.id && <StatementRow key={employee.id + '-statement'} span={7} kind="employee" id={employee.id} onHide={() => setStatement('')} />,
                 ])}
-                <tr className={styles.totalRow}><td>Total</td><td></td><td></td><td className="num">{money(addUp(employees.map((employee) => employee.monthly_salary)))}</td><td className="num">{money(addUp(employees.map((employee) => employee.paid_in_year)))}</td><td></td><td></td></tr>
+                <tr className={styles.totalRow}><td>Total</td><td></td><td></td><td className="num">{money(addUp(employees.map((employee) => employee.monthly_salary)))}</td><td className="num">{money(paidTotal)}</td><td></td><td></td></tr>
               </tbody>
             </table>
           </div>
         )}
+        {staff && Number(staff.imported) > 0 && <p className="stat-note">{year} totals match &quot;{staff.category}&quot; in the Expenses sheet ({money(staff.imported)}).</p>}
       </div>
 
       <div className="card">
@@ -405,20 +435,19 @@ export function EmployeesTab({ data }: { data: BooksData }) {
                 {providers.flatMap((provider) => [
                   <tr key={provider.id}>
                     <td>{provider.name}</td>
-                    <td>{provider.trade ?? ''}</td>
+                    <td>{provider.monthly_service ?? provider.trade ?? ''}</td>
                     <td>{categoryName(provider.category_id)}</td>
                     <td className="num">{provider.monthly_amount !== null ? money(provider.monthly_amount) : ''}</td>
                     <td className="num">{money(provider.paid)}</td>
                     <td>{provider.last_paid ?? ''}</td>
                     <td>
                       <span className={styles.inlineActions}>
-                        <button type="button" className="btn-sm btn-ghost" onClick={() => setAsking(asking === 'p' + provider.id ? '' : 'p' + provider.id)}>Pay this month</button>
+                        <button type="button" className="btn-sm btn-ghost" onClick={() => payOut({ supplier: provider.id, category: provider.category_id, amount: provider.monthly_amount !== null && Number(provider.monthly_amount) > 0 ? String(Number(provider.monthly_amount)) : null, description: `${provider.name} ${thisMonth}` })}>Pay this month</button>
                         <button type="button" className="btn-sm btn-ghost" onClick={() => setStatement(statement === 'p' + provider.id ? '' : 'p' + provider.id)}>Statement</button>
                       </span>
                     </td>
                   </tr>,
-                  asking === 'p' + provider.id && <PayRow key={provider.id + '-pay'} span={7} data={data} accountId={accountId} onAccount={setAccountId} label={`Record ${provider.monthly_amount !== null ? money(provider.monthly_amount) + ' ' : ''}for ${monthName(month)}`} busy={paying === 'p' + provider.id} onPay={() => pay('pay-provider', { supplier_id: provider.id }, provider.name)} onCancel={() => setAsking('')} />,
-                  statement === 'p' + provider.id && <StatementRow key={provider.id + '-statement'} span={7} name="supplier-statement" params={{ supplier_id: provider.id, ...range }} onHide={() => setStatement('')} />,
+                  statement === 'p' + provider.id && <StatementRow key={provider.id + '-statement'} span={7} kind="supplier" id={provider.id} provider onHide={() => setStatement('')} />,
                 ])}
                 <tr className={styles.totalRow}><td>Total</td><td></td><td></td><td className="num">{money(addUp(providers.map((provider) => provider.monthly_amount)))}</td><td className="num">{money(addUp(providers.map((provider) => provider.paid)))}</td><td></td><td></td></tr>
               </tbody>

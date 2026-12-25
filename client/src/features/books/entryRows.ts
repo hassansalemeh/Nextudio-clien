@@ -1,4 +1,4 @@
-import { KIND_LABELS } from './format'
+import { KIND_LABELS, money } from './format'
 import type { Account, Entry } from './types'
 
 // The three money lists: money in, money out, and money moved between accounts
@@ -27,7 +27,14 @@ export type ListRow = {
   fee: number
   closed: boolean
   entries: Entry[]
+  // a fee listed on its own (its site cost is not among the lines shown): the key of that site cost's row, and
+  // whether the fee is an entry of its own or part of the site cost's entry
+  feeOf?: string
+  feeEntry?: boolean
 }
+
+// How the money-out list names a fee charged on a site cost, when a line does not carry its own name for it
+export const FEE_TYPE = 'Contracting fee (charged automatically)'
 
 const moneyLines = (entries: Entry[]) => entries.flatMap((entry) => entry.lines.filter((line) => line.account_kind === 'money'))
 
@@ -39,7 +46,8 @@ function transferType(entries: Entry[], ownAccounts: Set<string>) {
   return moneyLines(entries).every((line) => ownAccounts.has(line.account_id)) ? TRANSFER_KINDS[2] : TRANSFER_KINDS[3]
 }
 
-export function toRows(kind: ListKind, entries: Entry[], accounts: Account[]): ListRow[] {
+// typeNames: the name to show for a category (by id) in place of its own
+export function toRows(kind: ListKind, entries: Entry[], accounts: Account[], typeNames: Map<string, string> = new Map()): ListRow[] {
   const ownAccounts = new Set(accounts.filter((a) => a.kind === 'money' && a.project_id === null).map((a) => a.id))
   const groups = new Map<string, Entry[]>()
   for (const entry of entries) {
@@ -53,7 +61,7 @@ export function toRows(kind: ListKind, entries: Entry[], accounts: Account[]): L
       const to = lines.find((line) => Number(line.debit) > 0)
       const first = group.find((entry) => entry.who) ?? group[0]
       // a money line reads as the imported books typed it; a line made here by its category
-      const type = kind === 'tr' ? transferType(group, ownAccounts) : (first.source_type ?? first.source_label ?? first.category_name ?? KIND_LABELS[first.kind])
+      const type = kind === 'tr' ? transferType(group, ownAccounts) : (first.source_type ?? first.source_label ?? typeNames.get(first.category_id ?? '') ?? first.category_name ?? KIND_LABELS[first.kind])
       const account = kind !== 'tr' ? (lines[0]?.account_name ?? '') : from && to ? `${from.account_name} → ${to.account_name}` : from ? `Out of ${from.account_name}` : to ? `Into ${to.account_name}` : ''
       return {
         key,
@@ -74,6 +82,26 @@ export function toRows(kind: ListKind, entries: Entry[], accounts: Account[]): L
       }
     })
     .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+// The fees charged on the site costs, as lines of their own: a fee is charged on the day of its site cost, out of
+// the same account. `fees` are the fees that are entries of their own (the lines an import brought in); a site cost
+// entered in Books carries its fee itself.
+export function feeRows(siteCosts: ListRow[], fees: Entry[], companyName: string): ListRow[] {
+  const rowOf = new Map(siteCosts.flatMap((row) => row.entries.map((entry) => [entry.id, row] as const)))
+  const apart = fees
+    .filter((fee) => fee.parent_entry_id && rowOf.has(fee.parent_entry_id) && Number(fee.fee_amount ?? 0) > 0)
+    .map((fee): ListRow => {
+      const parent = rowOf.get(fee.parent_entry_id as string) as ListRow
+      return { key: `fee:${fee.id}`, date: fee.entry_date, account: parent.account, accountIds: parent.accountIds, type: fee.source_type ?? fee.source_label ?? FEE_TYPE, projectId: fee.project_id, project: fee.project_name ?? '', who: fee.who ?? '', text: fee.description, amount: 0, fee: Number(fee.fee_amount), closed: false, entries: [fee], feeOf: parent.key, feeEntry: true }
+    })
+  const own = siteCosts
+    .filter((row) => row.entries.some((entry) => Number(entry.fee_amount ?? 0) > 0))
+    .map((row): ListRow => {
+      const entry = row.entries.find((one) => Number(one.fee_amount ?? 0) > 0) as Entry
+      return { key: `fee:own:${entry.id}`, date: row.date, account: row.account, accountIds: row.accountIds, type: FEE_TYPE, projectId: row.projectId, project: row.project, who: companyName, text: `${Number(entry.fee_percent ?? 0)}% on site cost ${money(row.amount)}${row.who ? ` paid to ${row.who}` : ''}`, amount: 0, fee: Number(entry.fee_amount), closed: false, entries: [entry], feeOf: row.key, feeEntry: false }
+    })
+  return [...apart, ...own]
 }
 
 // who it was, then what for (once, when both say the same)

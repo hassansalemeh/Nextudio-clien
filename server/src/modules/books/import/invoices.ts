@@ -163,6 +163,7 @@ export async function loadInvoices(
 
   let loaded = 0
   let summarized = 0
+  let differing = 0
   let datesGuessed = 0
   const missingClients = new Set<string>()
   const create = async (index: number, number: string, previous: string | null) => {
@@ -191,13 +192,17 @@ export async function loadInvoices(
 
     // the date: the invoice's own, else its Wave row's, else the first day of the year it names, else the lock date
     let date = [invoice.date, wave?.date ?? ''].find(isDate)
+    const dateGuessed = !date
     if (!date) {
       datesGuessed++
       date = /^\d{4}$/.test(invoice.date) ? `${invoice.date}-01-01` : options.lockedThrough
     }
 
-    // The lines are kept when they add up to the invoice exactly; otherwise one line carries the total
-    const items = lines.map((line) => ({ name: line.service || 'Item', description: line.description || null, quantity: round2(line.quantity), unit_price: round2(line.price), vat: line.vat, cents: line.cents }))
+    // The paper keeps its own lines, discount and VAT as the source wrote them, even when they do not add up to the
+    // total the books count: the list and what is still to collect follow the books' total, the paper its lines.
+    // An invoice without lines gets one line for its total.
+    const items = lines.map((line) => ({ name: line.service, description: line.description || null, quantity: round2(line.quantity), unit_price: round2(line.price), vat: line.vat, cents: line.cents }))
+    const hasPaper = wave !== undefined && items.length > 0 && wave.discount >= 0 && wave.vat >= 0
     const linesAgree =
       wave !== undefined &&
       items.length > 0 &&
@@ -206,8 +211,9 @@ export async function loadInvoices(
       wave.subtotal - wave.discount + wave.vat === invoice.total &&
       wave.discount >= 0 &&
       wave.vat >= 0
-    if (!linesAgree) summarized++
-    const header = linesAgree ? { subtotal: wave.subtotal, discount: wave.discount, vat: wave.vat } : { subtotal: invoice.total, discount: 0, vat: 0 }
+    if (!hasPaper) summarized++
+    else if (!linesAgree) differing++
+    const header = hasPaper ? { subtotal: wave.subtotal, discount: wave.discount, vat: wave.vat } : { subtotal: invoice.total, discount: 0, vat: 0 }
 
     const created = await tx.invoices.create({
       data: {
@@ -219,6 +225,7 @@ export async function loadInvoices(
         invoice_type: invoice.kind === 'site_works' ? 'client_funds' : 'professional_services',
         is_retention: invoice.kind === 'retention',
         title: wave?.subject || 'Invoice',
+        summary: wave?.subject || null,
         invoice_date: dateInput(date),
         due_date: wave && isDate(wave.due) ? dateInput(wave.due) : null,
         currency: 'USD',
@@ -238,9 +245,26 @@ export async function loadInvoices(
       },
       select: { id: true },
     })
-    const rows = linesAgree ? items : [{ name: wave?.subject || 'Invoice', description: null, quantity: 1, unit_price: invoice.total / 100, vat: false }]
+    const rows = hasPaper ? items : [{ name: wave?.subject || 'Invoice', description: null, quantity: 1, unit_price: invoice.total / 100, vat: false }]
     await tx.invoice_items.createMany({
       data: rows.map((item, position) => ({ invoice_id: created.id, position, name: item.name, description: item.description, quantity: item.quantity, unit: 'ls', unit_price: item.unit_price, vat: item.vat })),
+    })
+    // how the imported books show the invoice in their own list and on its paper, kept beside the invoice
+    await tx.books_paper_details.create({
+      data: {
+        organization_id: org,
+        invoice_id: created.id,
+        imported: true,
+        wave_ref: invoice.waveNo || null,
+        list_note: invoice.note || null,
+        // a date that is not a full date (a year alone, or none) is shown as the source writes it
+        date_label: isDate(invoice.date) ? null : invoice.date,
+        // no date anywhere in the source: the paper prints what the source has, not the date the app had to pick
+        date_guessed: dateGuessed,
+        client_label: invoice.clientShown || null,
+        memo: wave?.notes || null,
+        discount_name: hasPaper && wave.discount > 0 ? wave.discountName || null : null,
+      },
     })
     loaded++
   }
@@ -275,7 +299,8 @@ export async function loadInvoices(
   }
   if (alreadyRenumbered > 0) notes.push(`${alreadyRenumbered} renumbered invoice(s) were already in the app and were left as they are`)
   if (existing.size > 0) notes.push(`${existing.size} invoice(s) of the export were already in the app under the same number and were left as they are`)
-  if (summarized > 0) notes.push(`${summarized} invoice(s) have no lines in the export, or lines that do not add up to the invoice: each was loaded with one line for its total`)
+  if (summarized > 0) notes.push(`${summarized} invoice(s) have no lines in the export: each was loaded with one line for its total`)
+  if (differing > 0) notes.push(`${differing} invoice(s) have lines that do not add up to the total the books count: the paper keeps its lines, the books their total`)
   if (datesGuessed > 0) notes.push(`${datesGuessed} invoice(s) have no full date in the export: the first day of the year they name, or the lock date, was used`)
   return loaded
 }

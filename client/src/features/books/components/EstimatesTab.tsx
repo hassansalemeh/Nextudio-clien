@@ -1,54 +1,78 @@
-import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { useConfirm } from '../../../shared/components/ConfirmDialog'
+import { Fragment } from 'react'
+import { useNavigate } from 'react-router-dom'
 import PageLoader from '../../../shared/components/PageLoader'
-import { useToast } from '../../../shared/components/Toast'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
-import { approveEstimate, deleteEstimate, fetchEstimates, fetchNextEstimateNumber } from '../../estimates/api'
-import { ESTIMATE_STATUS_LABELS } from '../../estimates/constants'
-import type { EstimateListItem } from '../../estimates/types'
+import { localDateString } from '../../../shared/lib/timeUtils'
+import { booksDelete, booksGet, booksPost, booksPut } from '../api'
 import styles from '../Books.module.css'
-import { dayName, money } from '../format'
+import paper from '../Papers.module.css'
+import { money } from '../format'
+import type { EstimateList, EstimateRow } from '../papers'
+import type { BooksData } from '../types'
+import { usePapers } from '../usePapers'
+import PaperEditor from './PaperEditor'
+import { PaperView } from './PaperView'
 
-const isOpen = (estimate: EstimateListItem) => estimate.status === 'draft' || estimate.status === 'pending'
+// the states of an estimate, in the order the picker shows them
+const STATES: [string, string][] = [
+  ['draft', 'Draft'],
+  ['pending', 'Sent'],
+  ['accepted', 'Accepted'],
+  ['rejected', 'Declined'],
+  ['approved', 'Invoiced'],
+]
+const isOpen = (estimate: EstimateRow) => estimate.status === 'draft' || estimate.status === 'pending'
 
-// Estimates: quotes for clients. They are written in Control (its editor is not repeated here); this page counts
-// the open ones, shows the next number, and lists them with what can be done to each.
-function EstimatesTab() {
-  const toast = useToast()
-  const confirm = useConfirm()
-  const list = useLoadData(fetchEstimates, [], 'Could not load the estimates.')
-  const next = useLoadData(fetchNextEstimateNumber, [], 'Could not load the next estimate number.')
-  const [busy, setBusy] = useState('')
+// Estimates: quotes for clients, written here with the same editor as invoices. An estimate is not in the books
+// until it is turned into an invoice.
+function EstimatesTab({ data }: { data: BooksData }) {
   const navigate = useNavigate()
+  const list = useLoadData(() => booksGet<EstimateList>('/papers/estimates', 'Could not load the estimates.'), [], 'Could not load the estimates.')
+  const papers = usePapers('estimate')
 
-  async function run(estimate: EstimateListItem, action: () => Promise<unknown>, done: string, failed: string) {
-    setBusy(estimate.id)
+  if (!list.data || !papers.company || !papers.defaults.data) {
+    const error = list.error || papers.defaults.error
+    return <><h1>Estimates</h1>{error ? <p className="error-message">{error}</p> : <PageLoader label="Loading estimates..." />}</>
+  }
+
+  const estimates = list.data.estimates
+  const open = estimates.filter(isOpen)
+  const number = list.data.next_number
+  // "ABC_26_001" -> "ABC_26_xxx"
+  const pattern = number.replace(/\d+$/, (digits) => 'x'.repeat(digits.length))
+  const { company, preview } = papers
+
+  async function setStatus(estimate: EstimateRow, status: string) {
     try {
-      await action()
-      toast.success(done)
-      await Promise.all([list.reload(), next.reload()])
+      await booksPut(`/papers/estimates/${estimate.id}/status`, { status }, 'Could not save the status.')
+      await list.reload()
     } catch (err) {
-      toast.error(getErrorMessage(err, failed))
-    } finally {
-      setBusy('')
+      papers.say(getErrorMessage(err, 'Could not save the status.'), true)
     }
   }
 
-  const toInvoice = async (estimate: EstimateListItem) =>
-    (await confirm({ title: 'Turn into invoice?', message: `${estimate.estimate_number} becomes an invoice: its invoice and its project are created.`, confirmLabel: 'Turn into invoice' })) &&
-    run(estimate, () => approveEstimate(estimate.id), `${estimate.estimate_number} was turned into an invoice.`, 'Could not turn the estimate into an invoice.')
-  const remove = async (estimate: EstimateListItem) =>
-    (await confirm({ title: 'Delete this estimate?', message: `${estimate.estimate_number} is deleted for good.`, confirmLabel: 'Delete' })) &&
-    run(estimate, () => deleteEstimate(estimate.id), `${estimate.estimate_number} deleted.`, 'Could not delete the estimate.')
+  async function toInvoice(estimate: EstimateRow) {
+    try {
+      const made = await booksPost<{ invoice_id: string; invoice_number: string; estimate_number: string }>(`/papers/estimates/${estimate.id}/to-invoice`, { today: localDateString() }, 'try again')
+      // the new invoice opens on the Invoices page, with every invoice listed
+      navigate('/books/to-collect', { state: { message: `Estimate ${made.estimate_number} is now invoice ${made.invoice_number}. Use Edit to change the due date or anything else.`, preview: made.invoice_id } })
+    } catch (err) {
+      papers.say('Could not convert: ' + getErrorMessage(err, 'try again'), true)
+    }
+  }
 
-  const estimates = list.data ?? []
-  const open = estimates.filter(isOpen)
-  const openValue = open.reduce((sum, estimate) => sum + Math.round(Number(estimate.total) * 100), 0) / 100
-  const number = next.data?.estimate_number ?? ''
-  // "ABC_26_014" -> "ABC_26_xxx"
-  const pattern = number.replace(/\d+$/, (digits) => 'x'.repeat(digits.length))
+  async function remove(estimate: EstimateRow) {
+    try {
+      await booksDelete(`/papers/estimates/${estimate.id}`, 'Could not delete the estimate.')
+      if (preview?.id === estimate.id) papers.setPreview(null)
+      if (papers.editing?.id === estimate.id) await papers.startAgain('')
+      papers.say('')
+      await Promise.all([list.reload(), papers.defaults.reload()])
+    } catch (err) {
+      papers.say(getErrorMessage(err, 'Could not delete the estimate.'), true)
+    }
+  }
 
   return (
     <>
@@ -57,44 +81,70 @@ function EstimatesTab() {
 
       <dl className="dashboard-metrics">
         <div><dt>Open estimates</dt><dd>{open.length}<span>Draft or sent</span></dd></div>
-        <div><dt>Value of open estimates</dt><dd>{money(openValue)}<span>Not counted as income</span></dd></div>
+        <div><dt>Value of open estimates</dt><dd>{money(open.reduce((sum, estimate) => sum + Number(estimate.total), 0))}<span>Not counted as income</span></dd></div>
         <div><dt>Next estimate number</dt><dd>{number}<span>The year in the number follows the estimate date</span></dd></div>
       </dl>
 
-      <div className="card">
-        <h2>New estimate</h2>
-        <p className="stat-note">Estimates are written in Control, with their services, terms and signatures page. The button opens its editor; the estimate then shows in the list below.</p>
-        <div className={styles.actions}><Link className="btn-primary" to="/estimates/new">New estimate</Link></div>
-      </div>
+      <PaperEditor
+        key={`${papers.editing?.id ?? 'new'}-${papers.version}`}
+        kind="estimate"
+        data={data}
+        editing={papers.editing}
+        defaults={papers.defaults.data}
+        company={company}
+        customers={papers.customers.data ?? []}
+        notice={papers.notice}
+        onSaved={async (paper, message) => {
+          await Promise.all([list.reload(), papers.customers.reload()])
+          await papers.startAgain(message)
+          await papers.showPreview(paper.id)
+        }}
+        onCancel={() => papers.startAgain('')}
+        onCustomersChanged={() => papers.customers.reload()}
+        onSignature={() => papers.defaults.reload()}
+      />
 
       <div className="card">
-        {list.loading && !list.data ? <PageLoader label="Loading the estimates..." /> : !list.data ? <p className="error-message">{list.error}</p> : (
-          <div className={styles.scroll}>
-            <table className={'data-table ' + styles.lines}>
-              <thead><tr><th>Estimate</th><th>Project / client</th><th>Date</th><th className="num">Total</th><th>Status</th><th></th></tr></thead>
-              <tbody>
-                {estimates.map((estimate) => (
-                  <tr key={estimate.id}>
-                    <td><b>{estimate.estimate_number}</b></td>
-                    <td className={styles.wrap}>{estimate.summary || estimate.title}{estimate.client_name && <div className="stat-note">{estimate.client_name}</div>}</td>
-                    <td>{dayName(estimate.estimate_date)}</td>
-                    <td className="num">{money(estimate.total)}{estimate.currency !== 'USD' ? ` ${estimate.currency}` : ''}</td>
-                    <td>{ESTIMATE_STATUS_LABELS[estimate.status] ?? estimate.status}</td>
+        <span className={'stat-note' + (papers.message.error ? ' ' + styles.msgError : '')} role="status" data-list-message>
+          {papers.message.link && <><a className="btn-sm btn-primary" href={papers.message.link} target="_blank" rel="noopener noreferrer">Open WhatsApp</a>{' '}</>}
+          {papers.message.text}
+        </span>
+        <div className={styles.scroll}>
+          <table className={'data-table ' + styles.lines}>
+            <thead><tr><th>Estimate</th><th>Project / client</th><th>Date</th><th className="num">Total</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+              {estimates.map((estimate) => (
+                <Fragment key={estimate.id}>
+                  <tr data-estimate={estimate.number}>
+                    <td><b>{estimate.number}</b></td>
+                    <td>{estimate.project_name ?? ''}<div className="stat-note">{estimate.client}</div></td>
+                    <td>{estimate.date}</td>
+                    <td className="num">{money(estimate.total)}</td>
+                    <td>
+                      <select aria-label={`Status of ${estimate.number}`} value={estimate.status} onChange={(e) => { e.target.blur(); void setStatus(estimate, e.target.value) }}>
+                        {STATES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                      </select>
+                      {estimate.invoice_number && <div className="stat-note">Became invoice {estimate.invoice_number}</div>}
+                    </td>
                     <td>
                       <span className={styles.inlineActions}>
-                        <button type="button" className="btn-sm btn-ghost" onClick={() => navigate(`/estimates/${estimate.id}/preview`)}>Preview</button>
-                        <button type="button" className="btn-sm btn-ghost" onClick={() => navigate(`/estimates/${estimate.id}`)}>Edit</button>
-                        {estimate.status !== 'approved' && estimate.status !== 'rejected' && <button type="button" className="btn-sm btn-ghost" disabled={busy === estimate.id} onClick={() => toInvoice(estimate)}>Turn into invoice</button>}
-                        {estimate.status !== 'approved' && <button type="button" className="btn-sm btn-ghost" disabled={busy === estimate.id} onClick={() => remove(estimate)}>Delete</button>}
+                        <button type="button" className="btn-sm btn-ghost" onClick={() => papers.togglePreview(estimate.id)}>{preview?.id === estimate.id ? 'Hide' : 'Preview'}</button>
+                        <button type="button" className="btn-sm btn-ghost" onClick={() => papers.savePdf(estimate.id, estimate.number, estimate.project_name)}>PDF</button>
+                        <button type="button" className="btn-sm btn-ghost" onClick={() => papers.saveJpeg(estimate.id, estimate.number, estimate.project_name)}>JPEG</button>
+                        <button type="button" className="btn-sm btn-ghost" onClick={() => papers.whatsapp(estimate.id, estimate.number, estimate.project_name, estimate.phone)}>WhatsApp</button>
+                        <button type="button" className="btn-sm btn-ghost" onClick={() => papers.edit(estimate.id)}>Edit</button>
+                        {!estimate.invoice_number && <button type="button" className="btn-sm btn-primary" onClick={() => toInvoice(estimate)}>Turn into invoice</button>}
+                        <button type="button" className="btn-sm btn-ghost" onClick={() => remove(estimate)}>Delete</button>
                       </span>
                     </td>
                   </tr>
-                ))}
-                {estimates.length === 0 && <tr><td colSpan={6} className="empty-state">No estimates yet. Press New estimate to make the first one.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        )}
+                  {preview?.id === estimate.id && <tr><td colSpan={6}><div className={paper.ivStp}><PaperView doc={preview.doc} company={company} /></div></td></tr>}
+                </Fragment>
+              ))}
+              {estimates.length === 0 && <tr><td colSpan={6} className="stat-note">No estimates yet. Fill in the form above to make the first one.</td></tr>}
+            </tbody>
+          </table>
+        </div>
       </div>
     </>
   )

@@ -88,7 +88,14 @@ export async function uploadStatement(organizationId: string, input: z.infer<typ
   const { lines } = parseLines(grid, input.mapping)
   const dates = lines.map((line) => line.line_date).sort()
   const id = await prisma.$transaction(async (tx) => {
-    const overlap = await statementsRepository.selectOverlappingStatement(tx, organizationId, input.account_id, dates[0], dates[dates.length - 1])
+    let overlap = await statementsRepository.selectOverlappingStatement(tx, organizationId, input.account_id, dates[0], dates[dates.length - 1])
+    // uploading the statement again replaces the one saved for the same days (never one with a line in a locked period)
+    while (overlap && input.replace) {
+      const old = await statementsRepository.selectStatementLines(organizationId, overlap.id.toString(), tx)
+      for (const date of new Set(old.map((line) => line.line_date))) await assertDateOpen(tx, organizationId, date)
+      await statementsRepository.deleteStatement(tx, organizationId, overlap.id.toString())
+      overlap = await statementsRepository.selectOverlappingStatement(tx, organizationId, input.account_id, dates[0], dates[dates.length - 1])
+    }
     if (overlap) {
       throw new HttpError(400, `"${overlap.file_name}" already covers ${dateOnly(overlap.period_from)} to ${dateOnly(overlap.period_to)} for this account. Delete it first to upload these dates again`)
     }

@@ -85,6 +85,9 @@ export function prepare(exportBook: Sheets, options: Pick<ImportOptions, 'locked
 
 const emptyCounts = (plan: Plan) => ({ postings: plan.ledger.rows, entries: plan.entries.length, accounts: plan.accounts.length, categories: plan.categories.length, suppliers_added: 0, projects_added: 0, partners: 0, fee_rates: 0 })
 
+// the notes of the "Screen notes" sheet that a screen shows inside one of its sentences
+const SCREEN_NOTES = ['partners shared lines', 'cash flow accounts']
+
 // how the export writes a project's type -> how Books keeps it
 const PROJECT_TYPES: Record<string, 'design' | 'contracting' | 'design_build' | 'project_management'> = {
   design: 'design',
@@ -346,6 +349,30 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
   }
   for (const account of plan.accounts) if (account.project && projectIds.get(account.project) === null) problems.push(`the project account ${account.code} needs a project: "${account.project}" cannot be mapped to null`)
 
+  // ---- the projects on each customer's card, in the card's own order. A project named on two cards is listed on
+  // both; which of the two is its client in the app is decided above (or waits for the admin) ----
+  const projectOfCard = (name: string): bigint | undefined => {
+    const direct = projectIds.get(name)
+    if (direct) return BigInt(direct)
+    return officialIds.get(mapKey(name)) ?? projects.find((project) => key(project.name) === key(name))?.id
+  }
+  let cardProjectsMissing = 0
+  for (const row of data.customers ?? []) {
+    const clientId = cardClient.get(mapKey(row.name))
+    if (clientId === undefined) continue
+    let position = (await tx.books_customer_projects.aggregate({ where: { client_id: clientId }, _max: { position: true } }))._max.position ?? 0
+    for (const name of row.projects) {
+      const projectId = projectOfCard(name)
+      if (projectId === undefined) {
+        cardProjectsMissing++
+        continue
+      }
+      if (await tx.books_customer_projects.findUnique({ where: { client_id_project_id: { client_id: clientId, project_id: projectId } } })) continue
+      await tx.books_customer_projects.create({ data: { client_id: clientId, project_id: projectId, organization_id: org, position: ++position } })
+    }
+  }
+  if (cardProjectsMissing > 0) result.notes.push(`${cardProjectsMissing} project name(s) on the customers' cards are not projects of the app: they are not listed on those cards`)
+
   // ---- employees are never added here ----
   const employees = await tx.employees.findMany({ where: { organization_id: org }, select: { id: true, full_name: true } })
   const employeeIds = new Map<string, string>()
@@ -398,6 +425,28 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
     await tx.books_accounts.updateMany({ where: { id: BigInt(accountIds.get(account.code)!), organization_id: org, note: null }, data: { note: account.note.slice(0, 500) } })
   }
 
+  // client money of a project that the source states is still in one of the company's accounts (never changed when
+  // the project's account already states it)
+  for (const account of data.projectAccounts) {
+    if (account.keptElsewhere === null || account.keptElsewhere <= 0 || !accountIds.has(account.code)) continue
+    const holder = data.moneyAccounts.find((one) => one.name.trim().toLowerCase() === account.keptIn.trim().toLowerCase())
+    if (!holder || !accountIds.has(holder.code)) {
+      result.notes.push(`${account.name}: the account "${account.keptIn}" said to still hold ${(account.keptElsewhere / 100).toFixed(2)} of its client money is not one of the company's accounts: not kept`)
+      continue
+    }
+    await tx.books_accounts.updateMany({
+      where: { id: BigInt(accountIds.get(account.code)!), organization_id: org, kept_elsewhere: null },
+      data: { kept_elsewhere: account.keptElsewhere / 100, kept_in_account_id: BigInt(accountIds.get(holder.code)!), kept_label: account.keptLabel.slice(0, 100) || null },
+    })
+  }
+
+  // the statement sheet of an account, as the source's workbook has it (a sheet Books already keeps stays)
+  for (const sheet of data.accountSheets) {
+    const accountId = accountIds.get(sheet.code)
+    if (!accountId || sheet.rows.length === 0) continue
+    await tx.books_account_sheets.upsert({ where: { organization_id_account_id: { organization_id: org, account_id: BigInt(accountId) } }, create: { organization_id: org, account_id: BigInt(accountId), rows: sheet.rows }, update: {} })
+  }
+
   // ---- the categories ----
   const categories = await tx.books_categories.findMany({ where: { organization_id: org }, select: { id: true, name: true, direction: true, position: true } })
   const categoryIds = new Map(categories.map((category) => [`${category.direction}|${key(category.name)}`, category.id]))
@@ -426,6 +475,11 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
     return found ? (categoryIds.get(`in|${key(found.name)}`) ?? null) : null
   }
   const settings = await tx.books_settings.findUnique({ where: { organization_id: org } })
+  // the admin's own words that the screens show inside their sentences (a note Books already has is kept)
+  for (const note of data.screenNotes) {
+    if (!SCREEN_NOTES.includes(note.key)) continue
+    await tx.books_screen_notes.upsert({ where: { organization_id_key: { organization_id: org, key: note.key } }, create: { organization_id: org, key: note.key, text: note.text.slice(0, 500) }, update: {} })
+  }
   await tx.books_settings.upsert({
     where: { organization_id: org },
     create: { organization_id: org, contracting_fee_category_id: feeCategory('contracting'), design_fee_category_id: feeCategory('design') },
@@ -447,14 +501,35 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
     if (row.name === '') continue
     const id = await supplier(row.name, row.service)
     const details = await tx.books_supplier_details.findUnique({ where: { supplier_id: id } })
-    if (!details) await tx.books_supplier_details.create({ data: { supplier_id: id, organization_id: org, code: row.code || null, email: row.email || null } })
-    else await tx.books_supplier_details.update({ where: { supplier_id: id }, data: { code: details.code ?? (row.code || null), email: details.email ?? (row.email || null) } })
+    // a card of the imported books: what the app already says about the supplier is never changed
+    if (!details) await tx.books_supplier_details.create({ data: { supplier_id: id, organization_id: org, code: row.code || null, email: row.email || null, origin: 'import' } })
+    else await tx.books_supplier_details.update({ where: { supplier_id: id }, data: { code: details.code ?? (row.code || null), email: details.email ?? (row.email || null), origin: details.origin ?? 'import' } })
+    if (row.phone !== '' || row.note !== '') {
+      const shared = await tx.suppliers.findFirst({ where: { organization_id: org, id }, select: { phone: true, notes: true } })
+      await tx.suppliers.updateMany({ where: { organization_id: org, id }, data: { phone: shared?.phone || row.phone || null, notes: shared?.notes || row.note || null } })
+    }
   }
   for (const row of data.providers) {
     if (row.name === '') continue
+    // a provider keeps the service of its supplier card; what it does every month is said apart
     const id = await supplier(row.name, row.service)
-    const monthly = { is_monthly_provider: true, monthly_amount: row.monthly > 0 ? fromCents(row.monthly) : null, category_id: categoryIds.get(`out|${key(row.category)}`) ?? null }
-    await tx.books_supplier_details.upsert({ where: { supplier_id: id }, create: { supplier_id: id, organization_id: org, ...monthly }, update: monthly })
+    const monthly = { is_monthly_provider: true, monthly_amount: row.monthly > 0 ? fromCents(row.monthly) : null, category_id: categoryIds.get(`out|${key(row.category)}`) ?? null, monthly_service: row.service || null }
+    await tx.books_supplier_details.upsert({ where: { supplier_id: id }, create: { supplier_id: id, organization_id: org, origin: 'import', ...monthly }, update: monthly })
+  }
+
+  // ---- what the imported books say about each employee: the code, and the card when it holds anything ----
+  for (const employee of data.employees) {
+    const id = employeeIds.get(key(employee.name))
+    if (!id) continue
+    const status = ['Active', 'On leave', 'Left'].find((name) => key(name) === key(employee.status)) ?? null
+    const start = /^\d{4}-\d{2}-\d{2}$/.test(employee.start) ? new Date(`${employee.start}T00:00:00Z`) : null
+    const card = { code: employee.code || null, status, start_date: start, phone: employee.phone || null, nssf_number: employee.nssf || null }
+    const details = await tx.books_employee_details.findUnique({ where: { employee_id: BigInt(id) } })
+    if (!details) await tx.books_employee_details.create({ data: { employee_id: BigInt(id), organization_id: org, origin: 'import', ...card } })
+    else await tx.books_employee_details.update({ where: { employee_id: BigInt(id) }, data: { code: details.code ?? card.code, status: details.status ?? card.status, start_date: details.start_date ?? card.start_date, phone: details.phone ?? card.phone, nssf_number: details.nssf_number ?? card.nssf_number, origin: details.origin ?? 'import' } })
+  }
+  if (data.waveCustomers !== null && Number.isFinite(data.waveCustomers)) {
+    await tx.books_settings.upsert({ where: { organization_id: org }, create: { organization_id: org, wave_customers: data.waveCustomers }, update: { wave_customers: data.waveCustomers } })
   }
 
   // ---- partners, in the export's order (the order decides who takes the odd cent of a shared line) ----
@@ -494,6 +569,17 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
   const projectOf = (name: string) => {
     const id = officialIds.get(mapKey(officialOf.get(mapKey(name)) ?? name))
     return id === undefined ? projects.find((entry) => mapKey(entry.name) === mapKey(name)) : projects.find((entry) => entry.id === id)
+  }
+  // ---- the place of each project in the lists of projects: the order the books list them in ----
+  // (a project that has a place keeps it; one the books do not list comes after, as it was made)
+  const placed = new Set<bigint>()
+  for (const row of data.projects) {
+    const project = projectOf(row.project)
+    if (!project || placed.has(project.id)) continue
+    const where = { organization_id_project_id: { organization_id: org, project_id: project.id } }
+    const current = await tx.books_project_settings.findUnique({ where, select: { position: true } })
+    if (current?.position === null || current === null) await tx.books_project_settings.upsert({ where, create: { organization_id: org, project_id: project.id, position: placed.size }, update: { position: placed.size } })
+    placed.add(project.id)
   }
   for (const row of data.projectTypes) {
     const project = projectOf(row.project)
@@ -574,7 +660,7 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
     bank_details: (bank ? company[bank] : '') || null,
   }
   if (!(await tx.books_company_details.findUnique({ where: { organization_id: org } })) && Object.values(details).some((value) => value !== null)) {
-    await tx.books_company_details.create({ data: { organization_id: org, ...details } })
+    await tx.books_company_details.create({ data: { organization_id: org, ...details, original: details } })
   }
   if (problems.length > 0) stop()
 

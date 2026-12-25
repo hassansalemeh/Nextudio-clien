@@ -3,7 +3,6 @@ import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
-import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, booksPut } from '../api'
 import styles from '../Books.module.css'
 import { isNegative, money } from '../format'
@@ -21,7 +20,7 @@ const NOTHING = { received: '0', design_fees: '0', contracting_fees: '0', other_
 // Projects: a new project with its client, what Nextudio earned from each project this year (the locked history
 // and the new entries), the client money left in each project account, and the fee rate of every project account.
 function FeesTab({ data }: { data: BooksData }) {
-  const year = localDateString().slice(0, 4)
+  const year = data.year
   const [filter, setFilter] = useState<ProjectType | ''>('')
   const [rates, setRates] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
@@ -158,7 +157,7 @@ function FeesTab({ data }: { data: BooksData }) {
                     return (
                       <tr key={account.id}>
                         <td>{account.name}{account.note && <div className="stat-note">{account.note}</div>}</td>
-                        <td><input type="number" min="0" max="100" step="0.1" className={styles.rateInput} aria-label={`Fee % of ${account.name}`} value={shownRate(projectId)} onChange={(e) => setRates({ ...rates, [projectId]: e.target.value })} /></td>
+                        <td><input type="number" min="0" max="100" step="0.1" className={styles.rateInput} aria-label={`Fee percent for ${account.name}`} value={shownRate(projectId)} onChange={(e) => setRates({ ...rates, [projectId]: e.target.value })} /></td>
                         <td className="num">{amount(waiting)}</td>
                       </tr>
                     )

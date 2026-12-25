@@ -4,7 +4,7 @@ import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, query } from '../api'
 import styles from '../Books.module.css'
-import { dayName, isNegative, lockSentence, minus, money, monthName } from '../format'
+import { dayName, isNegative, listOf, lockSentence, minus, money, monthName } from '../format'
 import type { BooksData, Dashboard, Locks } from '../types'
 
 // money in less money out, to the cent
@@ -34,17 +34,21 @@ function BarList({ rows }: { rows: { label: string; amount: number }[] }) {
 // Nextudio's money: today's money and where it is, the client money held in project accounts, money in and out
 // month by month, the year at a glance with how the money gets to today's figure, and one month by category.
 function DashboardTab({ data }: { data: BooksData }) {
-  const today = localDateString()
-  const year = today.slice(0, 4)
+  const clock = localDateString()
+  // the year the screens show: a year that still has an open month stays, also after the next one has started. Then
+  // "today" on this screen is the last day of that year.
+  const year = data.year
+  const today = year === clock.slice(0, 4) ? clock : `${year}-12-31`
   // the category card: Nextudio's own accounts, all project accounts, or one project account; and its month
   const [scope, setScope] = useState('company')
-  const [month, setMonth] = useState(today.slice(0, 7))
+  const [pickedMonth, setMonth] = useState('')
+  const month = pickedMonth.startsWith(year) ? pickedMonth : today.slice(0, 7)
   const projectAccounts = data.accounts.filter((account) => account.kind === 'money' && account.project_id !== null)
   const chosen = projectAccounts.find((account) => account.id === scope)
 
-  const board = useLoadData(() => booksGet<Dashboard>('/dashboard', 'Could not load the dashboard.'), [], 'Could not load the dashboard.')
-  const clients = useLoadData(() => booksGet<Dashboard>('/dashboard?scope=projects', 'Could not load the client money.'), [], 'Could not load the client money.')
-  const categoryPath = `/dashboard${query({ scope: scope === 'company' ? 'company' : scope === 'projects' ? 'projects' : 'project', project_id: chosen?.project_id ?? null, month })}`
+  const board = useLoadData(() => booksGet<Dashboard>(`/dashboard${query({ year })}`, 'Could not load the dashboard.'), [year], 'Could not load the dashboard.')
+  const clients = useLoadData(() => booksGet<Dashboard>(`/dashboard${query({ year, scope: 'projects' })}`, 'Could not load the client money.'), [year], 'Could not load the client money.')
+  const categoryPath = `/dashboard${query({ year, scope: scope === 'company' ? 'company' : scope === 'projects' ? 'projects' : 'project', project_id: chosen?.project_id ?? null, month })}`
   const categories = useLoadData(() => booksGet<Dashboard>(categoryPath, 'Could not load the categories.'), [categoryPath], 'Could not load the categories.')
   const locks = useLoadData(() => booksGet<Locks>('/locks', 'Could not load the locks.'), [], 'Could not load the locks.')
 
@@ -57,6 +61,10 @@ function DashboardTab({ data }: { data: BooksData }) {
   const monthMax = Math.max(1, ...d.months.flatMap((row) => [Number(row.in), Number(row.out)]))
   const keeping = d.company_accounts.filter((account) => account.clients_money_kept !== null && Number(account.clients_money_kept) !== 0)
   const keptIn = keeping.map((account) => account.name).join(' and ') || "Nextudio's accounts"
+  // whose client money that is, when the projects' accounts say: "Short name $1,000 and Other $5"
+  const parts = bridge.clients_money_parts ?? []
+  const partsAddUp = parts.length > 0 && Math.round(parts.reduce((sum, part) => sum + Number(part.amount), 0) * 100) === Math.round(Number(bridge.clients_money) * 100)
+  const whose = partsAddUp ? listOf(parts.map((part) => `${part.label} ${money(part.amount)}`)) : ''
   const hasClientMoney = Number(bridge.clients_money) !== 0
   const held = d.project_accounts
   const sumOf = (values: string[]) => values.reduce((sum, value) => sum + Math.round(Number(value) * 100), 0) / 100
@@ -72,7 +80,7 @@ function DashboardTab({ data }: { data: BooksData }) {
       <p className={styles.sub}>{locks.data ? lockSentence(locks.data.locked_through, today) : ' '}</p>
 
       <dl className="dashboard-metrics">
-        <div className={styles.kpiMain}><dt>Nextudio's money today</dt><dd data-kpi="now" className={negative(bridge.own_now).trim() || undefined}>{money(bridge.own_now)}<span>{money(bridge.now)} in the {d.company_accounts.length} accounts{hasClientMoney && `, less ${money(bridge.clients_money)} client money still in ${keptIn}`}</span></dd></div>
+        <div className={styles.kpiMain}><dt>Nextudio's money today</dt><dd data-kpi="now" className={negative(bridge.own_now).trim() || undefined}>{money(bridge.own_now)}<span>{money(bridge.now)} in the {d.company_accounts.length} accounts{hasClientMoney && (whose ? `, less ${whose} still in ${keptIn}` : `, less ${money(bridge.clients_money)} client money still in ${keptIn}`)}</span></dd></div>
         <div><dt>Money in · {monthName(thisMonth.month)}</dt><dd>{money(thisMonth.in)}<span>Into Nextudio accounts this month</span></dd></div>
         <div><dt>Money out · {monthName(thisMonth.month)}</dt><dd>{money(thisMonth.out)}<span>From Nextudio accounts this month</span></dd></div>
         <div><dt>Still to collect</dt><dd>{money(d.glance?.to_collect ?? 0)}<span>Open invoices and retention</span></dd></div>
@@ -89,7 +97,7 @@ function DashboardTab({ data }: { data: BooksData }) {
                   <tr key={account.account_id}><td>{account.name}</td><td className={'num' + negative(account.now)}>{money(account.now)}</td></tr>
                 ))}
                 <tr className={styles.totalRow}><td>Total in the accounts</td><td className="num">{money(bridge.now)}</td></tr>
-                {hasClientMoney && <tr><td>Less client money in {keptIn}</td><td className="num">{minus(bridge.clients_money)}</td></tr>}
+                {hasClientMoney && <tr><td>{whose ? `Less ${whose} (client money in ${keptIn})` : `Less client money in ${keptIn}`}</td><td className="num">{minus(bridge.clients_money)}</td></tr>}
                 <tr className={styles.totalRow}><td>Nextudio's own money</td><td className={'num' + negative(bridge.own_now)}>{money(bridge.own_now)}</td></tr>
               </tbody>
             </table>
@@ -139,7 +147,7 @@ function DashboardTab({ data }: { data: BooksData }) {
             </tbody>
           </table>
         </div>
-        <p className="stat-note">Money moved between Nextudio's own accounts is left out.{locks.data?.locked_through && ` ${dayName(`${year}-01-01`).replace(`, ${year}`, '')} to ${dayName(locks.data.locked_through)} are the locked ${locks.data.locked_through.slice(0, 4)} figures, and new entries add to their month.`}</p>
+        <p className="stat-note">Money moved between Nextudio's own accounts is left out.{data.historyEnd && ` ${dayName(`${data.historyEnd.slice(0, 4)}-01-01`).replace(`, ${data.historyEnd.slice(0, 4)}`, '')} to ${dayName(data.historyEnd)} are the locked ${data.historyEnd.slice(0, 4)} figures, and new entries add to their month.`}</p>
       </div>
 
       <div className="card">
@@ -173,7 +181,7 @@ function DashboardTab({ data }: { data: BooksData }) {
                   <tr><td>Opening balance, {dayName(d.from)} (client money already held)</td><td className={'num' + negative(money26.opening)}>{money(money26.opening)}</td></tr>
                   <tr><td>+ Received {year} (site money from clients)</td><td className="num">{money(money26.received)}</td></tr>
                   <tr><td>&minus; Paid out {year} (suppliers, site costs, partners)</td><td className="num">{minus(money26.paid_out)}</td></tr>
-                  <tr><td>&minus; Moved to Nextudio (fees taken, payments to Nextudio){Number(money26.put_back) !== 0 && `, less ${money(money26.put_back)} put back`}</td><td className="num">{minus(moved)}</td></tr>
+                  <tr><td>&minus; Moved to Nextudio (fees taken{(money26.paid_company ?? []).length > 0 && `, ${listOf((money26.paid_company ?? []).map((name) => `${name}'s`))} payment${(money26.paid_company ?? []).length > 1 ? 's' : ''} to Nextudio`}){Number(money26.put_back) !== 0 && `, less ${money(money26.put_back)} put back`}</td><td className="num">{minus(moved)}</td></tr>
                   {Math.abs(otherProjects) > 0.004 && <tr><td>Other difference</td><td className={'num' + negative(otherProjects)}>{money(otherProjects)}</td></tr>}
                   <tr className={styles.totalRow}><td>= Client money in project accounts today</td><td className={'num' + negative(money26.today)}>{money(money26.today)}</td></tr>
                 </tbody>
@@ -190,7 +198,7 @@ function DashboardTab({ data }: { data: BooksData }) {
             <select aria-label="Whose money" value={scope} onChange={(e) => setScope(e.target.value)}>
               <option value="company">Nextudio (its {d.company_accounts.length} accounts)</option>
               <option value="projects">All project accounts (client money)</option>
-              {projectAccounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+              {held.map((account) => <option key={account.account_id} value={account.account_id}>{account.name}</option>)}
             </select>
             <select aria-label="Month" value={month} onChange={(e) => setMonth(e.target.value)}>
               {months.map((key) => <option key={key} value={key}>{monthName(key)}</option>)}
@@ -199,7 +207,7 @@ function DashboardTab({ data }: { data: BooksData }) {
         </h2>
         <p className="stat-note">
           {scope !== 'company' && "Client money held in project accounts. This is not Nextudio's income: only the fees Nextudio takes from it are. "}
-          Every line in {scope === 'company' ? `Nextudio's ${d.company_accounts.length} accounts` : 'the project account'} for the month you pick: lines already in the books plus the ones you add. Totals match the monthly table. Project site money and moves between Nextudio's own accounts are left out.
+          Every line in {scope === 'company' ? `Nextudio's ${d.company_accounts.length} accounts` : 'the project account'} for the month you pick: lines already in the books plus the ones you add. Totals match the monthly table. Project site money{parts.length > 0 && ` (${parts.map((part) => part.label).join(', ')}, site accounts)`} and moves between Nextudio's own accounts are left out.
         </p>
         {categories.loading && !categories.data ? <PageLoader label="Loading the categories..." /> : (
           <div className={styles.columns}>

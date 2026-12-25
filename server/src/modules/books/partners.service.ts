@@ -4,6 +4,7 @@ import { prisma } from '../../db'
 import { HttpError } from '../../shared'
 import { cents, dateInput, dateOnly, fromCents } from './books.shared'
 import type { partnerBody } from './books.schemas'
+import { selectScreenNote } from './reports.repository'
 
 // Partners. Their lines post to the partners accounts of the chart (money from partners, salaries, commissions,
 // drawings...). There is no joint account: a statement per partner is worked out from those lines, plus any other
@@ -31,12 +32,12 @@ export function splitCents(amountCents: number, count: number): number[] {
   return shares
 }
 
-type Line = { date: string; description: string; type: string; project_id: string | null; partner_id: string | null; net: number }
+type Line = { entry_id: string; date: string; description: string; type: string; project_id: string | null; partner_id: string | null; net: number }
 
 // Every live line on a partners account: positive = money the partners put in, negative = money paid to them
 async function selectPartnerLines(organizationId: string, to: string | null, db: Db): Promise<Line[]> {
-  const rows = await db.$queryRaw<{ entry_date: Date; description: string; category: string | null; account: string; project_id: bigint | null; partner_id: bigint | null; net: Prisma.Decimal }[]>`
-    SELECT e.entry_date, e.description, c.name AS category, a.name AS account, e.project_id, e.partner_id, sum(l.credit - l.debit) AS net
+  const rows = await db.$queryRaw<{ entry_date: Date; entry_id: bigint; description: string; category: string | null; account: string; project_id: bigint | null; partner_id: bigint | null; net: Prisma.Decimal }[]>`
+    SELECT e.entry_date, e.id AS entry_id, e.description, c.name AS category, a.name AS account, e.project_id, e.partner_id, sum(l.credit - l.debit) AS net
     FROM books_entry_lines l
     JOIN books_accounts a ON a.id = l.account_id
     JOIN books_entries e ON e.id = l.entry_id
@@ -45,14 +46,14 @@ async function selectPartnerLines(organizationId: string, to: string | null, db:
       ${to ? Prisma.sql`AND e.entry_date <= ${dateInput(to)}` : Prisma.empty}
     GROUP BY e.id, e.entry_date, e.description, c.name, a.name, e.project_id, e.partner_id
     UNION ALL
-    SELECT e.entry_date, e.description, c.name AS category, 'Paid to a partner' AS account, e.project_id, e.partner_id, CASE WHEN e.kind = 'money_in' THEN e.amount ELSE -e.amount END AS net
+    SELECT e.entry_date, e.id AS entry_id, e.description, c.name AS category, 'Paid to a partner' AS account, e.project_id, e.partner_id, CASE WHEN e.kind = 'money_in' THEN e.amount ELSE -e.amount END AS net
     FROM books_entries e
     LEFT JOIN books_categories c ON c.id = e.category_id
     WHERE e.organization_id = ${BigInt(organizationId)} AND (e.partner_id IS NOT NULL OR e.for_partners) AND e.kind IN ('money_in', 'money_out') AND e.reversal_of_id IS NULL AND e.reversed_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM books_entry_lines l JOIN books_accounts a ON a.id = l.account_id WHERE l.entry_id = e.id AND a.kind = 'partners')
       ${to ? Prisma.sql`AND e.entry_date <= ${dateInput(to)}` : Prisma.empty}
-    ORDER BY 1`
-  return rows.map((row) => ({ date: dateOnly(row.entry_date), description: row.description, type: row.category ?? row.account, project_id: row.project_id?.toString() ?? null, partner_id: row.partner_id?.toString() ?? null, net: cents(row.net) }))
+    ORDER BY 1, 2`
+  return rows.map((row) => ({ entry_id: row.entry_id.toString(), date: dateOnly(row.entry_date), description: row.description, type: row.category ?? row.account, project_id: row.project_id?.toString() ?? null, partner_id: row.partner_id?.toString() ?? null, net: cents(row.net) }))
 }
 
 export type PartnerStatement = {
@@ -61,7 +62,8 @@ export type PartnerStatement = {
   put_in: number
   paid: number
   closing: number
-  lines: { date: string; description: string; type: string; shared: boolean; amount: number; balance: number }[]
+  // whole: the whole amount of a line shared between the partners (amount is this partner's share of it)
+  lines: { entry_id: string; date: string; description: string; type: string; project_id: string | null; shared: boolean; amount: number; whole: number; balance: number }[]
 }
 
 // The statement of every partner over the dates (amounts in whole cents; a positive balance is money the partner
@@ -84,7 +86,7 @@ export async function partnerStatements(organizationId: string, range: Range, db
       }
       if (share > 0) statement.put_in += share
       else statement.paid -= share
-      statement.lines.push({ date: line.date, description: line.description, type: line.type, shared: own < 0, amount: share, balance: statement.closing })
+      statement.lines.push({ entry_id: line.entry_id, date: line.date, description: line.description, type: line.type, project_id: line.project_id, shared: own < 0, amount: share, whole: line.net, balance: statement.closing })
     })
   }
   return statements
@@ -110,6 +112,8 @@ export async function listPartners(organizationId: string, range: Range & { proj
       lines: statement.lines.length,
     })),
     totals: { put_in: sum((s) => s.put_in), paid: sum((s) => s.paid), balance: sum((s) => s.closing) },
+    // what the lines booked for all partners at once are, in the admin's own words (null: no note)
+    shared_note: await selectScreenNote(organizationId, 'partners shared lines'),
   }
 }
 

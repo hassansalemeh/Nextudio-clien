@@ -194,6 +194,7 @@ function pageSheets() {
   // the customer card the page counts an invoice on (it has its own table of other spellings of a customer's name)
   const cards = new Map(customers().map((card) => [norm(card.name), card.name]))
   const cardOf = (invoice) => cards.get(cuKey(invoice.client)) || cards.get(cuKey(invoice.billto)) || invoice.client || null
+  const cardName = (client) => (client ? cards.get(cuKey(client)) || client : null)
   const documents = list.map((invoice) => ({ invoice, doc: ivDoc(invoice) }))
   const partnerLines = PTN.map(([name, code]) => ({ name, code, lines: ptLines(name) }))
   const sum = (values) => r2(values.reduce((total, value) => total + value, 0))
@@ -228,7 +229,8 @@ function pageSheets() {
       sheet: 'Partner lines',
       data: [['partner', 'date', 'account id', 'project', 'type', 'description', 'amount (+ put in / - taken)'], ...partnerLines.flatMap((partner) => partner.lines.map((line) => [partner.name, line.date, line.acc, line.project || null, line.type || null, line.desc || null, line.amt]))],
     },
-    { sheet: 'Projects and clients', data: [['project', 'client'], ...projs().map((name) => [name, CL0[name] || (PJ.find((project) => project.name === name) || {}).client || null])] },
+    // (a project's client is named as the customer card the page lists the project on, like an invoice's client)
+    { sheet: 'Projects and clients', data: [['project', 'client'], ...projs().map((name) => [name, cardName(CL0[name] || (PJ.find((project) => project.name === name) || {}).client || null)])] },
     { sheet: 'DB projects', data: [['name', 'type', 'pct', 'client'], ...PJ.map((project) => [project.name, project.type || null, project.pct || null, project.client || null])] },
     {
       sheet: 'Company details',
@@ -246,9 +248,17 @@ function pageSheets() {
     },
     {
       sheet: 'Suppliers 2026',
-      data: [['code', 'name', 'service', 'projects', 'paid in 2026 books', 'paid since (demo entries)', 'email'], ...suppliers().map((s) => [s.code || null, s.name, s.service || null, (s.projects || []).join(', ') || null, s.paid || 0, s.since || 0, s.email || null])],
+      data: [['code', 'name', 'service', 'projects', 'paid in 2026 books', 'paid since (demo entries)', 'email', 'phone', 'note'], ...suppliers().map((s) => [s.code || null, s.name, s.service || null, (s.projects || []).join(', ') || null, s.paid || 0, s.since || 0, s.email || null, s.phone || null, s.note || null])],
     },
-    { sheet: 'Employees 2026', data: [['code', 'name', 'paid in 2026', 'salary payments', 'last paid', 'paid since (demo entries)'], ...employees().map((e) => [e.code || null, e.name, e.paid || 0, e.n || 0, e.last || null, e.since || 0])] },
+    {
+      sheet: 'Employees 2026',
+      data: [
+        ['code', 'name', 'paid in 2026', 'salary payments', 'last paid', 'paid since (demo entries)', 'role', 'status', 'monthly salary', 'start date', 'phone', 'NSSF number'],
+        ...employees().map((e) => [e.code || null, e.name, e.paid || 0, e.n || 0, e.last || null, e.since || 0, e.role || null, e.status || null, +e.salary || 0, e.start || null, e.phone || null, e.nssf || null]),
+      ],
+    },
+    // what the page says about where its lists came from (it names the number in a sentence of its own)
+    { sheet: 'Source facts', data: [['fact', 'value'], ['wave customers', typeof WCU === 'object' && WCU ? WCU.length : null]] },
     { sheet: 'Service providers', data: [['name', 'service', 'category', 'monthly fee'], ...MCT.map((provider) => [provider.name, provider.service || null, provider.cat || null, provider.fee || 0])] },
     {
       sheet: 'General ledger',
@@ -267,16 +277,16 @@ function pageSheets() {
     {
       sheet: 'Invoices',
       data: [
-        ['id', 'no', 'Wave no', 'kind', 'date', 'client', 'project', 'total', 'paid total', 'written off', 'open', 'note'],
-        ...list.map((i) => [i.id, i.no, i.wave || null, i.kind, i.date || null, cardOf(i), i.project || null, i.total, i.paid, i.off || 0, Math.max(i.open, 0), i.note || null]),
+        ['id', 'no', 'Wave no', 'kind', 'date', 'client', 'project', 'total', 'paid total', 'written off', 'open', 'note', 'client shown'],
+        ...list.map((i) => [i.id, i.no, i.wave || null, i.kind, i.date || null, cardOf(i), i.project || null, i.total, i.paid, i.off || 0, Math.max(i.open, 0), i.note || null, i.client || null]),
       ],
     },
     { sheet: 'Open invoices', data: [['no', 'open'], ...list.filter((i) => i.open > 0).map((i) => [i.no, i.open])] },
     {
       sheet: 'Wave invoices',
       data: [
-        ['invoice no', 'Wave no', 'date', 'payment due', 'bill to', 'client email', 'summary / subject', 'subtotal', 'discount', 'VAT', 'total', 'notes / terms'],
-        ...documents.map(({ invoice, doc }) => [invoice.no, invoice.wave || null, doc.date || null, doc.due || null, doc.client || null, doc.email || null, doc.sub || null, doc.st, doc.da, doc.vat, doc.total, doc.memo || null]),
+        ['invoice no', 'Wave no', 'date', 'payment due', 'bill to', 'client email', 'summary / subject', 'subtotal', 'discount', 'VAT', 'total', 'notes / terms', 'discount name'],
+        ...documents.map(({ invoice, doc }) => [invoice.no, invoice.wave || null, doc.date || null, doc.due || null, doc.client || null, doc.email || null, doc.sub || null, doc.st, doc.da, doc.vat, doc.total, doc.memo || null, (doc.disc && doc.disc.n) || null]),
       ],
     },
     {
@@ -295,12 +305,17 @@ function pageSheets() {
     },
     { sheet: 'Monthly 2026', data: [['month', 'money in', 'money out'], ...monthRows] },
     { sheet: 'Monthly corrections', data: [['month', 'money in', 'money out'], ...corrections] },
+    // the statement sheet of each account, as the page keeps it from the admin's workbook (the accounts above name it)
+    ...[...NX, ...SAall]
+      .map((a) => (a.sheet && typeof XL !== 'undefined' && XL ? XL.find((one) => one[0] === a.sheet) : null))
+      .filter(Boolean)
+      .map((one) => ({ sheet: one[0], data: one[1].map((row) => row || []) })),
   ]
 }
 
 // The receipts and payment vouchers saved in the demo, without their pictures
 function pageReceipts() {
-  return RC.map((r) => ({ id: r.id, number: r.no, kind: r.kind, date: r.date, account: r.account || null, total: +r.total || 0, party: r.party || '', signedBy: r.sname || '', project: r.project || '', category: r.category || '', entry: r.entry || null, transfer: !!r.tr, items: (r.items || []).map((item) => ({ amount: +item.a || 0, description: item.d || '' })) }))
+  return RC.map((r) => ({ id: r.id, number: r.no, kind: r.kind, date: r.date, account: r.account || null, total: +r.total || 0, party: r.party || '', signedBy: r.sname || '', project: r.project || '', category: r.category || '', service: r.service || '', phone: r.phone || '', signature: r.sig1 || '', companySignature: r.sig2 || '', entry: r.entry || null, transfer: !!r.tr, items: (r.items || []).map((item) => ({ amount: +item.a || 0, description: item.d || '' })) }))
 }
 /* eslint-enable no-undef */
 
@@ -324,9 +339,50 @@ function sheetsFromDemo(demo) {
     sheet.data[0].push('note')
     for (const row of sheet.data.slice(1)) row.push((notes.get(row[nameAt]) ?? []).join(' · ') || null)
   }
+  // Client money of a project that the page says is still in one of the company's accounts: the amount and the
+  // account are in the words under the project account's name ("... + $X still in <account>"); the short name the
+  // page gives the project is in its dashboard tile ("less <name> $X and <name> $Y still in <account>").
+  const amountOf = (text) => Number(String(text).replace(/[$,]/g, ''))
+  const shortNames = new Map()
+  for (const tile of readScreen(demo, 'dash').filter((item) => item.type === 'tile')) {
+    for (const note of tile.notes) {
+      const said = /\bless (.+) still in /.exec(note)
+      if (!said) continue
+      for (const part of said[1].split(/,\s+|\s+and\s+/)) {
+        const one = /^(.+?)\s+\$([\d,]+(?:\.\d+)?)$/.exec(part.trim())
+        if (one) shortNames.set(amountOf(one[2]), one[1])
+      }
+    }
+  }
+  const projectAccounts = sheets.find((one) => one.sheet === 'Project accounts')
+  if (projectAccounts) {
+    const noteAt = projectAccounts.data[0].indexOf('note')
+    projectAccounts.data[0].push('client money kept elsewhere', 'kept in', 'kept label')
+    for (const row of projectAccounts.data.slice(1)) {
+      const said = /\+ \$([\d,]+(?:\.\d+)?) still in ([^·]+)/.exec(row[noteAt] || '')
+      if (said) row.push(amountOf(said[1]), said[2].trim(), shortNames.get(amountOf(said[1])) ?? null)
+      else row.push(null, null, null)
+    }
+  }
+  // The admin's own words on the page that Books shows too, kept as notes
+  const screenNotes = []
+  for (const item of readScreen(demo, 'par')) {
+    const said = item.type === 'sentence' ? /at once \((.+?)\) are split equally/.exec(item.text) : null
+    if (said) screenNotes.push(['partners shared lines', said[1]])
+  }
+  // how the page's cash flow report names the company's accounts: the words in brackets at the start of its note
+  const cashFlowNote = demo.ask(`(function(){try{const before=REPS.r;REPS.r='cf';const R=REPF.cf[1]();REPS.r=before;return R&&R.note?String(R.note):''}catch(e){return ''}})()`)
+  const named = /^[^()]*\(([^()]+)\)/.exec(String(cashFlowNote || ''))
+  if (named) screenNotes.push(['cash flow accounts', named[1]])
+  sheets.push({ sheet: 'Screen notes', data: [['key', 'text'], ...screenNotes] })
   return sheets
 }
-const receiptsFromDemo = (demo) => JSON.parse(demo.ask(`JSON.stringify((${pageReceipts.toString()})())`))
+const receiptsFromDemo = (demo) => {
+  const receipts = JSON.parse(demo.ask(`JSON.stringify((${pageReceipts.toString()})())`))
+  // helper A: the e-signature saved in the demo ("Sign for Nextudio with the saved e-signature") travels with its receipts
+  receipts.savedSignature = String(demo.ask('typeof MYSIG === "string" ? MYSIG : ""'))
+  return receipts
+}
 
 // Shows one screen of the page and hands back its element, as the page draws it by default
 function showScreen(demo, screen) {
@@ -488,8 +544,9 @@ async function loadCompany(h, book, folder, options = {}) {
   const company = await h.seedCompany('Demo company')
   // the import never adds an employee (on the real system they are added by hand first): here, in memory, they are
   const { data } = parseExport(book)
+  // with the role and the salary the demo's own card of the employee says (nothing, for most)
   for (const employee of data.employees ?? []) {
-    await h.db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ($1, 'Employee', 0, $2)", [employee.name, company.orgId])
+    await h.db.query('insert into employees (full_name, position, monthly_salary, organization_id) values ($1, $2, $3, $4)', [employee.name, employee.role || '', (employee.salary || 0) / 100, company.orgId])
   }
   const read = (file, parse) => (fs.existsSync(file) ? parse(fs.readFileSync(file, 'utf8')) : undefined)
   const hasMap = fs.existsSync(mapFile)
@@ -549,19 +606,39 @@ async function loadReceipts(h, company, receipts) {
       continue
     }
     const party = receipt.party || 'Not named'
+    // helper B: the receipt keeps its own service, phone, lines and signatures, as the demo shows and prints them
+    const png = (dataUrl) => (/^data:image\/png;base64,/.test(dataUrl || '') ? Buffer.from(dataUrl.split(',')[1], 'base64') : null)
+    const own = (receipt.items || []).filter((item) => item.amount > 0).map((item) => ({ description: (item.description || receipt.service || 'Payment').slice(0, 300), amount: item.amount }))
+    const cents = (list) => list.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0)
+    const ownItems = own.length > 0 && cents(own) === cents(lines) ? own : null
+    const project = receipt.project ? (await h.db.query('select id from projects where organization_id = $1 and name = $2 order by id limit 1', [company.orgId, receipt.project])).rows[0] : null
+    const lineProject = (await h.db.query('select project_id from books_entries where id = $1', [lines[0].id])).rows[0].project_id
     const id = await prisma.$transaction((tx) =>
       insertVoucher(
         tx,
         String(company.orgId),
-        { voucher_type: receipt.kind === 'in' ? 'receipt' : 'payment', voucher_number: receipt.number, entry_id: null, for_entry_ids: lines.map((line) => String(line.id)), party_name: party, party_phone: null, service: receipt.category || null, company_signer_id: null, created_by: String(company.adminUserId) },
-        lines.map((line) => ({ description: `${line.entry_date}  ${line.description}`.slice(0, 300), amount: Number(line.amount) })),
+        { voucher_type: receipt.kind === 'in' ? 'receipt' : 'payment', voucher_number: receipt.number, entry_id: null, for_entry_ids: lines.map((line) => String(line.id)), party_name: party, party_phone: receipt.phone || null, service: receipt.service || receipt.category || null, project_id: project && String(project.id) !== String(lineProject) ? String(project.id) : null, company_signer_id: null, created_by: String(company.adminUserId) },
+        ownItems ?? lines.map((line) => ({ description: `${line.entry_date}  ${line.description}`.slice(0, 300), amount: Number(line.amount) })),
         [
-          { party: 'other_party', signer_name: receipt.signedBy || party, image: signature, mime_type: 'image/png' },
-          { party: 'company', signer_name: 'Demo', image: signature, mime_type: 'image/png' },
+          // "Signed" in the list says whether the other party signed: a receipt the demo holds unsigned stays unsigned
+          ...(receipt.signature ? [{ party: 'other_party', signer_name: receipt.signedBy || party, image: png(receipt.signature) ?? signature, mime_type: 'image/png' }] : []),
+          ...(receipt.companySignature ? [{ party: 'company', signer_name: 'Nextudio', image: png(receipt.companySignature) ?? signature, mime_type: 'image/png' }] : []),
         ],
       ),
     )
     made.push({ number: receipt.number, id: String(id) })
+  }
+  // new receipts go on in the series of the loaded ones: the prefix their numbers share
+  const prefixOf = (kind) => {
+    const numbers = receipts.filter((receipt) => (receipt.kind === 'in') === (kind === 'in')).map((receipt) => /^(.+)-\d+$/.exec(String(receipt.number))).filter(Boolean)
+    return numbers.length > 0 && numbers.every((match) => match[1] === numbers[0][1]) && /^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(numbers[0][1]) ? numbers[0][1] : null
+  }
+  for (const [column, prefix] of [['receipt_voucher_prefix', prefixOf('in')], ['payment_voucher_prefix', prefixOf('out')]]) {
+    if (prefix) await h.db.query(`insert into books_settings (organization_id, ${column}) values ($1, $2) on conflict (organization_id) do update set ${column} = excluded.${column}`, [company.orgId, prefix])
+  }
+  // helper A: the demo's saved e-signature becomes Books' saved signature (in memory only)
+  if (/^data:image\/png;base64,/.test(receipts.savedSignature || '')) {
+    await h.db.query('insert into books_settings (organization_id, saved_signature) values ($1, $2) on conflict (organization_id) do update set saved_signature = excluded.saved_signature', [company.orgId, Buffer.from(receipts.savedSignature.split(',')[1], 'base64')])
   }
   return { loaded: made.length, made, skipped }
 }

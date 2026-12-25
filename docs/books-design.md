@@ -916,3 +916,126 @@ These are not on the demo's screens, so they are no longer on Books' screens. Th
 
 `run-books-ui-test.cjs` opens every screen in a browser on invented data. Before and after pictures of the 17 screens, next to the demo's, were saved outside the repository.
 
+
+## 25. Books is the admin's demo, complete (25 Dec 2026)
+
+The last round: every button, action and document of the demo has a working equivalent in Books, the data the demo shows is kept, and the sentences that name people or amounts are built from the data. Nothing of 24.5 is left "not copied". Three rules stay stricter than the demo (25.9); they do not change what the admin sees.
+
+### 25.1 The parity check
+
+`node server/tools/test-harness/run-books-parity-check.cjs --out <file outside the repository>` (`--demo-url`, default http://localhost:4200; `--books-url`, default http://localhost:5180; `--only <screen keys>`). It needs the demo's viewer and Books (the in-memory demo server and the client's dev server, section 16) running.
+
+It opens each of the 17 screens in the demo and in Books, as the screen opens and again after pressing each button that opens something (Edit, Make receipt, Statement, Preview, Record payment, the other reports and so on), and reads every control: headings, buttons, pickers with all their choices in order, fields with their kind, and the column heads of every table. A button the demo's viewer hides (Save as PDF, Save as JPEG) is read too and marked. It writes one table: the control in the demo, how many there are, whether Books has it, and the test file that uses it. Controls that Books has and the demo does not are listed under the table. It exits with an error when a control of the demo is missing in Books.
+
+The table names real people and projects, so it is written outside the repository only.
+
+### 25.2 The statement papers
+
+The demo prints two kinds of statement as a sheet of paper, and Books prints the same sheets:
+
+- **An account** (Accounts, "Preview statement" and its PDF): `statementPapers.service.ts`, `GET /api/books/statement-paper?kind=account&id=&from=&to=&format=json|pdf`. A project account is addressed to the project's client, Nextudio's own accounts to Nextudio. It has the period, the opening and closing balance, one row per line with the balance after it, a row for each fee charged that stays in the account, and the summary.
+- **A partner** (Partners, "Statement"): `kind=partner`. Every line the partner took or put in, with the project and the account it was paid from; a line shared between partners says which share it is.
+- **A supplier, an employee, a monthly provider, a customer**: `party.service.ts` (25.5).
+
+The screen (`StatementSheet`, `StatementPaper`) and the PDF are drawn from the same rows.
+
+**The whole year of an account.** The admin's workbook has one sheet per account with its whole year as the admin laid it out. The import keeps the sheet as it is (`books_account_sheets`: the rows of cells) when the "Money accounts" sheet names it in its optional column `statement sheet`, and Accounts shows it under "Full <year> statement (locked)". `GET /api/books/reports/account-sheet?account_id=`; `has_sheet` on each account of `GET /api/books/reports/money-accounts`. An account without a sheet does not show the block.
+
+### 25.3 Sentences from the data
+
+No screen holds a name or an amount of its own. What the demo writes as a sentence is put together from the books:
+
+- **Clients' money kept in one of Nextudio's accounts.** A project account can say how much of its money sits in another account and under which short name (`books_accounts.kept_elsewhere`, `kept_in_account_id`, `kept_label`; the import reads the optional columns `kept elsewhere`, `kept in` and `kept label` of "Project accounts"). The Dashboard, Accounts and the account-balances report name each one with its amount ("Less A $X and B $Y kept in the bank").
+- **Notes the admin wrote on a screen** (`books_screen_notes`, the optional sheet "Screen notes" with `key` and `text`). Only the keys the screens know are kept: `partners shared lines` and `cash flow accounts`.
+- **The reports' notes** (`reportdocs.layout.ts`): the first day a fee was charged, the name of the account in transit, the accounts the cash flow leaves out, and the clients' money inside the bank are read from the lines and the accounts.
+- **The Dashboard** names the project accounts that paid Nextudio and the parts of the clients' money from the lines of the year.
+- **The general ledger's account picker** lists only the accounts that have a line, each under the name of its latest line (`GET /api/books/reports/ledger-accounts`), as the demo does.
+
+### 25.4 The order of projects, and the pickers
+
+A project has a place in the lists (`books_project_settings.position`): the import gives the projects the order of the "Projects and clients" sheet, and a project added later goes last. `BooksPage` hands the projects to every screen in that order. The pickers of the people screens list, by name, only the projects that have a line with a person (`GET /api/books/projects-with-people`).
+
+Company details keep what the import first wrote (`books_company_details.original`); "Restore the original details" puts them back (`POST /api/books/company/restore`).
+
+### 25.5 Customers, suppliers, employees and projects
+
+- **Suppliers** (`party.service.ts`, `/api/books/people/suppliers`): add (the next free supplier account number), edit (service, phone, email, notes; the name only while nothing in the books is linked to it) and delete (only a supplier added in Books that has no line). The service text of a monthly provider is kept (`books_supplier_details.monthly_service`), with where the card came from (`origin`) and when it was last changed (`edited_at`).
+- **Employees** (`/api/books/people/employees`, `books_employee_details`): the code, the status, the start date, the phone and the social security number. Role and status stay empty where the imported books leave them empty. "Add or update an employee": a name already listed updates that employee, a new name adds one. "Pay salary" and "Pay this month" open Money out filled in, as in the demo; nothing is recorded until it is saved there.
+- **Customers**: a customer's projects are kept in the order of the customer's card (`books_customer_projects`, with a place per project), so a project can stand on two customers' cards on this screen. The number of customers the imported books brought is kept (`books_settings.wave_customers`) for the sentence above the list.
+- **Projects**: the "New project / client" form makes the project, its client and, when ticked, its own account in one step.
+- **The statement of a supplier, an employee or a monthly provider** is the demo's paper (`GET /api/books/people/statement`, on the screen and as a PDF).
+
+A supplier, an employee or a customer that came with the imported books, or that has a line, cannot be deleted or renamed; the demo does not offer it either.
+
+### 25.6 Estimates and invoices inside Books
+
+Estimates and invoices are written, shown, printed and sent inside Books (`PaperEditor`, `PaperView`, `papers.service.ts`, `/api/books/papers/...`). Control's own editor is no longer opened from Books. The papers are still Control's `invoices` and `estimates` rows; what only Books shows is kept beside them in `books_paper_details` (one row per paper): the P.O. number, the name of the discount, the notes and the footer, the acceptance page with its four names, the signature, and for an imported paper its previous reference, the note of the list, the date as its source wrote it (a year alone stays a year), the client as written, and whether it is the paper of a fee invoice.
+
+- **The editor**, inline on the screen as in the demo: title, summary, bill to (with "+ New customer"), email, number, P.O./S.O., the two dates, introduction, the project for the books (with "+ New project…"), the items (service, description, quantity, unit price, VAT), a discount in dollars or percent, the totals, the terms, and the acceptance page.
+- **The row buttons**: Preview, PDF, JPEG, WhatsApp, Edit, Delete; on an estimate the status picker and "Turn into invoice"; on an invoice "Record payment", which opens Money in filled in. The PDF and the JPEG are made in the browser from the same paper the preview shows (`paperPdf.ts`, with the library `jspdf`).
+- **Delete** is offered, as in the demo, only for a paper made in Books that has no payment. Deleting the paper with the last number gives the number back.
+- **An imported invoice keeps its own lines**, discount and VAT, also when they do not add up to the total of the books: the list follows the books and the paper follows its lines. Editing it moves the total of the books by the change of the paper's total. (This replaces decision 44.)
+- **The fee invoice card** (Projects): the project account, the dates, a discount, "Round down to $5", "Make it official" (the number comes from the invoice series and the invoice is listed among the invoices) and "Pay it", which opens Transfers filled in and moves nothing by itself.
+
+### 25.7 Receipts, Money in, Money out, Transfers and Statements
+
+- **Messages** are written on the screen under the form, as in the demo, not as pop-up notes.
+- **Edit and Delete on a line**, with or without a receipt. Edit opens the form on top filled in, with a note and Cancel; saving corrects the line (the old one is reversed, never overwritten) and the line shows "Edited". A receipt made for the line follows it to the corrected line. Delete reverses the line at once and cancels its receipt, which stays listed as cancelled. A line of the imported books asks "Sure? Delete" first and keeps its account. Deleting a line that paid an invoice cancels that payment too, so the invoice is open again.
+- **"Make receipt"** on a line of money in, money out or a transfer opens Receipts with the line filled in and fixed; saving only attaches the signed receipt (`POST /api/books/vouchers/for-entries`). Ticked lines can share one combined receipt. A transfer gets a transfer voucher; an edited transfer keeps its voucher (`POST /api/books/entries/:id/replace-move`).
+- **The receipt form**: the kind, the project, the type of service (kept on the receipt, `books_vouchers.service`, and it picks the Books category), the lines, a photo of the paper receipt, the two signature pads with "Clear", "Use my saved signature", "Upload signature image" and "Save this as my signature". The saved signature is one per company (`books_settings.saved_signature`, `PUT /api/books/signature`) and is the same one the estimates and invoices use. Only the other party's signature is required. A saved receipt opens with "Save as PDF", "Save as JPEG" and "Send on WhatsApp (JPEG)".
+- **The quick dates** of the lists are built from the books: "Since <the day after the imported books end>" and "All <year>", with the sentence that says which lines come from the locked books.
+- **A site cost** paid from a project account says what fee it was charged; under the type of the automatic fees each fee is a line of its own that can be taken off alone.
+- **Transfers**: the four kinds in one form, "Move to the safe" on a waiting fee, Edit and Delete on a move made in Books. A move of the imported books shows "Locked" and offers only "Make receipt".
+- **Statements**: account, file, "Which column is which", "Match with the books", the four tiles, "Add to books" on a line the books do not have (it opens Money in or Money out filled in), and Make receipt and Delete on a line the statement does not have. The last statement matched for the account is checked again when the screen opens.
+
+### 25.8 The year
+
+There is no year picker, as in the demo. The screens show the current year, unless a month of an earlier year is still open: then they show that year (`booksYear` in `format.ts`, from `GET /api/books/calendar`: the lock date, the locked months and the last day of the imported books). So when 2027 starts, the Dashboard, Month close and every "this year" on the other screens keep showing 2026 until December 2026 is locked on Month close; locking it moves every screen to 2027. While an earlier year is shown, "today" on the Dashboard and in Reports is that year's last day.
+
+### 25.9 The three rules kept stricter than the demo
+
+1. **No two invoices have one number.** Of the two invoices the demo holds under one number, the second shows "(2)" after it. At the real import the admin's decision file gives it the next free number (17.2).
+2. **No receipt without money behind it.** A receipt is saved with its line or for a line already in the books, and is cancelled when its line is deleted. The one receipt of the demo whose line was deleted there is not loaded.
+3. **Nothing dated in a locked period changes**, and the server refuses it: creating, correcting, reversing or replacing a line or a transfer dated on or before the lock date or in a locked month answers 409. A transfer of the imported closed books is refused also when its own date is open.
+
+The parity check counts a control that differs only by the "(2)" of rule 1 as the same control and says so in its table.
+
+### 25.10 New in the API
+
+- `GET /api/books/calendar`, `GET /api/books/project-settings` (with `position`), `GET /api/books/projects-with-people`.
+- `GET /api/books/statement-paper`, `GET /api/books/reports/account-sheet`, `GET /api/books/reports/ledger-accounts`; `kept_parts` and `has_sheet` on `GET /api/books/reports/money-accounts`.
+- `GET|POST|PUT|DELETE /api/books/people/suppliers`, `GET|POST|DELETE /api/books/people/employees`, `GET /api/books/people/customer-facts`, `GET /api/books/people/statement`.
+- `/api/books/papers/...`: `defaults`, `signature`, `invoices` and `estimates` (list, one, add, change, delete), `estimates/:id/status`, `estimates/:id/to-invoice`, `customers`, `fee-card/:id` and `fee-card/:id/official`.
+- `POST /api/books/vouchers/for-entries`, `GET /api/books/receipt-form`, `PUT /api/books/signature`, `POST /api/books/entries/:id/replace-move`, `GET /api/books/vouchers/:id/jpeg`, `GET /api/books/vouchers/:id/share`.
+- `POST /api/books/company/restore`; `vat_rate` and `original` on the company details.
+
+### 25.11 What this replaces
+
+- **24.5** is settled: the editors, the row buttons, "Make receipt" on a transfer, Edit and Delete on a line with a receipt, the demo's lock wording, the data the demo holds, a project on two customers' cards, and the sentences from the data.
+- **Decision 80**: the picker of Nextudio's signature in Settings is gone (the saved signature of the receipt form replaces it), and so are the "Saved statements" card with its buttons and the account a salary is paid from (the salary is saved on Money out).
+- **Decision 81**: the server now refuses to reverse a move of the imported closed books.
+- **24.6** still stands for what the demo has no screen for (add or rename an account or a category, the numbering of vouchers, the chart of accounts, the fee categories, add or edit a partner, the start date of the books, "Per project"), except the year (25.8).
+
+### 25.12 Decisions made without the admin
+
+84. **An invoice needs a customer.** The demo saves an invoice with an empty "Bill to"; Books refuses it, because an invoice of the app always belongs to a client.
+85. **"All N Nextudio accounts"** in the account pickers counts the kinds of account the words name (the safe, the wallets, the banks, the card); the filter itself takes every account of Nextudio, as the demo's does.
+86. **A site cost typed in Books** is posted Books' way (client money of the project account, and the fee charged by itself), not as an expense the way the imported books hold their own site costs. The forms offer one site-cost category.
+87. **A fee taken off a site cost alone** stays off when that site cost is edited later.
+88. **"In the books, not on the statement"** lists the lines inside the statement's dates.
+89. **The example names in the editors and in the sentence of the Invoices page** are taken from the books (the representative is the last active partner); the demo has them as fixed text.
+90. **No screen makes a supplier a monthly provider** any more, as in the demo; the API still can. `/pay-salary` and `/pay-provider` are no longer used by a screen.
+91. **Saving an employee** on the Employees screen writes the role, the salary and the status into the app's own employee record.
+92. **The photo reader of the receipt form** ("Read it and fill the form") shows only when a photo is attached and the company's reader is switched on.
+93. **The types of service of the receipt form** and the Books category each one picks are the demo's own fixed list; a service picks its category only when the books have a category of that name.
+94. **A new supplier or employee** takes the number after the highest one in use. While nobody has a number yet, a new one gets none.
+95. **The previous number of an invoice renumbered at the import** is no longer shown on the Invoices list of Books (the list shows the older reference the way the demo does); Control's own list and invoice page still show it.
+96. **The general ledger opens on Nextudio's first money account** when it has a line, and on all accounts when it has none.
+
+### 25.13 Tests
+
+- `run-books-words-test.cjs`: the words that come from the data (25.2 to 25.4, 25.8's calendar).
+- `run-books-screens-a-test.cjs` (Estimates, Invoices, the fee invoice card), `run-books-screens-b-test.cjs` (Receipts, Money in, Money out, Transfers, Statements, and rule 3 on the server) and `run-books-screens-c-test.cjs` (Customers, Suppliers, Employees, Projects): each drives its screens in a real browser on invented data.
+- `run-books-ui-test.cjs`: the frame, every section, the Dashboard, Reports, Accounts, Partners, Settings, Month close and the year rule.
+- The browser tests copy the built client into `server/public` and delete it when they end: run them one after the other.
+- The parity check (25.1) and the figure check (23.4) read the admin's own demo and are run by hand; their results are written outside the repository.

@@ -1,7 +1,7 @@
 import type { Express } from 'express'
 import { allow, organizationIdOf } from '../../middleware/auth'
 import { validate } from '../../middleware/validate'
-import { Role } from '../../shared'
+import { HttpError, Role } from '../../shared'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
 import { accountStatementQuery, employeesQuery, idParams, openItemBody, paySalaryBody, rangeQuery, reverseBody, supplierBody, suppliersQuery, trialBalanceQuery } from './books.schemas'
@@ -20,6 +20,7 @@ import {
   toCollect,
   trialBalance,
 } from './reports.service'
+import { selectAccountSheet, selectLedgerAccounts } from './reports.repository'
 
 type Range = { from: string | null; to: string | null }
 
@@ -38,6 +39,26 @@ export function registerBooksReportRoutes(app: Express) {
       res.json(await accountStatement(organizationIdOf(req), account_id, { from, to }))
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the account statement')
+    }
+  })
+
+  // the statement sheet of one account, as the imported books had it
+  app.get('/api/books/reports/account-sheet', allow(Role.Admin), booksEnabled, validate({ query: accountStatementQuery }), async (req, res) => {
+    try {
+      const rows = await selectAccountSheet(organizationIdOf(req), (req.query as unknown as { account_id: string }).account_id)
+      if (!rows) throw new HttpError(404, 'This account has no statement sheet.')
+      res.json({ rows })
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the statement sheet')
+    }
+  })
+
+  // the accounts the general ledger can show: those that have a line
+  app.get('/api/books/reports/ledger-accounts', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await selectLedgerAccounts(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the accounts')
     }
   })
 

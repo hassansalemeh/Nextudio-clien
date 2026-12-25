@@ -4,10 +4,11 @@ import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, query } from '../api'
 import styles from '../Books.module.css'
-import { ENTRY_KINDS, toRows, whoAndText } from '../entryRows'
-import type { ListKind } from '../entryRows'
+import { ENTRY_KINDS, feeRows, toRows, whoAndText } from '../entryRows'
+import type { ListKind, ListRow } from '../entryRows'
 import { money, monthStart } from '../format'
 import { dayAfter } from '../listTools'
+import { siteCost } from '../moneyAccounts'
 import type { BooksData, EntriesPage, Entry, FeeSummary, Locks } from '../types'
 import EntriesTable from './EntriesTable'
 import EntryFilters from './EntryFilters'
@@ -20,6 +21,8 @@ type Props = {
   // changes when something was saved elsewhere on the page, so that the list loads again
   version: number
   onChanged: () => void
+  // Edit on a line: the form on top of the page opens with the line in it
+  onEdit: (row: ListRow) => void
 }
 
 // as many lines as the server gives at a time
@@ -41,7 +44,7 @@ const cents = (value: number | string) => Math.round(Number(value) * 100)
 
 // One money list: the card that chooses the dates and what to show, then the lines with their total. Every line
 // of the dates is loaded, so the total is always of all of them.
-function EntryList({ kind, title, data, version, onChanged }: Props) {
+function EntryList({ kind, title, data, version, onChanged, onEdit }: Props) {
   const locks = useLoadData(() => booksGet<Locks>('/locks'), [version], 'Could not load the locks.')
   const lockedThrough = locks.data?.locked_through ?? null
   // until the dates are chosen: from the first open day (this month when nothing is locked) to today
@@ -49,24 +52,31 @@ function EntryList({ kind, title, data, version, onChanged }: Props) {
   const range: Range = chosen ?? { from: lockedThrough ? dayAfter(lockedThrough) : monthStart(localDateString()), to: '', account: '', project: '', type: '', q: '' }
   const ready = locks.data !== null && locks.data !== undefined
   const list = useLoadData(
-    async () => (ready ? { lines: await Promise.all(ENTRY_KINDS[kind].map((entryKind) => loadLines(entryKind, range.from, range.to))) } : null),
+    // with the money out: the fees charged on site costs that are entries of their own
+    async () => (ready ? { lines: await Promise.all(ENTRY_KINDS[kind].map((entryKind) => loadLines(entryKind, range.from, range.to))), fees: kind === 'out' ? (await loadLines('fee_adjust', range.from, range.to)).entries : [] } : null),
     [kind, range.from, range.to, version, ready],
     'Could not load the lines.'
   )
   const isLocked = (date: string) => (lockedThrough !== null && date <= lockedThrough) || (locks.data?.months ?? []).some((m) => m.month === date.slice(0, 7))
 
-  const all = toRows(kind, (list.data?.lines ?? []).flatMap((part) => part.entries), data.accounts)
+  // a site cost entered in Books reads by the name the older lines give it
+  const { site, twin } = siteCost(data.categories)
+  const lines = toRows(kind, (list.data?.lines ?? []).flatMap((part) => part.entries), data.accounts, new Map(site && twin ? [[site.id, twin.name]] : []))
+  // each fee charged on a site cost is a line too; it shows on its own only when its site cost is not listed
+  const feeLines = kind === 'out' ? feeRows(lines, list.data?.fees ?? [], 'Nextudio') : []
+  const all = [...lines, ...feeLines]
   const projects = [...new Map(all.filter((row) => row.projectId && row.project).map((row) => [row.projectId as string, row.project])).entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
   const types = [...new Set(all.map((row) => row.type).filter(Boolean))].sort()
   const own = new Set(data.accounts.filter((a) => a.kind === 'money' && a.project_id === null).map((a) => a.id))
   const words = range.q.trim().toLowerCase()
-  const rows = all.filter(
-    (row) =>
-      (!range.account || row.accountIds.some((id) => (range.account === 'company' ? own.has(id) : id === range.account))) &&
-      (!range.project || row.projectId === range.project) &&
-      (!range.type || row.type === range.type) &&
-      (!words || whoAndText(row).toLowerCase().includes(words))
-  )
+  const passes = (row: ListRow) =>
+    (!range.account || row.accountIds.some((id) => (range.account === 'company' ? own.has(id) : id === range.account))) &&
+    (!range.project || row.projectId === range.project) &&
+    (!range.type || row.type === range.type) &&
+    (!words || whoAndText(row).toLowerCase().includes(words))
+  const listed = lines.filter(passes)
+  const listedKeys = new Set(listed.map((row) => row.key))
+  const rows = [...listed, ...feeLines.filter((row) => passes(row) && !listedKeys.has(row.feeOf as string))].sort((a, b) => a.date.localeCompare(b.date))
 
   // the fees on the payments listed: charged on these lines; collected as the books say for these dates
   const summary = kind === 'out' ? (list.data?.lines[0]?.fees ?? null) : null
@@ -82,7 +92,7 @@ function EntryList({ kind, title, data, version, onChanged }: Props) {
         <h2>{title}</h2>
         {list.error || locks.error ? <p className="error-message">{list.error || locks.error}</p> : !list.data ? <PageLoader label="Loading the lines..." /> : rows.length === 0 ? <p className="stat-note">Nothing in these dates.</p> : (
           <>
-            <EntriesTable kind={kind} rows={rows} data={data} isLocked={isLocked} onChanged={onChanged} />
+            <EntriesTable kind={kind} rows={rows} isLocked={isLocked} openFrom={lockedThrough ? dayAfter(lockedThrough) : ''} onChanged={onChanged} onEdit={onEdit} />
             {kind === 'out' && charged !== 0 && (
               <div className={`card ${styles.feeBox}`} data-fee-summary>
                 <table className="data-table">

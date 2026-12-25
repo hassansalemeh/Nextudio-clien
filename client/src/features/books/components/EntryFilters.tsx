@@ -1,7 +1,8 @@
 import { localDateString } from '../../../shared/lib/timeUtils'
 import styles from '../Books.module.css'
 import { dayName, dayShort, monthStart } from '../format'
-import { dayAfter, yearStart } from '../listTools'
+import { dayAfter } from '../listTools'
+import { moneyAccounts, safeOf } from '../moneyAccounts'
 import type { BooksData } from '../types'
 
 // What a money list shows: its dates, then one account (or 'company': all of Nextudio's own accounts together),
@@ -24,15 +25,22 @@ const shortDay = (day: string) => dayName(day).split(',')[0]
 // The card above a money list: dates, account, project, type and search, with the quick dates under them
 function EntryFilters({ data, range, onChange, projects, types, lockedThrough }: Props) {
   const set = (change: Partial<Range>) => onChange({ ...range, ...change })
-  const accounts = data.accounts.filter((a) => a.kind === 'money')
+  const accounts = moneyAccounts(data.accounts)
   const own = accounts.filter((a) => a.project_id === null)
+  // the count beside "Nextudio accounts" is of the kinds the label names: the safe, Whish, the banks and the card.
+  // The choice itself lists the lines of every Nextudio account, a second cash box included.
+  const safe = safeOf(data.accounts)
+  const named = own.filter((a) => a.id === safe?.id || ['wallet', 'bank', 'card'].includes(a.money_type ?? '')).length
+  // the day after the imported, closed books end: the lines typed since
+  const sinceBooks = data.historyEnd ? dayAfter(data.historyEnd) : null
   const today = localDateString()
   const openFrom = lockedThrough ? dayAfter(lockedThrough) : null
   const filtered = Boolean(range.account || range.project || range.type || range.q)
   const quick = [
     { label: 'This month', from: monthStart(today) },
     ...(openFrom ? [{ label: `${shortDay(openFrom)} → today`, from: openFrom }] : []),
-    { label: `All ${today.slice(0, 4)}`, from: yearStart(today) },
+    ...(sinceBooks ? [{ label: `Since ${shortDay(sinceBooks)}`, from: sinceBooks }] : []),
+    { label: `All ${data.year}`, from: `${data.year}-01-01` },
   ]
   return (
     <div className="card">
@@ -43,7 +51,7 @@ function EntryFilters({ data, range, onChange, projects, types, lockedThrough }:
           Account
           <select value={range.account} onChange={(e) => set({ account: e.target.value })}>
             <option value="">All accounts</option>
-            <option value="company">All {own.length} Nextudio accounts (cash, Whish, banks, card)</option>
+            <option value="company">All {named} Nextudio accounts (cash, Whish, banks, card)</option>
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
@@ -71,7 +79,7 @@ function EntryFilters({ data, range, onChange, projects, types, lockedThrough }:
       </form>
       <p className="stat-note">
         Showing {range.from ? dayShort(range.from) : 'the first line'} → {range.to ? dayShort(range.to) : 'today'}.
-        {lockedThrough && ` Lines up to ${dayName(lockedThrough)} come from the locked ${lockedThrough.slice(0, 4)} books.`}
+        {data.historyEnd && ` Lines up to ${dayName(data.historyEnd)} come from the locked ${data.historyEnd.slice(0, 4)} books.`}
       </p>
     </div>
   )

@@ -84,9 +84,17 @@ create table books_accounts (
     clients_money_kept numeric(14,2) check (clients_money_kept >= 0),
     -- a few words the admin keeps with the account, shown under its name
     note            text check (char_length(note) <= 500),
+    -- a project's own account: client money of that project that is not in this account's cash but still sits in
+    -- one of the company's accounts (which one, and the short name the books use for the project in a sentence).
+    -- The parts add up to that company account's clients_money_kept. Set by the import, like that amount.
+    kept_elsewhere  numeric(14,2) check (kept_elsewhere > 0),
+    kept_in_account_id bigint,
+    kept_label      text check (char_length(kept_label) <= 100),
     is_active       boolean not null default true,
     created_at      timestamptz not null default now(),
     constraint books_accounts_org_id_key unique (organization_id, id),
+    constraint books_accounts_kept_in_fk foreign key (organization_id, kept_in_account_id) references books_accounts(organization_id, id) on delete restrict,
+    constraint books_accounts_kept_elsewhere_only_for_project check ((kept_elsewhere is null and kept_in_account_id is null and kept_label is null) or (kind = 'money' and project_id is not null and kept_elsewhere is not null and kept_in_account_id is not null)),
     constraint books_accounts_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete restrict,
     constraint books_accounts_money_type check ((kind = 'money') = (money_type is not null)),
     constraint books_accounts_report_group check ((kind in ('income', 'expense')) = (report_group is not null)),
@@ -298,6 +306,8 @@ create table books_vouchers (
     party_name        text not null check (trim(party_name) <> ''),
     party_phone       text,
     service           text,
+    -- the project written on a receipt made for money already in the books, when it is not the line's own project
+    project_id        bigint references projects(id) on delete restrict,
     -- when the company signed with a stored signature from Signatures & Stamps
     company_signer_id bigint,
     created_by        bigint references app_users(id) on delete set null,
@@ -480,12 +490,29 @@ create table books_settings (
     payment_voucher_prefix      text not null default 'PV' check (payment_voucher_prefix ~ '^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$'),
     -- the company's signature, saved once in Signatures & Stamps and put on every receipt and voucher
     default_signer_id           bigint,
+    -- Nextudio's own signature (a PNG), saved from the Receipts screen and filled in on every new receipt
+    saved_signature             bytea,
+    -- how many customers the imported books say they took from the invoicing program they were kept in before
+    -- (shown in the sentence on the Customers screen); null: none were imported
+    wave_customers              integer check (wave_customers >= 0),
     updated_at                  timestamptz not null default now(),
     constraint books_settings_signer_fk foreign key (organization_id, default_signer_id) references document_signers(organization_id, id) on delete restrict,
     constraint books_settings_contracting_fk foreign key (organization_id, contracting_fee_category_id) references books_categories(organization_id, id) on delete restrict,
     constraint books_settings_design_fk foreign key (organization_id, design_fee_category_id) references books_categories(organization_id, id) on delete restrict
 );
 alter table books_settings enable row level security;
+
+-- A few words that are the admin's own, kept as they were written and shown inside the screens' own sentences:
+-- 'partners shared lines' (what the lines booked for all partners at once are) and 'cash flow accounts' (how the
+-- cash flow report names the company's accounts). Filled by the import.
+create table books_screen_notes (
+    organization_id bigint not null references organizations(id) on delete restrict,
+    key             text not null check (key ~ '^[a-z][a-z ]{1,60}$'),
+    text            text not null check (char_length(text) between 1 and 500),
+    updated_at      timestamptz not null default now(),
+    primary key (organization_id, key)
+);
+alter table books_screen_notes enable row level security;
 
 -- The company's details as printed on every document (invoices, estimates, receipts, vouchers, reports). The app
 -- stored only the company's name before; nothing here is in the code, it is typed in settings or filled by the import.
@@ -499,6 +526,9 @@ create table books_company_details (
     vat_number      text,
     footer          text,
     bank_details    text,
+    -- the details as they were first filled in (by the import, or the first time they were saved): "Back to the
+    -- original details" puts them back
+    original        jsonb,
     updated_at      timestamptz not null default now()
 );
 alter table books_company_details enable row level security;
@@ -510,10 +540,24 @@ create table books_project_settings (
     fees_count_as   text not null default 'contracting' check (fees_count_as in ('contracting', 'design')),
     -- the kind of project (empty: not said yet)
     project_type    text check (project_type in ('design', 'contracting', 'design_build', 'project_management')),
+    -- where the project stands in the lists of projects (empty: after those that have a place, as they were made)
+    position        integer check (position >= 0),
     primary key (organization_id, project_id),
     constraint books_project_settings_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete cascade
 );
 alter table books_project_settings enable row level security;
+
+-- the statement sheet of an account in the books that were imported, as it was there (rows of cells): shown as
+-- the account's full statement of that closed year
+create table books_account_sheets (
+    organization_id bigint not null references organizations(id) on delete restrict,
+    account_id      bigint not null,
+    rows            jsonb not null check (jsonb_typeof(rows) = 'array'),
+    created_at      timestamptz not null default now(),
+    primary key (organization_id, account_id),
+    constraint books_account_sheets_account_same_org foreign key (organization_id, account_id) references books_accounts(organization_id, id) on delete cascade
+);
+alter table books_account_sheets enable row level security;
 
 -- ---- the fee invoice of a project: the fees charged on its site costs, made official, then paid ----
 create table books_fee_invoices (
@@ -570,6 +614,12 @@ create table books_supplier_details (
     monthly_amount      numeric(14,2) check (monthly_amount >= 0),
     -- the money-out category its monthly payment posts to
     category_id         bigint,
+    -- what a monthly provider does, in a few words (shown in the list of monthly service providers)
+    monthly_service     text check (char_length(monthly_service) <= 200),
+    -- where the supplier's card came from: 'import' (the imported, locked books) or 'books' (added on the
+    -- Suppliers screen); null: a supplier the app already had. edited_at: last saved from the Suppliers screen.
+    origin              text check (origin in ('import', 'books')),
+    edited_at           timestamptz,
     constraint books_supplier_details_supplier_same_org foreign key (organization_id, supplier_id) references suppliers(organization_id, id) on delete cascade,
     constraint books_supplier_details_category_same_org foreign key (organization_id, category_id) references books_categories(organization_id, id) on delete restrict
 );
@@ -584,6 +634,38 @@ create table books_customer_details (
     constraint books_customer_details_client_same_org foreign key (organization_id, client_id) references clients(organization_id, id) on delete cascade
 );
 alter table books_customer_details enable row level security;
+
+-- ---- the projects written on a customer's card, in the card's own order. A project has one client in the app,
+-- but the imported books can name one project on the cards of two customers: both cards list it. Projects and
+-- invoices made afterwards are read from the app itself and need no row here.
+create table books_customer_projects (
+    client_id       bigint not null,
+    project_id      bigint not null,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    position        integer not null,
+    primary key (client_id, project_id),
+    constraint books_customer_projects_client_same_org foreign key (organization_id, client_id) references clients(organization_id, id) on delete cascade,
+    constraint books_customer_projects_project_same_org foreign key (organization_id, project_id) references projects(organization_id, id) on delete cascade
+);
+create index books_customer_projects_org_idx on books_customer_projects(organization_id, client_id, position);
+alter table books_customer_projects enable row level security;
+
+-- ---- what Books knows about an employee, beside the shared employees table (the role is the employee's position
+-- there): the code in the chart of accounts, the status as the accounts keep it, the start date, the phone and
+-- the social security number. origin: 'import' (the imported, locked books) or 'books' (added on the Employees
+-- screen); null: an employee the app already had.
+create table books_employee_details (
+    employee_id     bigint primary key,
+    organization_id bigint not null references organizations(id) on delete restrict,
+    code            text,
+    status          text check (status in ('Active', 'On leave', 'Left')),
+    start_date      date,
+    phone           text check (char_length(phone) <= 50),
+    nssf_number     text check (char_length(nssf_number) <= 50),
+    origin          text check (origin in ('import', 'books')),
+    constraint books_employee_details_employee_same_org foreign key (organization_id, employee_id) references employees(organization_id, id) on delete cascade
+);
+alter table books_employee_details enable row level security;
 
 -- ---- corrections: the original entry is reversed, never overwritten, and a replacement is posted ----
 create table books_corrections (
@@ -713,15 +795,16 @@ create trigger books_lock_log_no_truncate before truncate on books_lock_log
     for each statement execute function books_lock_log_guard();
 
 -- Vouchers keep what was signed: never deleted, only ever marked cancelled once. Items and signatures are
--- written with the voucher and never changed.
+-- written with the voucher and never changed. The line a voucher stands on can move: when that line is
+-- corrected, the voucher follows to the corrected line (entry_id), so a receipt always has its money behind it.
 create function books_vouchers_guard() returns trigger
 language plpgsql as $$
 begin
     if tg_op = 'DELETE' then
         raise exception 'BOOKS_IMMUTABLE: a voucher is never deleted; cancel it instead';
     end if;
-    if (to_jsonb(new) - 'cancelled_at' - 'cancelled_by' - 'cancel_reason' - 'created_by')
-           is distinct from (to_jsonb(old) - 'cancelled_at' - 'cancelled_by' - 'cancel_reason' - 'created_by')
+    if (to_jsonb(new) - 'cancelled_at' - 'cancelled_by' - 'cancel_reason' - 'created_by' - 'entry_id')
+           is distinct from (to_jsonb(old) - 'cancelled_at' - 'cancelled_by' - 'cancel_reason' - 'created_by' - 'entry_id')
        or (new.created_by is distinct from old.created_by and new.created_by is not null)
        or (old.cancelled_at is not null and (new.cancelled_at is distinct from old.cancelled_at
                                              or new.cancel_reason is distinct from old.cancel_reason
@@ -746,3 +829,47 @@ create trigger books_voucher_signatures_guard before update or delete on books_v
     for each row execute function books_written_once_guard();
 create trigger books_voucher_photos_guard before update or delete on books_voucher_photos
     for each row execute function books_written_once_guard();
+
+-- ---- invoices and estimates written in Books: what the shared invoices / estimates tables do not hold.
+-- One row for an invoice or for an estimate, never both. The imported invoices also keep here how the imported
+-- books showed them (their old number, the note and the date in the list, the client's name as written there).
+create table books_paper_details (
+    id                            bigint generated always as identity primary key,
+    organization_id               bigint not null references organizations(id) on delete restrict,
+    invoice_id                    bigint unique,
+    estimate_id                   bigint unique,
+    po_number                     text,
+    discount_name                 text,
+    -- "Notes / Terms" at the bottom of the paper, and its footer line
+    memo                          text,
+    footer                        text,
+    -- the "Acceptance & Signatures" page and who signs it
+    accept                        boolean not null default false,
+    client_representative_name    text,
+    client_representative_title   text,
+    nextudio_representative_name  text,
+    nextudio_representative_title text,
+    -- the company's e-signature as it was when the paper was signed (a data URL); null: not signed
+    signature_image               text,
+    -- an invoice loaded by the import: it is never deleted here
+    imported                      boolean not null default false,
+    wave_ref                      text,
+    list_note                     text,
+    -- the date the imported books show when it is not a full date (a year alone, or nothing)
+    date_label                    text,
+    date_guessed                  boolean not null default false,
+    -- the invoice an estimate became, kept when that invoice is deleted later (the estimate still names it)
+    became_invoice                text,
+    client_label                  text,
+    -- the fee invoice of a project account this invoice was made official for
+    fee_invoice_id                bigint references books_fee_invoices(id) on delete set null,
+    -- the dates that fee invoice was made for (the period picked on the screen)
+    fee_from                      date,
+    fee_to                        date,
+    created_at                    timestamptz not null default now(),
+    constraint books_paper_details_one_paper check ((invoice_id is null) <> (estimate_id is null)),
+    constraint books_paper_details_invoice_same_org foreign key (organization_id, invoice_id) references invoices(organization_id, id) on delete cascade,
+    constraint books_paper_details_estimate_fk foreign key (estimate_id) references estimates(id) on delete cascade
+);
+create index books_paper_details_org_idx on books_paper_details(organization_id);
+alter table books_paper_details enable row level security;

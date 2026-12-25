@@ -1,200 +1,298 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import Spinner from '../../../shared/components/Spinner'
-import { useToast } from '../../../shared/components/Toast'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
-import { fetchSigners } from '../../signatures-and-stamps/document-signers-api'
-import type { DocumentSigner } from '../../signatures-and-stamps/document-signers-api'
 import { photoForReader } from '../../site-accounts/photoForReader'
-import { booksGet, booksPost, booksUpload } from '../api'
+import { booksGet, booksPost, booksPut, booksUpload } from '../api'
 import styles from '../Books.module.css'
-import { money } from '../format'
-import type { BooksData, CompanyDetails, FeeSettings, SupplierRow, Voucher } from '../types'
+import { dayName, money } from '../format'
+import { dayAfter } from '../listTools'
+import { moneyAccounts, payWay, hasOfficeProject, pickerProjects, safeOf, siteCost } from '../moneyAccounts'
+import type { BooksData, CompanyDetails, Locks, ReceiptFormInfo, SupplierRow, Voucher } from '../types'
+import ReceiptPaper from './ReceiptPaper'
 import SignaturePad from './SignaturePad'
+import type { SignaturePadHandle } from './SignaturePad'
 
 type Item = { description: string; amount: string }
 type ReaderForm = { who: string | null; amount: number | null; date: string | null; reference: string | null; note: string | null; unsure: string[] }
 
+// "Make receipt" on money that is already in the books: the form opens filled in, and saving only attaches the paper
+export type Prefill = {
+  entryIds: string[]
+  kind: 'in' | 'out'
+  transfer: boolean
+  date: string
+  projectId: string | null
+  party: string
+  accountId: string | null
+  categoryId: string | null
+  categoryName: string | null
+  // how the list names the line's type, when that is not the name of its category (a line of the imported books)
+  typeName?: string | null
+  items: Item[]
+  // the money already in the books, which the lines must add up to
+  total: number
+  // how many lines of the books this one receipt is for (1: a single line)
+  combined: number
+  dates: string[]
+  // a line of the imported closed books (said as "line"; a line typed after is an "entry")
+  imported: boolean
+}
+
 // what a receipt can be for
 const SERVICES = ['Design sub-consultant', 'Contractor / site works', 'Permits and municipality', "Engineers' syndicate (OEA)", 'Topography and surveys', 'Printing', 'Supplies and materials', 'Transport', 'Labour', 'Tips and small payments', 'Rent and utilities', 'Client payment (fees)', 'Other']
+const CLIENT_PAYMENT = 'Client payment (fees)'
+// the Books category each service goes to, when the books have a category of that name
+const SERVICE_CATEGORY: Record<string, string> = {
+  'Design sub-consultant': 'Design sub-consultants',
+  'Contractor / site works': 'Site cost (paid from a project account)',
+  'Permits and municipality': 'Cost paid for a client (to be paid back)',
+  "Engineers' syndicate (OEA)": 'Cost paid for a client (to be paid back)',
+  'Topography and surveys': 'Cost paid for a client (to be paid back)',
+  Printing: 'Printing and office supplies',
+  'Supplies and materials': 'Printing and office supplies',
+  Transport: 'Petty cash and hospitality',
+  Labour: 'Cleaning, labour and maintenance',
+  'Tips and small payments': 'Miscellaneous Nextudio expenses',
+  'Rent and utilities': 'Office rent',
+  [CLIENT_PAYMENT]: 'Design fee',
+}
 
-const longDay = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' })
-const cash = (value: number) => `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-// A signed receipt: a payment voucher (Nextudio pays someone) or a receipt voucher (someone pays Nextudio). Both
-// sign, and saving it records the money in the same step. Beside the form: the receipt as it will read.
-function VoucherForm({ data, onSaved }: { data: BooksData; onSaved: (voucher: Voucher) => void }) {
-  const toast = useToast()
-  const [kind, setKind] = useState<'out' | 'in'>('out')
-  const [date, setDate] = useState(localDateString())
-  const [accountId, setAccountId] = useState('')
-  const [categoryId, setCategoryId] = useState('')
-  const [projectId, setProjectId] = useState('')
-  const [partyName, setPartyName] = useState('')
+type Props = {
+  data: BooksData
+  company: CompanyDetails | null
+  prefill: Prefill | null
+  // the saved receipt shown in place of the preview (after saving, or opened from the list)
+  shown: ReactNode | null
+  onSaved: (voucher: Voucher) => void
+}
+
+// A signed receipt: a payment voucher (Nextudio pays someone) or a receipt voucher (someone pays Nextudio). The
+// other party signs, Nextudio's saved signature is filled in, and saving it records the money in the same step
+// (or, for money already in the books, only attaches the paper). Beside the form: the receipt as it will read.
+function VoucherForm({ data, company, prefill, shown, onSaved }: Props) {
+  const today = localDateString()
+  const [kind, setKind] = useState<'out' | 'in'>(prefill?.kind ?? 'out')
+  const [date, setDate] = useState(prefill?.date ?? '')
+  const [accountId, setAccountId] = useState(prefill?.accountId ?? '')
+  const [categoryId, setCategoryId] = useState(prefill?.categoryId ?? '')
+  const [projectId, setProjectId] = useState(prefill?.projectId ?? '')
+  const [partyName, setPartyName] = useState(prefill?.party ?? '')
   const [partyPhone, setPartyPhone] = useState('')
-  const [service, setService] = useState(SERVICES[0])
-  const [items, setItems] = useState<Item[]>([{ description: '', amount: '' }])
+  const [service, setService] = useState(prefill?.kind === 'in' ? CLIENT_PAYMENT : SERVICES[0])
+  const [items, setItems] = useState<Item[]>(prefill?.items ?? [{ description: '', amount: '' }])
   const [otherSignature, setOtherSignature] = useState<string | null>(null)
   const [otherName, setOtherName] = useState('')
   const [companySignature, setCompanySignature] = useState<string | null>(null)
-  const [companyName, setCompanyName] = useState('')
-  // the saved signature used for Nextudio (empty: signed on the pad)
-  const [signerId, setSignerId] = useState('')
-  const [savedSignerId, setSavedSignerId] = useState('')
-  const [signers, setSigners] = useState<DocumentSigner[]>([])
   const [suppliers, setSuppliers] = useState<SupplierRow[]>([])
-  const [company, setCompany] = useState<CompanyDetails | null>(null)
+  const [info, setInfo] = useState<ReceiptFormInfo | null>(null)
+  const [savedSignature, setSavedSignature] = useState<string | null>(null)
+  const [locks, setLocks] = useState<Locks | null>(null)
   const [photo, setPhoto] = useState<File | null>(null)
   const [reading, setReading] = useState(false)
-  const [readNote, setReadNote] = useState('')
+  const [photoNote, setPhotoNote] = useState('')
+  const [signatureNote, setSignatureNote] = useState('')
   const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState('')
-  // a new pad for each receipt: changing the key empties both
-  const [padKey, setPadKey] = useState(0)
+  const [message, setMessage] = useState<{ text: string; error: boolean }>({ text: '', error: false })
+  const otherPad = useRef<SignaturePadHandle | null>(null)
+  const companyPad = useRef<SignaturePadHandle | null>(null)
 
   useEffect(() => {
-    fetchSigners().then((list) => setSigners(list.filter((signer) => signer.is_active && signer.data_uri))).catch(() => undefined)
-    // Nextudio's signature saved once in settings is used by itself
-    booksGet<FeeSettings>('/settings').then((settings) => {
-      if (!settings.default_signer_id) return
-      setSavedSignerId(settings.default_signer_id)
-      setSignerId((current) => current || settings.default_signer_id!)
-    }).catch(() => undefined)
     booksGet<{ suppliers: SupplierRow[] }>('/suppliers').then((r) => setSuppliers(r.suppliers.filter((s) => s.is_active))).catch(() => undefined)
-    booksGet<CompanyDetails>('/company').then(setCompany).catch(() => undefined)
+    booksGet<Locks>('/locks').then(setLocks).catch(() => undefined)
+    booksGet<ReceiptFormInfo>('/receipt-form').then((form) => {
+      setInfo(form)
+      setSavedSignature(form.saved_signature)
+      // Nextudio's saved signature is filled in on every new receipt
+      if (form.saved_signature) companyPad.current?.draw(form.saved_signature)
+    }).catch(() => undefined)
   }, [])
 
-  const places = data.accounts.filter((a) => a.kind === 'money' && a.is_active)
-  const own = places.filter((a) => a.project_id === null)
-  const categories = data.categories.filter((c) => c.direction === kind && c.is_active)
-  const category = categories.find((c) => c.id === categoryId) ?? categories[0] ?? null
-  const place = places.find((a) => a.id === accountId) ?? own.find((a) => a.money_type === 'cash') ?? own[0] ?? null
-  const project = data.projects.find((p) => p.id === projectId) ?? null
-  const wantsProject = category !== null && (category.needs_project || category.to_project_account)
-  const total = items.reduce((sum, item) => sum + (Number(item.amount) > 0 ? Math.round(Number(item.amount) * 100) : 0), 0) / 100
-  const supplier = kind === 'out' ? suppliers.find((s) => s.name.trim().toLowerCase() === partyName.trim().toLowerCase()) ?? null : null
-  const signer = signers.find((s) => s.id === signerId) ?? null
-  const savedSigner = signers.find((s) => s.id === savedSignerId) ?? (signers.length === 1 ? signers[0] : null)
-  const clients = [...new Set(data.projects.map((p) => p.client_name).filter(Boolean))].sort()
+  const places = moneyAccounts(data.accounts)
+  const projects = pickerProjects(data.projects)
+  // the site cost is offered once, under the name the older lines give it; a line of the books keeps its own
+  const { site, twin } = siteCost(data.categories)
+  const hidden = !site || !twin ? null : prefill?.categoryId === twin.id ? site.id : twin.id
+  const allCategories = data.categories.filter((c) => c.direction === kind && c.is_active && c.id !== hidden).map((c) => (twin && c.id === site?.id ? { ...c, name: twin.name } : c))
+  // a line of the books keeps its own type, also when that type is no longer offered
+  const categories = prefill?.categoryId && prefill.categoryName && allCategories.length > 0 && !allCategories.some((c) => c.id === prefill.categoryId) ? [...allCategories, { ...allCategories[0], id: prefill.categoryId, name: prefill.categoryName }] : allCategories
+  // a line that reads by a type of its own keeps it: the picker shows that name, for the category the line is in
+  const ownType = prefill?.typeName && !categories.some((c) => c.name === prefill.typeName) ? prefill.typeName : null
+  const serviceCategory = (name: string) => categories.find((c) => c.name === SERVICE_CATEGORY[name]) ?? null
+  const category = categories.find((c) => c.id === categoryId) ?? serviceCategory(service) ?? categories[0] ?? null
+  const place = places.find((a) => a.id === accountId) ?? safeOf(data.accounts) ?? places[0] ?? null
+  const noProject = !hasOfficeProject(projects)
+  const project = projects.find((p) => p.id === projectId) ?? (noProject ? null : projects[0]) ?? null
+  // the first open day: dates before it are locked
+  const start = locks?.locked_through ? dayAfter(locks.locked_through) : ''
+  const day = date || (start && today < start ? start : today)
+  const kept = items.filter((item) => item.description.trim() || Number(item.amount))
+  const total = Math.round(kept.reduce((sum, item) => sum + (Number(item.amount) || 0), 0) * 100) / 100
+  const supplier = suppliers.find((s) => same(s.name, partyName)) ?? null
 
   const other = !category ? '' : category.to_project_account ? `Project account: client money${project ? ` of ${project.name}` : ''}` : `${category.account_code ?? ''} ${category.account_name ?? ''}`.trim()
   const mine = place ? `${place.code} ${place.name}` : ''
   const post = total > 0 && place && category ? `Debit ${kind === 'in' ? mine : other}, credit ${kind === 'in' ? other : mine} · ${money(total)}` : 'enter the lines'
-  const way = !place ? '' : place.money_type === 'cash' ? 'cash' : place.money_type === 'bank' ? `bank transfer (${place.name})` : place.name
+  const number = (kind === 'in' ? info?.next_receipt_number : info?.next_payment_number) ?? ''
 
   const setItem = (index: number, patch: Partial<Item>) => setItems((current) => current.map((item, i) => (i === index ? { ...item, ...patch } : item)))
 
+  function pickKind(next: 'out' | 'in') {
+    setKind(next)
+    setCategoryId('')
+    if (next === 'in') setService(CLIENT_PAYMENT)
+  }
+
+  function pickService(name: string) {
+    setService(name)
+    const match = serviceCategory(name)
+    if (match && !prefill) setCategoryId(match.id)
+  }
+
   function pickParty(name: string) {
     setPartyName(name)
-    const match = kind === 'out' ? suppliers.find((s) => s.name.trim().toLowerCase() === name.trim().toLowerCase()) : null
+    const match = suppliers.find((s) => same(s.name, name))
     if (match?.phone && !partyPhone) setPartyPhone(match.phone)
   }
 
-  // The receipt reader fills what it can from the scan. Everything stays editable, and both still sign.
+  function pickPhoto(file: File | null) {
+    setPhoto(file)
+    setPhotoNote(file ? `Photo attached: ${file.name}${info?.reader_enabled ? '' : " (reading photos isn't available here, fill the form by hand)"}` : '')
+  }
+
+  // The receipt reader fills what it can from the photo. Everything stays editable, and the other party still signs.
   async function readPhoto() {
     if (!photo) return
     setReading(true)
-    setReadNote('')
+    setPhotoNote('Reading the receipt…')
     try {
       const form = await booksUpload<ReaderForm>('/reader', await photoForReader(photo), 'Could not read the scan.')
       if (form.who) setPartyName(form.who)
-      if (form.date) setDate(form.date)
-      if (form.amount) setItems([{ description: form.note ?? 'As per the attached paper', amount: String(form.amount) }])
-      setReadNote(form.unsure.length > 0 ? `Read from the scan. Please check: ${form.unsure.join(', ')}.` : 'Read from the scan. Check it before saving.')
-    } catch (err) {
-      setReadNote(getErrorMessage(err, 'Could not read the scan. Type the details.'))
+      if (form.date && (!start || form.date >= start) && !prefill) setDate(form.date)
+      if (form.amount && !prefill) setItems([{ description: form.note ?? '', amount: String(form.amount) }])
+      setPhotoNote('Filled from the photo. Check every field before saving.')
+    } catch {
+      setPhotoNote("Couldn't read it. Fill the form by hand.")
     } finally {
       setReading(false)
     }
   }
 
+  function fillSaved() {
+    if (!savedSignature) return setSignatureNote('No saved signature yet: upload one or sign and press Save this as my signature.')
+    setSignatureNote('')
+    companyPad.current?.draw(savedSignature)
+  }
+
+  async function keepSignature(done: string) {
+    const image = companyPad.current?.dataUrl() ?? null
+    if (!image) return setSignatureNote('Sign in the Nextudio box first.')
+    try {
+      const saved = await booksPut<{ image: string | null }>('/signature', { image }, "Couldn't save the signature.")
+      setSavedSignature(saved.image)
+      setSignatureNote(done)
+    } catch {
+      setSignatureNote("Couldn't save the signature.")
+    }
+  }
+
+  function uploadSignature(file: File | null) {
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = async () => {
+      await companyPad.current?.draw(String(reader.result))
+      await keepSignature('Signature uploaded and saved. It will be filled in on every new receipt.')
+    }
+    reader.readAsDataURL(file)
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault()
-    setMessage('')
-    const kept = items.filter((item) => item.description.trim() || item.amount)
-    if (!place) return setMessage('Choose the account.')
-    if (!category) return setMessage('Choose the Books category.')
-    if (wantsProject && !projectId) return setMessage('Choose the project.')
-    if (!partyName.trim()) return setMessage(kind === 'out' ? 'Enter who is being paid.' : 'Enter who is paying.')
-    if (kept.length === 0 || kept.some((item) => !item.description.trim() || !(Number(item.amount) > 0))) return setMessage('Each line needs a description and an amount greater than 0.')
-    if (!otherSignature) return setMessage(`${otherName.trim() || partyName.trim()} must sign on the pad.`)
-    if (!signerId && !companySignature) return setMessage('Nextudio must sign too: on the pad, or with the saved signature.')
-    if (!signerId && !companyName.trim()) return setMessage('Enter who signed for Nextudio.')
+    const fail = (text: string) => setMessage({ text, error: true })
+    if (!day) return fail('Pick a date.')
+    if (!prefill && start && day < start) return fail(`Dates before ${dayName(start)} are locked.`)
+    if (!prefill && (locks?.months ?? []).some((m) => m.month === day.slice(0, 7))) return fail('That month is locked.')
+    if (!partyName.trim()) return fail('Enter who is paid or who paid.')
+    if (!(total > 0)) return fail('Add at least one line with an amount.')
+    const signature = otherPad.current?.dataUrl() ?? null
+    if (!signature) return fail(`The ${kind === 'in' ? 'client' : 'supplier'} must sign first.`)
+    if (prefill && Math.abs(total - prefill.total) > 0.005) return fail(`The lines must add up to ${money(prefill.total)}, the amount already in the books.`)
+    if (!place || !category) return fail('Choose the account and the Books category.')
+    const lines = kept.filter((item) => Number(item.amount) > 0).map((item) => ({ description: item.description.trim() || service, amount: Number(item.amount) }))
+    const signing = { other_party_signature: signature, other_party_signer_name: otherName.trim() || null, company_signature: companyPad.current?.dataUrl() ?? null }
     setSaving(true)
+    setMessage({ text: '', error: false })
     try {
-      let voucher = await booksPost<Voucher>('/vouchers', {
-        voucher_type: kind === 'out' ? 'payment' : 'receipt',
-        entry_date: date,
-        money_account_id: place.id,
-        category_id: category.id,
-        project_id: projectId || null,
-        supplier_id: supplier?.id ?? null,
-        party_name: partyName,
-        party_phone: partyPhone || null,
-        service: service || null,
-        items: kept.map((item) => ({ description: item.description, amount: Number(item.amount) })),
-        other_party_signature: otherSignature,
-        other_party_signer_name: otherName.trim() || null,
-        company_signer_id: signerId || null,
-        company_signature: signerId ? null : companySignature,
-        company_signer_name: signerId ? null : companyName,
-      }, 'Could not save the receipt.')
-      if (photo) {
-        // the receipt and its money are saved; a scan that fails to attach is said, not hidden
-        try {
-          voucher = await booksUpload<Voucher>(`/vouchers/${voucher.id}/photo`, photo)
-        } catch (err) {
-          toast.error(getErrorMessage(err, 'The receipt is saved, but its scan was not.'))
-        }
+      let voucher: Voucher
+      if (prefill) {
+        voucher = await booksPost<Voucher>('/vouchers/for-entries', { entry_ids: prefill.entryIds, items: lines, project_id: project?.id ?? null, party_name: partyName.trim(), party_phone: partyPhone.trim() || null, service, ...signing }, 'try again')
+      } else {
+        voucher = await booksPost<Voucher>('/vouchers', {
+          voucher_type: kind === 'out' ? 'payment' : 'receipt',
+          entry_date: day,
+          money_account_id: place.id,
+          category_id: category.id,
+          project_id: project?.id ?? null,
+          supplier_id: kind === 'out' ? supplier?.id ?? null : null,
+          party_name: partyName.trim(),
+          party_phone: partyPhone.trim() || null,
+          service,
+          items: lines,
+          ...signing,
+        }, 'try again')
       }
-      toast.success(`${voucher.voucher_number} saved, and its money recorded.`)
-      setPartyName('')
-      setPartyPhone('')
-      setOtherName('')
-      setItems([{ description: '', amount: '' }])
-      setOtherSignature(null)
-      setCompanySignature(null)
-      setPhoto(null)
-      setReadNote('')
-      setPadKey((key) => key + 1)
+      if (photo) {
+        // the receipt is saved; a photo that fails to attach does not undo it
+        const saved = voucher
+        voucher = await booksUpload<Voucher>(`/vouchers/${saved.id}/photo`, photo).catch(() => saved)
+      }
+      setMessage({
+        text: !prefill ? 'Saved and recorded in the books.' : prefill.combined > 1 ? `Saved: one receipt for ${prefill.combined} payments, attached to each of them in the books.` : prefill.imported ? 'Saved and attached to the line in the books.' : 'Saved and attached to the entry in the books.',
+        error: false,
+      })
       onSaved(voucher)
     } catch (err) {
-      const text = getErrorMessage(err, 'Could not save the receipt.')
-      setMessage(text)
-      toast.error(text)
+      fail(`Could not save: ${getErrorMessage(err, 'try again')}`)
     } finally {
       setSaving(false)
     }
   }
 
-  const shown = items.filter((item) => item.description.trim() || item.amount)
+  const fixed = prefill !== null
+  const prefillNote = !prefill ? '' : prefill.combined > 1
+    ? `One receipt for ${prefill.combined} payments in, total ${money(prefill.total)} (${prefill.dates.join(', ')}). They are already in the books, so saving only attaches the signed receipt to each of them.`
+    : `Receipt for the ${prefill.kind === 'in' ? 'money in' : prefill.transfer ? 'transfer' : 'money out'} of ${money(prefill.total)} on ${prefill.date}. It is already in the books, so saving only attaches the signed receipt.`
 
   return (
     <div className={styles.grid2}>
       <div className="card">
-        <form className={styles.form} onSubmit={submit} noValidate>
+        <form className={styles.form} onSubmit={submit} noValidate data-receipt-form>
+          {prefillNote && <p className={`stat-note ${styles.wide}`} data-receipt-note>{prefillNote}</p>}
           <label>
             Kind
-            <select value={kind} onChange={(e) => { setKind(e.target.value as 'out' | 'in'); setCategoryId('') }}>
+            <select value={kind} disabled={fixed} onChange={(e) => pickKind(e.target.value as 'out' | 'in')}>
               <option value="out">Money out: payment voucher</option>
               <option value="in">Money in: receipt voucher</option>
             </select>
           </label>
           <label>
             Date
-            <input type="date" value={date} max={localDateString()} onChange={(e) => setDate(e.target.value)} />
+            <input type="date" value={day} min={start || undefined} disabled={fixed} onChange={(e) => setDate(e.target.value)} />
           </label>
           <label>
             Project
-            <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-              <option value="">No project</option>
-              {data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            <select value={project?.id ?? ''} onChange={(e) => setProjectId(e.target.value)}>
+              {noProject && <option value="">No project</option>}
+              {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </label>
           <label>
             {kind === 'out' ? 'Paid to (supplier)' : 'Received from (client)'}
             <input value={partyName} list="books-receipt-parties" placeholder="Name" onChange={(e) => pickParty(e.target.value)} />
-            <datalist id="books-receipt-parties">{(kind === 'out' ? suppliers.map((s) => s.name) : clients).map((name) => <option key={name} value={name} />)}</datalist>
+            <datalist id="books-receipt-parties">{suppliers.map((s) => <option key={s.id} value={s.name} />)}</datalist>
           </label>
           <label>
             WhatsApp number
@@ -202,20 +300,21 @@ function VoucherForm({ data, onSaved }: { data: BooksData; onSaved: (voucher: Vo
           </label>
           <label>
             Type of service
-            <select value={service} onChange={(e) => setService(e.target.value)}>
+            <select value={service} onChange={(e) => pickService(e.target.value)}>
               {SERVICES.map((name) => <option key={name} value={name}>{name}</option>)}
             </select>
           </label>
           <label>
             Paid from / into
-            <select value={place?.id ?? ''} onChange={(e) => { setAccountId(e.target.value); const owner = places.find((a) => a.id === e.target.value)?.project_id; if (owner) setProjectId(owner) }}>
+            <select value={place?.id ?? ''} disabled={fixed} onChange={(e) => setAccountId(e.target.value)}>
               {places.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </label>
           <label>
             Books category
-            <select value={category?.id ?? ''} onChange={(e) => setCategoryId(e.target.value)}>
+            <select value={ownType ? 'own' : (category?.id ?? '')} disabled={fixed} onChange={(e) => setCategoryId(e.target.value)}>
               {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              {ownType && <option value="own">{ownType}</option>}
             </select>
           </label>
 
@@ -225,7 +324,7 @@ function VoucherForm({ data, onSaved }: { data: BooksData; onSaved: (voucher: Vo
               <div className={styles.lineRow} key={index}>
                 <input aria-label="Line description" placeholder="Description" value={item.description} onChange={(e) => setItem(index, { description: e.target.value })} />
                 <input aria-label="Line amount" type="number" min="0" step="0.01" placeholder="Amount" value={item.amount} onChange={(e) => setItem(index, { amount: e.target.value })} />
-                <button type="button" className="btn-sm btn-ghost" disabled={items.length === 1} onClick={() => setItems((current) => current.filter((_, i) => i !== index))}>Remove</button>
+                <button type="button" className="btn-sm btn-ghost" onClick={() => setItems((current) => current.filter((_, i) => i !== index))}>Remove</button>
               </div>
             ))}
             <button type="button" className="btn-sm btn-ghost" onClick={() => setItems((current) => [...current, { description: '', amount: '' }])}>Add a line</button>
@@ -233,90 +332,56 @@ function VoucherForm({ data, onSaved }: { data: BooksData; onSaved: (voucher: Vo
 
           <div className={styles.wide}>
             <h3>Scan a paper receipt (optional)</h3>
-            <input type="file" accept="image/*,application/pdf" aria-label="Scan of the paper receipt" onChange={(e) => { setPhoto(e.target.files?.[0] ?? null); setReadNote('') }} />
-            {photo && (
-              <div className={styles.actions}>
-                <button type="button" className="btn-sm btn-ghost" disabled={reading} onClick={readPhoto}>{reading && <Spinner />} Read it and fill the form</button>
-                {readNote && <span className="stat-note">{readNote}</span>}
-              </div>
-            )}
+            <input type="file" accept="image/*" capture="environment" title="Photo of the paper receipt" onChange={(e) => pickPhoto(e.target.files?.[0] ?? null)} />
+            <p className="stat-note" data-photo-note>{photoNote}</p>
+            {/* there, and kept back until a photo is attached and the company has the reader switched on */}
+            <button type="button" className="btn-sm btn-ghost" hidden={!photo || !info?.reader_enabled} style={!photo || !info?.reader_enabled ? { display: 'none' } : undefined} disabled={reading} onClick={readPhoto}>{reading && <Spinner />} Read it and fill the form</button>
           </div>
 
           <div className={styles.wide}>
             <h3>{kind === 'out' ? 'Supplier signature' : 'Client signature'}</h3>
-            <SignaturePad key={`other-${padKey}`} label="Sign here" onChange={setOtherSignature} />
-            <label>
+            <SignaturePad ref={otherPad} label="Signature pad: sign with a finger or pen" onChange={setOtherSignature} />
+            <label style={{ marginTop: 6 }}>
               Name of the person signing
               <input value={otherName} placeholder="Name" onChange={(e) => setOtherName(e.target.value)} />
             </label>
+            <button type="button" className="btn-sm btn-ghost" onClick={() => otherPad.current?.clear()}>Clear</button>
           </div>
 
           <div className={styles.wide}>
             <h3>Nextudio signature</h3>
-            {signer ? (
-              <>
-                {signer.data_uri && <img src={signer.data_uri} alt={`Saved signature of ${signer.display_name}`} className={styles.pad} style={{ objectFit: 'contain' }} />}
-                <div className={styles.actions}>
-                  <span className="stat-note">The saved signature of {signer.display_name}.</span>
-                  <button type="button" className="btn-sm btn-ghost" onClick={() => setSignerId('')}>Clear</button>
-                </div>
-              </>
-            ) : (
-              <>
-                <SignaturePad key={`company-${padKey}`} label="Sign here" onChange={setCompanySignature} />
-                <label>
-                  Name of the person signing for Nextudio
-                  <input value={companyName} placeholder="Name" onChange={(e) => setCompanyName(e.target.value)} />
-                </label>
-                <div className={styles.actions}>
-                  <button type="button" className="btn-sm btn-ghost" onClick={() => (savedSigner ? setSignerId(savedSigner.id) : setMessage('No saved signature yet. Save Nextudio\'s signature in Settings first.'))}>Use my saved signature</button>
-                </div>
-              </>
-            )}
+            <SignaturePad ref={companyPad} label="Signature pad for Nextudio" onChange={setCompanySignature} />
+            <div className={styles.sigButtons}>
+              <button type="button" className="btn-sm btn-ghost" onClick={() => companyPad.current?.clear()}>Clear</button>
+              <button type="button" className="btn-sm btn-ghost" onClick={fillSaved}>Use my saved signature</button>
+              <label className={`btn-sm btn-ghost ${styles.fileButton}`}>
+                Upload signature image
+                <input type="file" accept="image/*" hidden data-signature-file onChange={(e) => { uploadSignature(e.target.files?.[0] ?? null); e.target.value = '' }} />
+              </label>
+              <button type="button" className="btn-sm btn-ghost" onClick={() => keepSignature('Saved. It will be filled in on every new receipt.')}>Save this as my signature</button>
+            </div>
+            <p className="stat-note" data-signature-note>{signatureNote}</p>
           </div>
 
           <p className={styles.post}>Total {money(total)} · will post: {post}</p>
           <button type="submit" className="btn-primary" disabled={saving}>{saving && <Spinner />} Save receipt</button>
-          <p className={`${styles.msg} ${styles.msgError}`} role="alert">{message}</p>
+          <p className={`${styles.msg} ${message.error ? styles.msgError : ''}`} role="alert" data-receipt-message>{message.text}</p>
         </form>
       </div>
 
-      <div className="card">
-        <h2>Receipt preview</h2>
-        <div className={styles.paper} data-receipt-preview>
-          <div className={styles.paperHead}>
-            <img src="/nextudio-logo.webp" alt="Nextudio" />
-            <div>
-              <h3>{kind === 'out' ? 'PAYMENT VOUCHER' : 'RECEIPT'}</h3>
-              <div className={styles.paperProject}>{project?.name ?? ''}</div>
-              <div className={styles.paperCompany}><b>{company?.name ?? ''}</b>{'\n'}{[company?.address, company?.phone, company?.mobile, company?.website].filter(Boolean).join('\n')}</div>
-            </div>
-          </div>
-          <div className={styles.paperParty}>
-            <div><span>{kind === 'out' ? 'PAID TO' : 'RECEIVED FROM'}</span><b>{partyName.trim() || '—'}</b></div>
-            <dl>
-              <dt>{kind === 'out' ? 'Voucher Number:' : 'Receipt Number:'}</dt><dd>Given when saved</dd>
-              <dt>{kind === 'out' ? 'Payment Date:' : 'Receipt Date:'}</dt><dd>{date ? longDay(date) : ''}</dd>
-              <dt>Service:</dt><dd>{service}</dd>
-              <dt>{kind === 'out' ? 'Amount Paid (USD):' : 'Amount Received (USD):'}</dt><dd><b>{cash(total)}</b></dd>
-            </dl>
-          </div>
-          <table>
-            <thead><tr><th>Description</th><th>Amount</th></tr></thead>
-            <tbody>
-              {shown.map((item, index) => <tr key={index}><td>{item.description}</td><td>{cash(Number(item.amount) > 0 ? Number(item.amount) : 0)}</td></tr>)}
-            </tbody>
-          </table>
-          <div className={styles.paperTotals}>
-            <b>Total:</b><span>{cash(total)}</span>
-            <span>{kind === 'out' ? 'Paid' : 'Received'} on {date ? longDay(date) : ''} using {way}:</span><span>{cash(total)}</span>
-            <b className={styles.paperBig}>{kind === 'out' ? 'Amount Paid (USD):' : 'Amount Received (USD):'}</b><b className={styles.paperBig}>{cash(total)}</b>
-          </div>
-          <div className={styles.paperSigns}>
-            <div>{otherSignature && <img src={otherSignature} alt="" />}<span>{kind === 'out' ? 'Received by:' : 'Paid by:'}</span> {otherName.trim() || partyName.trim()}</div>
-            <div>{(signer?.data_uri ?? companySignature) && <img src={signer?.data_uri ?? companySignature ?? ''} alt="" />}<span>For Nextudio</span></div>
-          </div>
-          <div className={styles.paperFoot}>Thank you for your cooperation</div>
+      <div>
+        <div className="card" data-receipt-view>
+          {shown ?? (
+            <>
+              <h2>Receipt preview</h2>
+              <ReceiptPaper
+                data={{ kind, transfer: prefill?.transfer ?? false, number, date: day, project: project?.name ?? '', party: partyName.trim(), phone: partyPhone.trim(), service, way: payWay(place, data.accounts), items: kept.map((item) => ({ description: item.description.trim(), amount: Number(item.amount) || 0 })), total, signerName: otherName.trim() }}
+                company={company}
+                otherSignature={otherSignature}
+                companySignature={companySignature}
+              />
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -9,7 +9,8 @@ import { booksSettingsBody, companyDetailsBody, linkedProjectBody, numberPattern
 import { correctEntry, correctionEntry, listCorrections, undoCorrection } from './corrections.service'
 import { possibleDuplicates } from './entries.service'
 import { createLinkedProject } from './projects.service'
-import { cancelFeeInvoice, loadCompanyDetails, loadSettings, saveCompanyDetails, makeFeeInvoice, payFeeInvoice, projectFees, projectSettings, saveProjectFeeSettings, saveSettings } from './fees.service'
+import { cancelFeeInvoice, loadCompanyDetails, loadSettings, saveCompanyDetails, restoreCompanyDetails, makeFeeInvoice, payFeeInvoice, projectFees, projectSettings, saveProjectFeeSettings, saveSettings } from './fees.service'
+import { VAT_RATE_PERCENT } from '../estimates/estimates.service'
 
 // Books settings, the fees charged on site costs with each project's fee invoice, corrections, and the
 // "this looks like a duplicate" check. Admin only, like the rest of Books.
@@ -25,7 +26,8 @@ export function registerBooksFeeRoutes(app: Express) {
   // The company's details printed on every document
   app.get('/api/books/company', allow(Role.Admin), booksEnabled, async (req, res) => {
     try {
-      res.json(await loadCompanyDetails(organizationIdOf(req)))
+      // with the VAT rate of invoices and estimates: it is fixed in the code, the screen only shows it
+      res.json({ ...(await loadCompanyDetails(organizationIdOf(req))), vat_rate: VAT_RATE_PERCENT })
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the company details')
     }
@@ -36,6 +38,15 @@ export function registerBooksFeeRoutes(app: Express) {
       res.json(await saveCompanyDetails(organizationIdOf(req), req.body))
     } catch (err) {
       sendBooksError(res, err, 'Failed to save the company details')
+    }
+  })
+
+  // "Back to the original details": the details as they were first filled in
+  app.post('/api/books/company/restore', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await restoreCompanyDetails(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to put the original details back')
     }
   })
 

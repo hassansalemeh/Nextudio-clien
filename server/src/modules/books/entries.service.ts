@@ -3,6 +3,7 @@ import type { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
 import { HttpError } from '../../shared'
 import { createPaymentWithinTransaction } from '../payments/payments.service'
+import * as paymentsRepository from '../payments/payments.repository'
 import { clientMoneyAccount } from './accounts.service'
 import * as accountsRepository from './accounts.repository'
 import { cents, fromCents, MONEY_TYPE_TO_PAYMENT_METHOD, roundCents } from './books.shared'
@@ -19,6 +20,8 @@ import type { PostingLine } from './posting'
 // partner_id is optional for the callers inside Books (salaries, vouchers, statement lines)
 type MoneyIn = Omit<z.infer<typeof moneyInBody>, 'partner_id'> & { partner_id?: string | null }
 type MoneyOut = Omit<z.infer<typeof moneyOutBody>, 'partner_id'> & { partner_id?: string | null }
+// How the imported books read a line: the corrected version of an imported line keeps it (see corrections.service)
+export type SourceFacts = { source_part?: string | null; source_line?: string | null; source_label?: string | null; source_counted?: string | null; import_source?: string | null }
 type FeeMove = z.infer<typeof feeMoveBody>
 type Transfer = z.infer<typeof transferBody>
 type FeeFromSite = z.infer<typeof feeFromSiteBody>
@@ -131,7 +134,7 @@ export async function loadEntry(organizationId: string, id: string) {
 }
 
 // reusePaymentId: a correction of a line that already recorded a payment keeps that payment instead of saving another
-export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyIn, userId: string, { reusePaymentId = null }: { reusePaymentId?: string | null } = {}) {
+export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyIn, userId: string, { reusePaymentId = null, source = {} }: { reusePaymentId?: string | null; source?: SourceFacts } = {}) {
   await assertDateNotInFuture(tx, input.entry_date)
   const place = await moneyAccount(tx, organizationId, input.money_account_id)
   const cat = await category(tx, organizationId, input.category_id, 'in')
@@ -168,6 +171,7 @@ export async function createMoneyInWithinTransaction(tx: Prisma.TransactionClien
     tx,
     organizationId,
     {
+      ...source,
       entry_date: input.entry_date,
       kind: 'money_in',
       amount: amountValue,
@@ -201,7 +205,7 @@ export async function createMoneyIn(organizationId: string, input: MoneyIn, user
 // cost, rounded to cents. The fee is income when charged, taken out of what is held for the client; the cash itself
 // stays in the project's account until "Move earned fees" moves it.
 // feePercent: a correction keeps the rate the line was first charged at.
-export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyOut, userId: string, { feePercent }: { feePercent?: number } = {}) {
+export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyOut, userId: string, { feePercent, source = {} }: { feePercent?: number; source?: SourceFacts } = {}) {
   await assertDateNotInFuture(tx, input.entry_date)
   const place = await moneyAccount(tx, organizationId, input.money_account_id)
   const cat = await category(tx, organizationId, input.category_id, 'out')
@@ -231,6 +235,7 @@ export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClie
     tx,
     organizationId,
     {
+      ...source,
       entry_date: input.entry_date,
       kind: 'money_out',
       amount: amountValue,
@@ -406,8 +411,20 @@ export async function createFeeFromSite(organizationId: string, input: FeeFromSi
 
 // Reversing an entry never touches the payment it recorded: the payment goes back on the "not yet in the books"
 // list, to be posted again correctly (or cancelled on the Payments page, if the money itself was wrong).
-export async function reverse(organizationId: string, id: string, userId: string, reason: string) {
-  await prisma.$transaction((tx) => reverseEntry(tx, organizationId, id, userId, reason))
+// cancelPayment: the line is deleted for good (Delete on a money list), so the payment a fee line recorded is
+// cancelled with it and its invoice is open again. Without it the payment stays and waits to be posted again.
+export async function reverse(organizationId: string, id: string, userId: string, reason: string, { cancelPayment = false }: { cancelPayment?: boolean } = {}) {
+  await prisma.$transaction(async (tx) => {
+    const entry = cancelPayment ? await tx.books_entries.findFirst({ where: { id: BigInt(id), organization_id: BigInt(organizationId) }, select: { payment_id: true } }) : null
+    await reverseEntry(tx, organizationId, id, userId, reason)
+    if (!entry?.payment_id) return
+    const paymentId = entry.payment_id.toString()
+    const payment = await paymentsRepository.lockPaymentForCancel(tx, organizationId, paymentId)
+    if (!payment || payment.cancelled_at) return
+    const receipt = await paymentsRepository.selectActiveReceiptForPayment(tx, paymentId)
+    if (receipt) throw new HttpError(400, `This line recorded a payment that has receipt ${receipt.receipt_number}. Cancel that receipt instead`)
+    await paymentsRepository.updatePaymentCancelled(tx, paymentId, userId, reason)
+  })
   return loadEntry(organizationId, id)
 }
 

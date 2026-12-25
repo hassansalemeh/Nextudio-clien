@@ -27,9 +27,25 @@ export async function selectCompanyDetails(organizationId: string, db: Db = pris
   return { name: row?.name ?? organization?.name ?? null, address: row?.address ?? null, phone: row?.phone ?? null, mobile: row?.mobile ?? null, website: row?.website ?? null, vat_number: row?.vat_number ?? null, footer: row?.footer ?? null, bank_details: row?.bank_details ?? null }
 }
 
+// The details as they were first filled in are kept next to them, so that they can be put back.
 export async function upsertCompanyDetails(organizationId: string, input: CompanyDetails, db: Db = prisma) {
-  const data = { ...Object.fromEntries(COMPANY_FIELDS.map((field) => [field, input[field]])), updated_at: new Date() }
-  await db.books_company_details.upsert({ where: { organization_id: BigInt(organizationId) }, create: { organization_id: BigInt(organizationId), ...data }, update: data })
+  const org = BigInt(organizationId)
+  const fields = Object.fromEntries(COMPANY_FIELDS.map((field) => [field, input[field]]))
+  const row = await db.books_company_details.findUnique({ where: { organization_id: org } })
+  const first = row === null ? fields : Object.fromEntries(COMPANY_FIELDS.map((field) => [field, row[field]]))
+  const data = { ...fields, updated_at: new Date(), ...(row === null || row.original === null ? { original: first } : {}) }
+  await db.books_company_details.upsert({ where: { organization_id: org }, create: { organization_id: org, ...data }, update: data })
+}
+
+// "Back to the original details": the details as they were first filled in. False when there are none to go back to.
+export async function restoreCompanyDetails(organizationId: string, db: Db = prisma) {
+  const org = BigInt(organizationId)
+  const row = await db.books_company_details.findUnique({ where: { organization_id: org }, select: { original: true } })
+  if (!row || row.original === null || typeof row.original !== 'object' || Array.isArray(row.original)) return false
+  const original = row.original as Record<string, unknown>
+  const data = Object.fromEntries(COMPANY_FIELDS.map((field) => [field, typeof original[field] === 'string' ? (original[field] as string) : null]))
+  await db.books_company_details.update({ where: { organization_id: org }, data: { ...data, updated_at: new Date() } })
+  return true
 }
 
 export async function upsertSettings(organizationId: string, input: { contracting_fee_category_id: string | null; design_fee_category_id: string | null; receipt_voucher_prefix?: string; payment_voucher_prefix?: string; default_signer_id?: string | null }, db: Db = prisma) {
@@ -59,7 +75,8 @@ export async function selectProjectType(organizationId: string, projectId: strin
 // the type and what the fees count as, of every project that has said either
 export async function selectProjectSettings(organizationId: string) {
   const rows = await prisma.books_project_settings.findMany({ where: { organization_id: BigInt(organizationId) } })
-  return rows.map((row) => ({ project_id: row.project_id.toString(), project_type: isProjectType(row.project_type) ? row.project_type : null, fees_count_as: row.fees_count_as === 'design' ? 'design' : 'contracting' }))
+  // position: where the project stands in the lists of projects (null: after the others, as it was made)
+  return rows.map((row) => ({ project_id: row.project_id.toString(), project_type: isProjectType(row.project_type) ? row.project_type : null, fees_count_as: row.fees_count_as === 'design' ? 'design' : 'contracting', position: row.position }))
 }
 
 export async function upsertProjectFeeSettings(tx: Db, organizationId: string, projectId: string, input: { fee_percent: number; fees_count_as: 'contracting' | 'design'; project_type?: ProjectType | null }) {

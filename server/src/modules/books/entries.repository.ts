@@ -10,7 +10,7 @@ const ENTRY_INCLUDE = {
   voucher_links: { where: { voucher: { cancelled_at: null } }, select: { voucher: { select: { id: true, voucher_type: true, voucher_number: true } } }, take: 1 },
   correction: { select: { id: true, undone_at: true } },
   // the fees charged on this line that are entries of their own (the lines an import brought in)
-  children: { where: { kind: 'fee_adjust', fee_amount: { gt: 0 }, reversal_of_id: null, reversed_at: null }, select: { fee_amount: true } },
+  children: { where: { kind: 'fee_adjust', fee_amount: { gt: 0 }, reversal_of_id: null, reversed_at: null }, select: { id: true, fee_amount: true, fee_percent: true } },
   lines: { include: { account: { select: { code: true, name: true, kind: true } } }, orderBy: { id: 'asc' } },
 } satisfies Prisma.books_entriesInclude
 
@@ -40,7 +40,8 @@ async function namesFor(organizationId: string, rows: EntryRow[], db: Db = prism
 function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
   const lookup = (map: Map<string, string>, id: bigint | null) => (id === null ? null : map.get(id.toString()) ?? null)
   const who =
-    lookup(names.clients, row.client_id) ?? lookup(names.suppliers, row.supplier_id) ?? lookup(names.employees, row.employee_id) ?? row.counterparty_name
+    // the name written on the line itself comes first: a line reads as it was entered
+    row.counterparty_name ?? lookup(names.clients, row.client_id) ?? lookup(names.suppliers, row.supplier_id) ?? lookup(names.employees, row.employee_id)
   return {
     id: row.id.toString(),
     entry_date: dateOnly(row.entry_date),

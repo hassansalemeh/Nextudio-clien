@@ -1,0 +1,28 @@
+/* The receipt or voucher as it reads on the Receipts screen (the printed paper is made on the server, same layout) */
+.rcp { background: #fff; color: #111; border: 1px solid #ddd; overflow: hidden; font-size: 13px; line-height: 1.35; }
+.rh { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 22px 20px 14px; }
+.lg img { display: block; width: 170px; height: auto; margin-top: 8px; }
+.rt { text-align: right; font-size: 12px; }
+/* (two classes: the Books space sets its own size for every h3) */
+.rcp .rt h3 { font-size: 30px; font-weight: 400; letter-spacing: 0.5px; margin: 0; line-height: 1; color: #111; }
+.pj { color: #888; margin: 4px 0 12px; min-height: 1.35em; }
+.co { white-space: pre-line; }
+.co b { font-size: 13px; }
+.mid { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; border-top: 1px solid #ddd; padding: 14px 20px; }
+.to span { color: #999; display: block; }
+.meta { display: grid; grid-template-columns: auto auto; gap: 3px 12px; align-content: start; font-size: 12px; margin: 0; }
+.meta dt { font-weight: 700; text-align: right; }
+.meta dd { margin: 0; }
+.meta .hl { background: #f0f0f0; padding: 3px 6px; }
+.rcp table { width: 100%; border-collapse: collapse; margin: 0; }
+.rcp th { background: #000; color: #fff; font-weight: 600; padding: 9px 20px; text-align: left; }
+.rcp td { padding: 9px 20px; border-bottom: 2px solid #e6e6e6; vertical-align: top; color: #111; }
+.rcp .n { text-align: right; }
+.sum { display: grid; grid-template-columns: 1fr auto; gap: 6px 24px; justify-content: end; padding: 12px 20px; margin-left: auto; width: max-content; max-width: 100%; text-align: right; }
+.big { font-weight: 700; border-top: 2px solid #ddd; padding-top: 8px; }
+.sg { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 10px 20px 4px; }
+.sg > div { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #6b6b6b; }
+.sg img { width: 100%; max-height: 70px; object-fit: contain; object-position: left; }
+.ln { display: block; height: 50px; border-bottom: 1px solid #999; }
+.ft { text-align: center; color: #888; font-size: 12px; padding: 14px 20px 18px; }
+.cancelled { text-align: center; color: #b00020; font-weight: 700; letter-spacing: 1px; padding: 6px 20px 0; }

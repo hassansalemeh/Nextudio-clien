@@ -7,6 +7,7 @@ import type { openItemBody, paySalaryBody, supplierBody } from './books.schemas'
 import * as entriesRepository from './entries.repository'
 import * as feesRepository from './fees.repository'
 import { createMoneyOutWithinTransaction, loadEntry } from './entries.service'
+import { selectFeeInvoicePaid } from './papers.repository'
 import { providerPaidMonths, selectSupplierDetails } from './people.service'
 import * as reportsRepository from './reports.repository'
 
@@ -69,6 +70,7 @@ export async function moneyAccounts(organizationId: string, range: Range) {
   const accounts = (await reportsRepository.selectAccountList(organizationId)).filter((account) => account.kind === 'money').sort((x, y) => Number(x.id) - Number(y.id))
   const projects = await prisma.projects.findMany({ where: { organization_id: BigInt(organizationId), id: { in: accounts.filter((account) => account.project_id !== null).map((account) => BigInt(account.project_id as string)) } }, select: { id: true, nextudio_share_percent: true } })
   const imported = await reportsRepository.selectImportedClosings(organizationId)
+  const withSheet = await reportsRepository.selectAccountsWithSheet(organizationId)
   const rows = []
   for (const account of [...accounts.filter((row) => row.project_id === null), ...accounts.filter((row) => row.project_id !== null)]) {
     const statement = await accountStatement(organizationId, account.id, range)
@@ -83,6 +85,8 @@ export async function moneyAccounts(organizationId: string, range: Range) {
       note: account.note,
       project_id: account.project_id,
       clients_money_kept: account.clients_money_kept === null ? null : fromCents(account.clients_money_kept),
+      // the imported books' own statement sheet of the account is kept, and can be shown as it was
+      has_sheet: withSheet.has(account.id),
       fees_inside: fees ? fromCents(fees.charged - fees.discounted - fees.moved) : null,
       fee_percent: project ? project.nextudio_share_percent.toFixed(2) : null,
       opening: statement.opening_balance,
@@ -93,7 +97,9 @@ export async function moneyAccounts(organizationId: string, range: Range) {
       imported_closing: imported.last_day !== null && imported.closings.has(account.id) ? fromCents(imported.closings.get(account.id) ?? 0) : null,
     })
   }
-  return { from: range.from, to: range.to, imported_last_day: imported.last_day, accounts: rows }
+  // whose client money a company account keeps, when the projects' accounts say
+  const keptParts = (await reportsRepository.selectKeptElsewhere(organizationId)).map((part) => ({ label: part.label, amount: fromCents(part.cents), account_name: part.in_account_name }))
+  return { from: range.from, to: range.to, imported_last_day: imported.last_day, kept_parts: keptParts, accounts: rows }
 }
 
 // ---- profit and loss (cash basis) ----
@@ -273,7 +279,9 @@ export async function projectsReport(organizationId: string, range: Range) {
 // ---- to collect: the app's own invoices, and the open invoices carried in from before Books ----
 
 export async function toCollect(organizationId: string) {
-  const invoices = (await reportsRepository.selectInvoicesToCollect(organizationId)).map((invoice) => ({
+  // the invoice of an official fee invoice is paid by the "Move earned fees" transfers that name it
+  const feePaid = await selectFeeInvoicePaid(organizationId)
+  const invoices = (await reportsRepository.selectInvoicesToCollect(organizationId)).map((invoice) => ({ ...invoice, paid: invoice.paid + (feePaid.get(invoice.id) ?? 0) })).map((invoice) => ({
     ...invoice,
     total: fromCents(invoice.total),
     paid: fromCents(invoice.paid),
@@ -352,10 +360,13 @@ export async function listEmployees(organizationId: string, month: string) {
   const inMonth = await reportsRepository.selectPaidTotals(organizationId, 'employee_id', monthRange(month))
   const inYear = await reportsRepository.selectPaidTotals(organizationId, 'employee_id', { from: `${month.slice(0, 4)}-01-01`, to: `${month.slice(0, 4)}-12-31` })
   const ever = await reportsRepository.selectPaidTotals(organizationId, 'employee_id', { from: null, to: null })
+  // the staff account number Books keeps for each employee (none for someone it has no card of)
+  const codes = new Map((await prisma.books_employee_details.findMany({ where: { organization_id: BigInt(organizationId) }, select: { employee_id: true, code: true } })).map((row) => [row.employee_id.toString(), row.code]))
   const employees = []
   for (const employee of await reportsRepository.selectEmployees(organizationId)) {
     employees.push({
       ...employee,
+      code: codes.get(employee.id) ?? null,
       paid_in_month: fromCents(inMonth.get(employee.id)?.paid ?? 0),
       paid_in_year: fromCents(inYear.get(employee.id)?.paid ?? 0),
       last_paid: ever.get(employee.id)?.last_paid ?? null,

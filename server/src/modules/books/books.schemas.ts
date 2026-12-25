@@ -103,7 +103,8 @@ export const feeFromSiteBody = z.object({
   external_ref: optionalText('Reference', { max: 100 }),
 })
 
-export const reverseBody = z.object({ reason: text('A reason', { max: 500 }) })
+// cancel_payment: the line is deleted for good, so the payment a fee line recorded is cancelled with it
+export const reverseBody = z.object({ reason: text('A reason', { max: 500 }), cancel_payment: z.boolean().optional() })
 
 export const postPaymentBody = z.object({
   money_account_id: idString('Account'),
@@ -146,6 +147,7 @@ export const lockedThroughBody = z
 // ---- corrections: only what is sent changes; the account never does ----
 export const correctionBody = z.object({
   entry_date: isoDate('Date').optional(),
+  money_account_id: idString('Account').optional(),
   category_id: idString('Category').optional(),
   amount: amount().optional(),
   project_id: idString('Project').nullable().optional(),
@@ -154,6 +156,8 @@ export const correctionBody = z.object({
   supplier_id: idString('Supplier').nullable().optional(),
   employee_id: idString('Employee').nullable().optional(),
   counterparty_name: z.string().trim().min(1).max(200).nullable().optional(),
+  // helper B: take the fee charged on a site cost off, on its own (the site cost itself stays)
+  remove_fee: z.literal(true).optional(),
 })
 // A correction entry in the open month for a line of a locked month: how much more (+) or less (-) it should have been
 export const correctionEntryBody = z.object({
@@ -297,6 +301,9 @@ export const voucherBody = z.object({
 // It records no money. Several lines make a combined receipt. The other party may sign on the pad, or on the paper.
 export const voucherForEntriesBody = z.object({
   entry_ids: z.array(idString('Line'), { error: 'Choose at least one line' }).min(1, 'Choose at least one line').max(50, 'A receipt holds at most 50 lines'),
+  // the receipt's own lines (they must add up to the money already in the books) and the project written on it
+  items: z.array(z.object({ description: text('Item', { max: 300 }), amount: amount('Item amount') })).min(1, 'Add at least one item').max(50, 'A voucher holds at most 50 items').nullable().optional().default(null),
+  project_id: optionalIdString('Project'),
   party_name: optionalText('Name', { max: 200 }),
   party_phone: optionalText('Phone', { max: 40 }),
   service: optionalText('What it is for', { max: 300 }),
@@ -305,6 +312,19 @@ export const voucherForEntriesBody = z.object({
   company_signature: signature("The company's signature").nullable().optional().default(null),
   company_signer_name: optionalText('Signed for the company by', { max: 200 }),
   company_signer_id: optionalIdString('Stored signature'),
+})
+
+// Nextudio's own signature, saved from the Receipts screen (a PNG data URL)
+export const savedSignatureBody = z.object({ image: signature('The signature') })
+// Editing a move between accounts made in Books: the old move is reversed and the new one posted, in one step
+export const moveReplaceBody = z.object({
+  // the other entries of the same move, when the imported books held it as one line and Books as several
+  also_reverse: z.array(idString('Line')).max(10).optional().default([]),
+  move: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('transfer'), values: transferBody }),
+    z.object({ kind: z.literal('fee_move'), values: feeMoveBody }),
+    z.object({ kind: z.literal('fee_from_site'), values: feeFromSiteBody }),
+  ]),
 })
 
 export const vouchersQuery = z.object({
@@ -332,6 +352,8 @@ const fileBase64 = z.string({ error: 'Choose a file' }).min(1, 'Choose a file').
 
 export const statementFileBody = z.object({ account_id: idString('Account'), file_base64: fileBase64 })
 export const statementUploadBody = z.object({
+  // true: a statement of this account already saved for the same days is replaced by this one
+  replace: z.boolean().optional().default(false),
   account_id: idString('Account'),
   file_name: text('File name', { max: 200 }),
   file_base64: fileBase64,
@@ -426,6 +448,8 @@ export const supplierDetailsBody = z.object({
   trade: sentText('Type of service', 100),
   phone: sentText('Phone', 50),
   notes: sentText('Notes', 500),
+  // what a monthly service provider does for the company, shown on the Employees screen: changed only when sent
+  monthly_service: sentText('Service', 200),
 })
 
 export const customerDetailsBody = z.object({

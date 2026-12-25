@@ -25,6 +25,13 @@ const isDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.i
 
 type Row = { number: number; text: (column: string) => string; cents: (column: string) => number; value: (column: string) => Cell }
 
+// The words of a paper (an invoice line's description, its terms) as they were written: the line breaks at their
+// end are part of how the paper is laid out, so they are not trimmed away
+const words = (row: Row, column: string) => {
+  const cell = row.value(column)
+  return typeof cell === 'string' && cell.trim() !== '' ? cell.replace(/\r\n/g, '\n') : row.text(column)
+}
+
 // The rows under the heading row that holds every wanted column. A heading matches a wanted column when it starts
 // with it ("closing" finds "closing Dec 18 ..."), so a date inside a heading can change without a code change.
 function table(sheets: Sheets, name: string, columns: string[], problems: string[], optional: string[] = [], book = 'the export'): Row[] {
@@ -89,7 +96,14 @@ export type LedgerRow = {
 export type ExportData = {
   // kept: clients' money the source states is in this account of the company's (null when it states none)
   moneyAccounts: { id: string; name: string; code: string; balance: number; kept: number | null; note: string }[]
-  projectAccounts: { id: string; name: string; code: string; client: string; balance: number; feePercent: number | null; note: string }[]
+  // keptElsewhere: client money of the project that the source states is still in one of the company's accounts
+  // (keptIn: that account's name; keptLabel: the short name the source gives the project in a sentence)
+  projectAccounts: { id: string; name: string; code: string; client: string; balance: number; feePercent: number | null; note: string; keptElsewhere: number | null; keptIn: string; keptLabel: string }[]
+  // the statement sheet of an account in the source's own workbook, as it is there: rows of cells (a row of one
+  // cell of text is a title, an empty row a gap). code: the account's code.
+  accountSheets: { code: string; rows: (string | number | null)[][] }[]
+  // a few sentences of the source that are the admin's own words, by what they are about ('partners shared lines')
+  screenNotes: { key: string; text: string }[]
   ledgerCodes: { key: string; code: string; name: string }[]
   inTypes: { name: string; code: string }[]
   outCategories: { name: string; code: string }[]
@@ -101,8 +115,11 @@ export type ExportData = {
   // the customers (their own cards and codes, apart from the suppliers); null when the export has no such sheet
   customers: { row: number; code: string; name: string; projects: string[]; contact: string; email: string; phone: string; address: string; invoiced: number; paid: number; open: number }[] | null
   company: Record<string, string>
-  suppliers: { code: string; name: string; service: string; email: string; paid: number }[]
-  employees: { code: string; name: string; paid: number }[]
+  suppliers: { code: string; name: string; service: string; email: string; phone: string; note: string; paid: number }[]
+  // role, status, salary, start, phone and nssf are what the source's own employee card says (often nothing)
+  employees: { code: string; name: string; paid: number; role: string; status: string; salary: number; start: string; phone: string; nssf: string }[]
+  // how many customers the source says it took from the invoicing program it was kept in before; null: not said
+  waveCustomers: number | null
   providers: { name: string; service: string; category: string; monthly: number }[]
   ledger: LedgerRow[]
   // how the demo itself read each line (in, out or a transfer), used to tell a transfer from money in or out
@@ -113,8 +130,8 @@ export type ExportData = {
   // what the source's own monthly figures hold on top of its lines ("small book corrections"), per month
   monthCorrections: { month: string; in: number; out: number }[]
   // the invoices list (amounts in cents), and the detail of each invoice as it was written in Wave
-  invoices: { row: number; number: string; waveNo: string; kind: 'normal' | 'retention' | 'site_works'; date: string; client: string; project: string; total: number; paid: number; writtenOff: number; open: number; note: string }[]
-  waveInvoices: { number: string; waveNo: string; date: string; due: string; billTo: string; email: string; subject: string; subtotal: number; discount: number; vat: number; total: number; notes: string }[]
+  invoices: { row: number; number: string; waveNo: string; kind: 'normal' | 'retention' | 'site_works'; date: string; client: string; project: string; total: number; paid: number; writtenOff: number; open: number; note: string; clientShown: string }[]
+  waveInvoices: { number: string; waveNo: string; date: string; due: string; billTo: string; email: string; subject: string; subtotal: number; discount: number; vat: number; total: number; notes: string; discountName: string }[]
   waveLines: { number: string; waveNo: string; line: number; service: string; description: string; quantity: number; price: number; cents: number; vat: boolean }[]
 }
 
@@ -135,6 +152,15 @@ const INVOICE_KINDS = [
 // a rate written as a number or as text ("10"); anything else (empty, a note) is no rate
 const percent = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : typeof value === 'string' && /^\d+(\.\d+)?$/.test(value.trim()) ? Number(value.trim()) : null)
 
+// One row of a statement sheet as it is kept: text and numbers only; the empty cells at the end of a row that
+// holds one text (a title) or nothing are dropped, so that a title is a row of one cell and a gap an empty row
+function sheetRow(row: Cell[] | null): (string | number | null)[] {
+  const cells = (row ?? []).map((cell) => (typeof cell === 'number' ? cell : cell === null || cell === undefined || cell === '' ? null : cell instanceof Date ? cell.toISOString().slice(0, 10) : String(cell)))
+  const filled = cells.filter((cell) => cell !== null)
+  if (filled.length === 0) return []
+  return filled.length === 1 && typeof cells[0] === 'string' ? [cells[0]] : cells
+}
+
 export function parseExport(sheets: Sheets): { data: ExportData; problems: string[] } {
   const problems: string[] = []
   const rows = (name: string, columns: string[], optional: string[] = []) => table(sheets, name, columns, problems, optional)
@@ -142,7 +168,7 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
 
   const data: ExportData = {
     moneyAccounts: rows('Money accounts', ['id', 'name', 'code', 'balance today'], ['client money kept', 'note']).map((row) => ({ id: row.text('id'), name: row.text('name'), code: row.text('code'), balance: row.cents('balance today'), kept: row.text('client money kept') === '' ? null : row.cents('client money kept'), note: row.text('note') })),
-    projectAccounts: rows('Project accounts', ['id', 'name', 'code', 'client', 'balance today', 'contracting fee %'], ['note']).map((row) => ({
+    projectAccounts: rows('Project accounts', ['id', 'name', 'code', 'client', 'balance today', 'contracting fee %'], ['note', 'client money kept elsewhere', 'kept in', 'kept label']).map((row) => ({
       id: row.text('id'),
       name: row.text('name'),
       code: row.text('code'),
@@ -150,7 +176,17 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
       balance: row.cents('balance today'),
       feePercent: percent(row.value('contracting fee %')),
       note: row.text('note'),
+      keptElsewhere: row.text('client money kept elsewhere') === '' ? null : row.cents('client money kept elsewhere'),
+      keptIn: row.text('kept in'),
+      keptLabel: row.text('kept label'),
     })),
+    accountSheets: (['Money accounts', 'Project accounts'] as const).flatMap((name) =>
+      (has(name) ? rows(name, ['code'], ['statement sheet']) : [])
+        .map((row) => ({ code: row.text('code'), sheet: sheets.find((entry) => entry.sheet === row.text('statement sheet') && row.text('statement sheet') !== '') }))
+        .filter((one): one is { code: string; sheet: Sheets[number] } => one.sheet !== undefined)
+        .map((one) => ({ code: one.code, rows: one.sheet.data.map(sheetRow) })),
+    ),
+    screenNotes: has('Screen notes') ? rows('Screen notes', ['key', 'text']).map((row) => ({ key: row.text('key'), text: row.text('text') })).filter((row) => row.key !== '' && row.text !== '') : [],
     ledgerCodes: rows('Ledger codes', ['key', 'code', 'name']).map((row) => ({ key: row.text('key'), code: row.text('code'), name: row.text('name') })),
     inTypes: rows('Money-in types', ['type', 'account code']).map((row) => ({ name: row.text('type'), code: row.text('account code') })),
     outCategories: rows('Money-out categories', ['category', 'account code']).map((row) => ({ name: row.text('category'), code: row.text('account code') })),
@@ -162,8 +198,19 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
       ? rows('Customers', ['code', 'name', 'invoiced', 'paid', 'still to pay'], ['contact', 'email', 'phone', 'address', 'projects']).map((row) => ({ row: row.number, code: row.text('code'), name: row.text('name'), projects: row.text('projects').split(',').map((name) => name.trim()).filter((name) => name !== ''), contact: row.text('contact'), email: row.text('email'), phone: row.text('phone'), address: row.text('address'), invoiced: row.cents('invoiced'), paid: row.cents('paid'), open: row.cents('still to pay') }))
       : null,
     company: Object.fromEntries(rows('Company details', ['field', 'value']).map((row) => [key(row.text('field')), row.text('value')])),
-    suppliers: rows('Suppliers 2026', ['code', 'name', 'service', 'paid in 2026', 'paid since'], ['email']).map((row) => ({ code: row.text('code'), name: row.text('name'), service: row.text('service'), email: row.text('email'), paid: row.cents('paid in 2026') + row.cents('paid since') })),
-    employees: rows('Employees 2026', ['code', 'name', 'paid in 2026', 'paid since']).map((row) => ({ code: row.text('code'), name: row.text('name'), paid: row.cents('paid in 2026') + row.cents('paid since') })),
+    suppliers: rows('Suppliers 2026', ['code', 'name', 'service', 'paid in 2026', 'paid since'], ['email', 'phone', 'note']).map((row) => ({ code: row.text('code'), name: row.text('name'), service: row.text('service'), email: row.text('email'), phone: row.text('phone'), note: row.text('note'), paid: row.cents('paid in 2026') + row.cents('paid since') })),
+    employees: rows('Employees 2026', ['code', 'name', 'paid in 2026', 'paid since'], ['role', 'status', 'monthly salary', 'start date', 'phone', 'nssf number']).map((row) => ({
+      code: row.text('code'),
+      name: row.text('name'),
+      paid: row.cents('paid in 2026') + row.cents('paid since'),
+      role: row.text('role'),
+      status: row.text('status'),
+      salary: row.cents('monthly salary'),
+      start: row.text('start date'),
+      phone: row.text('phone'),
+      nssf: row.text('nssf number'),
+    })),
+    waveCustomers: has('Source facts') ? (rows('Source facts', ['fact', 'value']).filter((row) => key(row.text('fact')) === 'wave customers').map((row) => (row.text('value') === '' ? null : Number(row.value('value'))))[0] ?? null) : null,
     providers: has('Service providers') ? rows('Service providers', ['name', 'service', 'category', 'monthly fee']).map((row) => ({ name: row.text('name'), service: row.text('service'), category: row.text('category'), monthly: row.cents('monthly fee') })) : [],
     // Optional columns, for a source that says how it read each line itself: "part" (history: a line of the year's
     // books; typed: a line typed after they were closed; calculated: a line it does not keep but works out from
@@ -194,7 +241,7 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
     bookLines: has('2026 book lines') ? rows('2026 book lines', ['account id', 'date', 'kind', 'description', 'amount'], ['mirror']).map((row) => ({ accountId: row.text('account id'), date: row.text('date'), kind: row.text('kind'), cents: Math.abs(row.cents('amount')), description: row.text('description'), mirror: /^(y|true|1|x)/i.test(row.text('mirror')) })) : [],
     typedEntries: has('DB entries') ? rows('DB entries', ['amount', 'date', 'kind']).map((row) => ({ date: row.text('date'), cents: Math.abs(row.cents('amount')), kind: row.text('kind') })) : [],
     invoices: has('Invoices')
-      ? rows('Invoices', ['no', 'kind', 'date', 'client', 'project', 'total', 'paid total', 'written off', 'open'], ['wave no', 'note']).map((row) => ({
+      ? rows('Invoices', ['no', 'kind', 'date', 'client', 'project', 'total', 'paid total', 'written off', 'open'], ['wave no', 'note', 'client shown']).map((row) => ({
           row: row.number,
           number: row.text('no'),
           waveNo: row.text('wave no'),
@@ -207,10 +254,12 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
           writtenOff: row.cents('written off'),
           open: row.cents('open'),
           note: row.text('note'),
+          // the client's name as the source's own invoice list writes it (the 'client' column is the customer it is counted on)
+          clientShown: row.text('client shown'),
         }))
       : [],
     waveInvoices: has('Wave invoices')
-      ? rows('Wave invoices', ['invoice no', 'date', 'payment due', 'bill to', 'subtotal', 'discount', 'vat', 'total'], ['wave no', 'client email', 'summary', 'notes']).map((row) => ({
+      ? rows('Wave invoices', ['invoice no', 'date', 'payment due', 'bill to', 'subtotal', 'discount', 'vat', 'total'], ['wave no', 'client email', 'summary', 'notes', 'discount name']).map((row) => ({
           number: row.text('invoice no'),
           waveNo: row.text('wave no'),
           date: row.text('date'),
@@ -222,7 +271,8 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
           discount: row.cents('discount'),
           vat: row.cents('vat'),
           total: row.cents('total'),
-          notes: row.text('notes'),
+          notes: words(row, 'notes'),
+          discountName: row.text('discount name'),
         }))
       : [],
     waveLines: has('Wave invoice lines')
@@ -231,7 +281,7 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
           waveNo: row.text('wave no'),
           line: Number(row.value('line') ?? 0),
           service: row.text('service'),
-          description: row.text('description'),
+          description: words(row, 'description'),
           quantity: Number(row.value('qty') ?? 0),
           price: Number(row.value('unit price') ?? 0),
           cents: row.cents('amount'),

@@ -38,8 +38,11 @@ import {
   reverse,
 } from './entries.service'
 import { registerBooksFeeRoutes } from './fees.routes'
+import { registerBooksPaperRoutes } from './papers.routes'
+import { registerBooksPartyRoutes } from './party.routes'
+import { registerBooksStatementPaperRoutes } from './statementPapers.routes'
 import { registerBooksPeopleRoutes } from './people.routes'
-import { loadLocks, lockMonth, moveLockedThrough, openMonths, reopenMonth } from './locks.service'
+import { calendar, loadLocks, lockMonth, moveLockedThrough, openMonths, reopenMonth } from './locks.service'
 import { dashboard } from './people.service'
 import { registerBooksReportRoutes } from './reports.routes'
 import { registerBooksStatementRoutes } from './statements.routes'
@@ -48,7 +51,10 @@ import { registerBooksVoucherRoutes } from './vouchers.routes'
 // Books: admin only, and only for a company that has it switched on (organizations.books_enabled).
 export function registerBooksRoutes(app: Express) {
   registerBooksFeeRoutes(app)
+  registerBooksPaperRoutes(app)
   registerBooksPeopleRoutes(app)
+  registerBooksPartyRoutes(app)
+  registerBooksStatementPaperRoutes(app)
   registerBooksVoucherRoutes(app)
   registerBooksStatementRoutes(app)
   registerBooksReportRoutes(app)
@@ -177,7 +183,7 @@ export function registerBooksRoutes(app: Express) {
   // A mistake is corrected by a reversing entry; the original stays, marked as reversed
   app.post('/api/books/entries/:id/reverse', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: reverseBody }), async (req, res) => {
     try {
-      res.json(await reverse(organizationIdOf(req), req.params.id, req.user!.id, req.body.reason))
+      res.json(await reverse(organizationIdOf(req), req.params.id, req.user!.id, req.body.reason, { cancelPayment: req.body.cancel_payment === true }))
     } catch (err) {
       sendBooksError(res, err, 'Failed to reverse the entry')
     }
@@ -202,6 +208,14 @@ export function registerBooksRoutes(app: Express) {
   })
 
   // ---- month close ----
+
+  app.get('/api/books/calendar', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await calendar(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the calendar of the books')
+    }
+  })
 
   app.get('/api/books/locks', allow(Role.Admin), booksEnabled, async (req, res) => {
     try {

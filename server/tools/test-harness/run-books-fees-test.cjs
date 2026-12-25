@@ -153,7 +153,15 @@ async function main() {
   record('balances use the corrected version (rent account holds 250)', (await balanceOf(A.orgId, '5100')) === 250)
   const sameAgain = await a.post(`/api/books/entries/${corrected.json.id}/correct`, { amount: 250 })
   const accountChange = await a.post(`/api/books/entries/${corrected.json.id}/correct`, { money_account_id: acc.bank })
-  record('a correction that changes nothing, or tries to change the account, is refused', sameAgain.status === 400 && accountChange.status === 400)
+  record('a correction that changes nothing is refused', sameAgain.status === 400)
+  // a line made in Books can move to another account (the admin's own screen lets an entry's account be edited)
+  const credited = (entry) => entry.lines.find((line) => line.account_kind === 'money' && Number(line.credit) > 0)?.account_id
+  const firstAccount = credited(corrected.json)
+  record('the account of a line made in Books can be corrected', accountChange.status === 200 && credited(accountChange.json) === String(acc.bank), `${accountChange.status} ${JSON.stringify(accountChange.json?.error ?? '')}`)
+  const accountBack = await a.post(`/api/books/entries/${accountChange.json.id}/correct`, { money_account_id: firstAccount })
+  record('and corrected back', accountBack.status === 200 && credited(accountBack.json) === firstAccount)
+  // the line as it is now, for the checks below
+  corrected.json = accountBack.json
   const oldAgain = await a.post(`/api/books/entries/${rent.id}/correct`, { amount: 300 })
   record('the reversed original cannot be corrected again', oldAgain.status === 400)
 
@@ -176,7 +184,12 @@ async function main() {
   const paymentsAfter = (await a.get(`/api/payments?project_id=${p2.projectId}`)).json.length
   record('correcting the text of a line that recorded a payment keeps the same payment (no second one)', feeText.status === 200 && feeText.json.payment_id === feeIn.payment_id && paymentsAfter === paymentsBefore + 1, `${paymentsBefore} ${paymentsAfter}`)
   const feeAmount = await a.post(`/api/books/entries/${feeText.json.id}/correct`, { amount: 350 })
-  record('the amount of a line that recorded a payment cannot be corrected in Books', feeAmount.status === 400)
+  // corrected in Books, the payment the line recorded is corrected with it (what it was is kept as a revision)
+  const paymentOf = async () => (await a.get(`/api/payments?project_id=${p2.projectId}`)).json.find((payment) => String(payment.id) === String(feeIn.payment_id))
+  record('the amount of a line that recorded a payment is corrected in Books together with its payment (still one payment)', feeAmount.status === 200 && feeAmount.json.payment_id === feeIn.payment_id && Number((await paymentOf()).amount) === 350 && (await a.get(`/api/payments?project_id=${p2.projectId}`)).json.length === paymentsAfter, `${feeAmount.status} ${JSON.stringify(feeAmount.json).slice(0, 160)}`)
+  // back to the first amount, so that the figures below stay what they were
+  const feeBack = await a.post(`/api/books/entries/${feeAmount.json.id}/correct`, { amount: 300 })
+  record('and corrected back the same way', feeBack.status === 200 && Number((await paymentOf()).amount) === 300)
   const who = await a.post(`/api/books/entries/${corrected.json.id}/correct`, { counterparty_name: 'Example Landlord', entry_date: today })
   record('the counterparty can be corrected', who.status === 200 && who.json.who === 'Example Landlord')
 
@@ -184,7 +197,7 @@ async function main() {
   let corrections = (await a.get('/api/books/corrections')).json
   const first = corrections.find((c) => c.original_entry_id === rent.id)
   const later = corrections.find((c) => c.replacement_entry_id === who.json.id)
-  record('every correction is listed with what changed', corrections.length === 5 && first.changes.amount.from === 200 && first.changes.amount.to === 250 && later.can_undo === true && first.can_undo === false, `n=${corrections.length}`)
+  record('every correction is listed with what changed', corrections.length === 9 && first.changes.amount.from === 200 && first.changes.amount.to === 250 && later.can_undo === true && first.can_undo === false, `n=${corrections.length}`)
   const undoEarly = await a.post(`/api/books/corrections/${first.id}/undo`)
   record('a correction that was corrected again cannot be undone before the later one', undoEarly.status === 400)
   const undoLater = await a.post(`/api/books/corrections/${later.id}/undo`)

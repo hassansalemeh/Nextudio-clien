@@ -3,14 +3,14 @@ import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { booksGet, query } from '../api'
 import styles from '../Books.module.css'
-import { dayName, dayShort, isNegative, minus, money, monthName } from '../format'
-import { dayAfter, yearStart } from '../listTools'
-import type { Locks } from '../types'
-import DocumentView, { PdfButton } from './DocumentView'
+import { dayName, dayShort, isNegative, listOf, minus, money, monthName } from '../format'
+import { dayAfter } from '../listTools'
+import type { BooksData, Locks } from '../types'
+import StatementSheet, { StatementSheetPdfButton } from './StatementSheet'
 
-type MoneyAccount = { account_id: string; code: string; name: string; note: string | null; project_id: string | null; clients_money_kept: string | null; fees_inside: string | null; fee_percent: string | null; opening: string; in: string; out: string; closing: string }
-type MoneyAccounts = { accounts: MoneyAccount[] }
-type StatementLine = { line_id: string; entry_date: string; description: string; type: string | null; source_label: string | null; project_name: string | null; party: string | null; fee_charged: string; money_in: string; money_out: string; balance: string; reversed: boolean }
+type MoneyAccount = { account_id: string; code: string; name: string; note: string | null; project_id: string | null; clients_money_kept: string | null; has_sheet?: boolean; fees_inside: string | null; fee_percent: string | null; opening: string; in: string; out: string; closing: string }
+type MoneyAccounts = { accounts: MoneyAccount[]; kept_parts?: { label: string; amount: string; account_name: string }[] }
+type StatementLine = { line_id: string; entry_date: string; description: string; type: string | null; source_label: string | null; source_type?: string | null; project_name: string | null; party: string | null; fee_charged: string; money_in: string; money_out: string; balance: string; reversed: boolean }
 type Statement = { opening_balance: string; total_in: string; total_out: string; closing_balance: string; lines: StatementLine[] }
 
 const negative = (value: string | number) => (isNegative(value) ? ' negative' : '')
@@ -19,45 +19,71 @@ const sumOf = (values: string[]) => values.reduce((sum, value) => sum + Math.rou
 // who, then what was written; a description that only repeats the kind of line is left out
 const described = (line: StatementLine) => [line.party, line.description !== line.party && line.description !== line.type && line.description !== line.source_label ? line.description : ''].filter(Boolean).join(' · ')
 
-// The whole year of one account, as the locked books have it: loaded when the box is opened
-function YearStatement({ account, year, to }: { account: MoneyAccount; year: string; to: string }) {
-  const path = `/reports/account-statement${query({ account_id: account.account_id, from: `${year}-01-01`, to })}`
-  const statement = useLoadData(() => booksGet<Statement>(path, 'Could not load the statement.'), [path], 'Could not load the statement.')
-  if (statement.loading && !statement.data) return <p className="stat-note">Loading…</p>
-  if (!statement.data) return <p className="error-message">{statement.error}</p>
-  const s = statement.data
+// The statement sheet of one account as the imported books had it, shown as it was: a row of one text is a title
+// (a long one, a sentence), an empty row ends a table, the first row of a table that is all text is its heading,
+// and a row that starts with "Total" is a total. Loaded when the box is opened.
+type SheetCell = string | number | null
+const sheetNumber = (value: number) => value.toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(value) ? 0 : 2, maximumFractionDigits: 2 })
+
+function SheetStatement({ accountId }: { accountId: string }) {
+  const path = `/reports/account-sheet${query({ account_id: accountId })}`
+  const sheet = useLoadData(() => booksGet<{ rows: SheetCell[][] }>(path, 'Could not load the statement.'), [path], 'Could not load the statement.')
+  if (sheet.loading && !sheet.data) return <p className="stat-note">Loading…</p>
+  if (!sheet.data) return <p className="error-message">{sheet.error}</p>
+  type Line = { cells: SheetCell[]; head: boolean; total: boolean }
+  const blocks: ({ title: string; long: boolean } | { lines: Line[] })[] = []
+  let open: Line[] | null = null
+  sheet.data.rows.forEach((row, index) => {
+    if (!row || row.length === 0) {
+      open = null
+      return
+    }
+    const only = row[0]
+    if (row.length === 1 && typeof only === 'string') {
+      open = null
+      blocks.push({ title: only, long: index !== 0 && only.length >= 70 })
+      return
+    }
+    const filled = row.filter((cell) => cell !== null && cell !== '')
+    const first = open === null
+    if (open === null) {
+      open = []
+      blocks.push({ lines: open })
+    }
+    open.push({ cells: row, head: first && filled.length > 1 && filled.every((cell) => typeof cell === 'string'), total: /^(TOTAL|Total)/.test(String(row[0] ?? '')) || /^Totals?$/.test(String(row[1] ?? '')) })
+  })
   return (
     <>
-      <h3>{account.name}: statement of account {year}</h3>
-      <div className={styles.scroll}>
-        <table className="data-table">
-          <thead><tr><th>Date</th><th>Description</th><th>Who</th><th>Project</th><th>Category</th><th className="num">In</th><th className="num">Out</th><th className="num">Balance</th></tr></thead>
-          <tbody>
-            <tr><td></td><td>Opening balance</td><td></td><td></td><td></td><td></td><td></td><td className={'num' + negative(s.opening_balance)}>{money(s.opening_balance)}</td></tr>
-            {s.lines.map((line) => (
-              <tr key={line.line_id}>
-                <td>{line.entry_date}</td>
-                <td className={styles.wrap}>{line.description}</td>
-                <td>{line.party ?? ''}</td>
-                <td>{line.project_name ?? ''}</td>
-                <td>{line.source_label ?? line.type ?? ''}</td>
-                <td className="num">{Number(line.money_in) !== 0 ? money(line.money_in) : ''}</td>
-                <td className="num">{Number(line.money_out) !== 0 ? money(line.money_out) : ''}</td>
-                <td className={'num' + negative(line.balance)}>{money(line.balance)}</td>
-              </tr>
-            ))}
-            <tr className={styles.totalRow}><td></td><td>Totals</td><td></td><td></td><td></td><td className="num">{money(s.total_in)}</td><td className="num">{money(s.total_out)}</td><td className={'num' + negative(s.closing_balance)}>{money(s.closing_balance)}</td></tr>
-          </tbody>
-        </table>
-      </div>
+      {blocks.map((block, index) =>
+        'title' in block ? (
+          block.long ? <p key={index}>{block.title}</p> : <h3 key={index}>{block.title}</h3>
+        ) : (
+          <div key={index} className={styles.scroll}>
+            <table className="data-table">
+              <tbody>
+                {block.lines.map((line, at) => (
+                  <tr key={at} className={line.total ? styles.totalRow : undefined}>
+                    {line.cells.map((cell, column) =>
+                      line.head ? <th key={column}>{cell}</th> : typeof cell === 'number' ? <td key={column} className={'num' + negative(cell)}>{sheetNumber(cell)}</td> : <td key={column} className={typeof cell === 'string' && cell.length > 45 ? styles.wrap : undefined}>{cell}</td>,
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ),
+      )}
     </>
   )
 }
 
 // Every money account over the dates picked, and the statement of one of them
-function AccountsTab() {
+function AccountsTab({ data }: { data: BooksData }) {
   const today = localDateString()
-  const year = today.slice(0, 4)
+  // the year the screens show, and the last day of the imported, closed books
+  const year = data.year
+  const yearTo = year === today.slice(0, 4) ? '' : `${year}-12-31`
+  const historyEnd = data.historyEnd
   const [from, setFrom] = useState(`${today.slice(0, 7)}-01`)
   // empty: up to today
   const [to, setTo] = useState('')
@@ -80,11 +106,14 @@ function AccountsTab() {
   const keeping = own.filter((row) => row.clients_money_kept !== null && Number(row.clients_money_kept) !== 0)
   const kept = sumOf(keeping.map((row) => row.clients_money_kept ?? '0'))
   const ownClosing = sumOf(own.map((row) => row.closing))
+  // whose client money that is, when the projects' accounts say: "Short name $1,000 and Other $5"
+  const parts = list.data?.kept_parts ?? []
+  const whose = parts.length > 0 && Math.round(sumOf(parts.map((part) => part.amount)) * 100) === Math.round(kept * 100) ? listOf(parts.map((part) => `${part.label} ${money(part.amount)}`)) : ''
   const showing = `${dayShort(from)} → ${to ? dayShort(to) : 'today'}`
   const pick = (id: string) => { setChosen(id); setPreview(false); setYearOpen(false) }
   const row = (item: MoneyAccount) => (
     <tr key={item.account_id}>
-      <td><button type="button" className={styles.link} onClick={() => pick(item.account_id)}>{item.name}</button>{Number(item.clients_money_kept ?? 0) !== 0 && <div className="stat-note">Bank total, incl. {money(item.clients_money_kept ?? 0)} client money kept apart</div>}</td>
+      <td><button type="button" className={styles.link} onClick={() => pick(item.account_id)}>{item.name}</button>{Number(item.clients_money_kept ?? 0) !== 0 && <div className="stat-note">Bank total, incl. {whose && keeping.length === 1 ? whose : `${money(item.clients_money_kept ?? 0)} client money`} kept apart</div>}</td>
       <td className={'num' + negative(item.opening)}>{money(item.opening)}</td>
       <td className="num">{money(item.in)}</td>
       <td className="num">{money(item.out)}</td>
@@ -105,10 +134,11 @@ function AccountsTab() {
           <div className={styles.inlineActions}>
             <button type="button" className="btn-sm btn-ghost" onClick={() => { setFrom(`${today.slice(0, 7)}-01`); setTo('') }}>This month</button>
             {openFrom && openFrom <= today && <button type="button" className="btn-sm btn-ghost" onClick={() => { setFrom(openFrom); setTo('') }}>{dayName(openFrom).split(',')[0]} → today</button>}
-            <button type="button" className="btn-sm btn-ghost" onClick={() => { setFrom(yearStart(today)); setTo('') }}>All {year}</button>
+            {historyEnd && dayAfter(historyEnd) <= today && <button type="button" className="btn-sm btn-ghost" onClick={() => { setFrom(dayAfter(historyEnd)); setTo('') }}>Since {dayName(dayAfter(historyEnd)).split(',')[0]}</button>}
+            <button type="button" className="btn-sm btn-ghost" onClick={() => { setFrom(`${year}-01-01`); setTo(yearTo) }}>All {year}</button>
           </div>
         </form>
-        <p className="stat-note">Showing {showing}.{through && ` Lines up to ${dayName(through)} come from the locked ${through.slice(0, 4)} books.`}</p>
+        <p className="stat-note">Showing {showing}.{(historyEnd ?? through) && ` Lines up to ${dayName((historyEnd ?? through)!)} come from the locked ${(historyEnd ?? through)!.slice(0, 4)} books.`}</p>
       </div>
 
       <div className="card">
@@ -121,7 +151,7 @@ function AccountsTab() {
                 <tr><th colSpan={5}>Nextudio accounts</th></tr>
                 {own.map(row)}
                 <tr className={styles.totalRow}><td>Nextudio total{kept !== 0 && ' (bank in full)'}</td><td className="num">{money(sumOf(own.map((item) => item.opening)))}</td><td className="num">{money(sumOf(own.map((item) => item.in)))}</td><td className="num">{money(sumOf(own.map((item) => item.out)))}</td><td className="num">{money(ownClosing)}</td></tr>
-                {kept !== 0 && <tr><td>Less client money kept in {keeping.map((item) => item.name).join(' and ')}</td><td colSpan={3}></td><td className="num">{minus(kept)}</td></tr>}
+                {kept !== 0 && <tr><td>{whose ? `Less ${whose} kept in the bank` : `Less client money kept in ${keeping.map((item) => item.name).join(' and ')}`}</td><td colSpan={3}></td><td className="num">{minus(kept)}</td></tr>}
                 {kept !== 0 && <tr className={styles.totalRow}><td>Nextudio's money</td><td colSpan={3}></td><td className="num">{money(ownClosing - kept)}</td></tr>}
                 <tr><th colSpan={5}>Project accounts (client money)</th></tr>
                 {held.map(row)}
@@ -140,11 +170,11 @@ function AccountsTab() {
           <h2>{account.name} · {account.code}</h2>
           <div className={styles.actions}>
             <button type="button" className="btn-primary btn-ghost" onClick={() => setPreview(!preview)}>{preview ? 'Hide preview' : 'Preview statement'}</button>
-            <button type="button" className="btn-primary btn-ghost" onClick={() => { setFrom(yearStart(today)); setTo(''); setPreview(true) }}>Full {year} statement</button>
-            <PdfButton name="account-statement" params={{ account_id: account.account_id, from, to: until }} label="Save statement as PDF" primary />
+            <button type="button" className="btn-primary btn-ghost" onClick={() => { setFrom(`${year}-01-01`); setTo(yearTo); setPreview(true) }}>Full {year} statement</button>
+            <StatementSheetPdfButton of={{ kind: 'account', id: account.account_id, from, to: until }} />
             <span className="stat-note">For the dates picked above ({showing}).</span>
           </div>
-          {preview && <DocumentView key={account.account_id} name="account-statement" params={{ account_id: account.account_id, from, to: until }} showTitle />}
+          {preview && <StatementSheet key={account.account_id} of={{ kind: 'account', id: account.account_id, from, to: until }} />}
           {account.note && <p className="stat-note">{account.note}</p>}
           {statement.loading && !s ? <p className="stat-note">Loading…</p> : !s ? <p className="error-message">{statement.error}</p> : (
             <div className={styles.scroll}>
@@ -156,7 +186,7 @@ function AccountsTab() {
                     <tr key={line.line_id} className={through && line.entry_date <= through ? styles.lockedRow : undefined}>
                       <td>{line.entry_date}</td>
                       <td className={styles.wrap}>{described(line)}{line.reversed && ' (reversed)'}</td>
-                      <td>{line.source_label ?? line.type ?? ''}</td>
+                      <td>{line.source_type ?? line.source_label ?? line.type ?? ''}</td>
                       <td>{line.project_name ?? ''}</td>
                       <td className="num">{Number(line.money_in) !== 0 ? money(line.money_in) : ''}</td>
                       <td className="num">{Number(line.money_out) !== 0 ? money(line.money_out) : ''}</td>
@@ -166,7 +196,7 @@ function AccountsTab() {
                       <tr key={line.line_id + '-fee'}>
                         <td>{line.entry_date}</td>
                         <td className={styles.wrap}>Nextudio fee charged: {line.description}</td>
-                        <td>{line.source_label ?? line.type ?? ''}</td>
+                        <td>{line.source_type ?? line.source_label ?? line.type ?? ''}</td>
                         <td>{line.project_name ?? ''}</td>
                         <td className="num" colSpan={2}>{money(line.fee_charged)} (stays here)</td>
                         <td className={'num' + negative(line.balance)}>{money(line.balance)}</td>
@@ -189,10 +219,10 @@ function AccountsTab() {
         </div>
       )}
 
-      {account && through && (
+      {account && account.has_sheet && (
         <details className="card" open={yearOpen} onToggle={(e) => setYearOpen((e.target as HTMLDetailsElement).open)}>
-          <summary><b>Full {through.slice(0, 4)} statement (locked)</b></summary>
-          {yearOpen && <YearStatement key={account.account_id} account={account} year={through.slice(0, 4)} to={through} />}
+          <summary><b>Full {(historyEnd ?? through ?? `${year}`).slice(0, 4)} statement (locked)</b></summary>
+          {yearOpen && <SheetStatement key={account.account_id} accountId={account.account_id} />}
         </details>
       )}
     </>

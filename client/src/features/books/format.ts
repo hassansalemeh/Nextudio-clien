@@ -74,3 +74,21 @@ export type PostingRow = { side: 'Dr' | 'Cr'; code: string; name: string; amount
 export function rowsFromLines(lines: { account_code: string; account_name: string; debit: string; credit: string }[]): PostingRow[] {
   return lines.map((line) => (Number(line.debit) > 0 ? { side: 'Dr', code: line.account_code, name: line.account_name, amount: line.debit } : { side: 'Cr', code: line.account_code, name: line.account_name, amount: line.credit }))
 }
+
+// The year the screens show: the current year, unless a month of an earlier year is still open. So when a new year
+// starts, the year before stays on the screens until its December is locked on Month close.
+export function booksYear(lockedThrough: string | null, lockedMonths: string[], today: string) {
+  const thisYear = today.slice(0, 4)
+  const next = (month: string) => (month.endsWith('-12') ? `${Number(month.slice(0, 4)) + 1}-01` : `${month.slice(0, 5)}${String(Number(month.slice(5, 7)) + 1).padStart(2, '0')}`)
+  const locked = new Set(lockedMonths)
+  // the month of the first day after the locked history; without such history, the first month locked by hand
+  let month = lockedThrough ? new Date(Date.parse(`${lockedThrough}T00:00:00Z`) + 86400000).toISOString().slice(0, 7) : [...lockedMonths].sort()[0]
+  if (!month) return thisYear
+  while (locked.has(month) && month.slice(0, 4) < thisYear) month = next(month)
+  return month.slice(0, 4) < thisYear ? month.slice(0, 4) : thisYear
+}
+
+// "A", "A and B", "A, B and C"
+export const listOf = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`)
+// "A", "A or B", "A, B or C"
+export const orList = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}`)

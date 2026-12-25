@@ -12,11 +12,15 @@ import type { CustomerRow } from '../types'
 
 const empty = () => ({ name: '', email: '', phone: '', first: '', last: '', address: '' })
 const amount = (value: string) => (Number(value) > 0.004 ? money(value) : '')
+// customer accounts are numbered 411xxxxx
+const FIRST_CUSTOMER_CODE = '41100001'
 
 // Customers: everyone Nextudio bills (the clients of the app), each with its code in the chart of accounts, what
 // was invoiced, paid and is still to pay. A customer who is also a supplier has a card on each list.
 function CustomersTab() {
   const list = useLoadData(() => booksGet<CustomerRow[]>('/customers', 'Could not load the customers.'), [], 'Could not load the customers.')
+  // how many customers came with the imported books (nothing when none were imported)
+  const facts = useLoadData(() => booksGet<{ wave_customers: number | null }>('/people/customer-facts', 'Could not load the customers.'), [], 'Could not load the customers.')
   const [form, setForm] = useState(empty())
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState({ text: '', error: false })
@@ -30,18 +34,18 @@ function CustomersTab() {
     event.preventDefault()
     setMessage({ text: '', error: false })
     const name = form.name.trim()
-    if (!name) return setMessage({ text: 'Type the name of the customer.', error: true })
-    if (all.some((row) => row.name.trim().toLowerCase() === name.toLowerCase())) return setMessage({ text: `${name} is already a customer.`, error: true })
+    if (!name) return setMessage({ text: 'Enter the customer.', error: true })
+    if (all.some((row) => row.name.trim().toLowerCase() === name.toLowerCase())) return setMessage({ text: 'That customer already exists.', error: true })
     setBusy(true)
     try {
       const created = await createClient({ name, contact_name: [form.first.trim(), form.last.trim()].filter(Boolean).join(' '), email: form.email.trim(), phone: form.phone.trim(), address: form.address.trim() })
-      // a new customer takes the next free customer account number
-      const code = nextCode(all.map((row) => row.code))
+      // a new customer takes the next free customer account number (the first one of the chart when there is none)
+      const code = nextCode(all.map((row) => row.code)) || FIRST_CUSTOMER_CODE
       if (code) await booksPut(`/customers/${created.id}/details`, { code }, 'The customer was saved, but its code could not be given.')
       setForm(empty())
-      setMessage({ text: `Customer saved: ${name}${code ? ` (${code})` : ''}.`, error: false })
+      setMessage({ text: `Customer saved: ${name}`, error: false })
     } catch (err) {
-      setMessage({ text: getErrorMessage(err, 'Could not save the customer.'), error: true })
+      setMessage({ text: getErrorMessage(err, 'Could not save: try again'), error: true })
     } finally {
       setBusy(false)
       await list.reload()
@@ -56,7 +60,7 @@ function CustomersTab() {
   return (
     <>
       <h1>Customers</h1>
-      <p className={styles.sub}>Everyone Nextudio bills: your Wave customers plus clients added here. Customer accounts are numbered 411xxxxx. A client who also supplies Nextudio keeps a separate supplier card (401xxxxx) and is marked &ldquo;also a supplier&rdquo;.</p>
+      <p className={styles.sub}>Everyone Nextudio bills: your {facts.data?.wave_customers ? `${facts.data.wave_customers} ` : ''}Wave customers plus clients added here. Customer accounts are numbered 411xxxxx. A client who also supplies Nextudio keeps a separate supplier card (401xxxxx) and is marked &quot;also a supplier&quot;.</p>
 
       <div className="card">
         <h2>New customer</h2>

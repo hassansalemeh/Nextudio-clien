@@ -35,6 +35,7 @@ export async function saveSupplierDetails(organizationId: string, supplierId: st
     is_monthly_provider: input.is_monthly_provider,
     monthly_amount: input.monthly_amount === null ? null : roundCents(input.monthly_amount),
     category_id: input.category_id ? BigInt(input.category_id) : null,
+    ...(input.monthly_service !== undefined ? { monthly_service: input.monthly_service } : {}),
   }
   await prisma.books_supplier_details.upsert({ where: { supplier_id: BigInt(supplierId) }, create: { supplier_id: BigInt(supplierId), organization_id: org, ...data }, update: data })
   // the type of service, the phone and the notes are on the shared supplier record: changed only when sent
@@ -45,11 +46,21 @@ export async function saveSupplierDetails(organizationId: string, supplierId: st
 
 // ---- customers: the app's clients, each with its code in the chart, what was invoiced, paid and is still to pay.
 // A customer who is also a supplier has a card of each: the two are only pointed at each other, never merged. ----
+// projects: the customer's projects in the order of its card in the imported books (a project can be on the cards of
+// two customers), then its other projects, then the projects of other clients it was invoiced for.
 export async function customers(organizationId: string) {
   const org = BigInt(organizationId)
   const rows = await prisma.$queryRaw<{ id: bigint; name: string; contact_name: string | null; email: string | null; phone: string | null; address: string | null; code: string | null; projects: string | null; invoiced: Prisma.Decimal; paid: Prisma.Decimal; written_off: Prisma.Decimal; open: Prisma.Decimal; supplier_id: bigint | null }[]>`
     SELECT c.id, c.name, c.contact_name, c.email, c.phone, c.address, d.code,
-           (SELECT string_agg(p.name, ', ' ORDER BY p.id) FROM projects p WHERE p.client_id = c.id AND p.organization_id = c.organization_id) AS projects,
+           (SELECT string_agg(x.name, ', ' ORDER BY x.part, x.position, x.id) FROM (
+              SELECT p.id, p.name, 0 AS part, cp.position FROM books_customer_projects cp JOIN projects p ON p.id = cp.project_id WHERE cp.client_id = c.id AND cp.organization_id = c.organization_id
+              UNION
+              SELECT p.id, p.name, 1, 0 FROM projects p WHERE p.client_id = c.id AND p.organization_id = c.organization_id
+                AND NOT EXISTS (SELECT 1 FROM books_customer_projects cp WHERE cp.client_id = c.id AND cp.project_id = p.id)
+              UNION
+              SELECT p.id, p.name, 2, 0 FROM invoices v JOIN projects p ON p.id = v.project_id WHERE v.client_id = c.id AND v.organization_id = c.organization_id AND p.client_id <> c.id
+                AND NOT EXISTS (SELECT 1 FROM books_customer_projects cp WHERE cp.client_id = c.id AND cp.project_id = p.id)
+           ) x) AS projects,
            coalesce(sum(i.total), 0) AS invoiced,
            coalesce(sum(i.paid_before + i.paid), 0) AS paid,
            coalesce(sum(i.written_off), 0) AS written_off,
@@ -238,6 +249,12 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
           received: fromCents(sumCounted('received')),
           paid_out: fromCents(sumCounted('paid_out')),
           moved_to_company: fromCents(sumCounted('moved')),
+          // the projects (by the short name the books use) whose account paid the company otherwise than as a fee
+          paid_company: await (async () => {
+            const paid = new Set(await reportsRepository.selectProjectAccountsThatPaid(organizationId, { from, to }))
+            const short = new Map((await reportsRepository.selectKeptElsewhere(organizationId)).map((part) => [part.account_id, part.label]))
+            return balances.filter((row) => paid.has(row.id)).map((row) => short.get(row.id) ?? row.name)
+          })(),
           put_back: fromCents(sumCounted('put_back')),
           today: fromCents(sumOf(balances.map((row) => row.closing))),
         }
@@ -267,6 +284,8 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
       own_opening: fromCents(ownOpening),
       // what each account opened the year with (its balance before, and an opening balance entered in the year)
       opening_accounts: balances
+        .slice()
+        .sort((x, y) => Number(x.id) - Number(y.id))
         .map((row) => ({ account_id: row.id, code: row.code, name: row.name, cents: row.opening + (openingEntries.get(row.id) ?? 0) }))
         .filter((row) => row.cents !== 0)
         .map((row) => ({ account_id: row.account_id, code: row.code, name: row.name, amount: fromCents(row.cents) })),
@@ -278,6 +297,9 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
       other: fromCents(ownNow - (ownOpening + moneyIn - moneyOut + correctionEntries - putBack)),
       own_now: fromCents(ownNow),
       clients_money: fromCents(clientsNow),
+      // whose money it is, when the projects' own accounts state it: the project (by the short name the books use),
+      // the amount and the company account it is in
+      clients_money_parts: (await reportsRepository.selectKeptElsewhere(organizationId)).map((part) => ({ project_id: part.project_id, label: part.label, amount: fromCents(part.cents), account_name: part.in_account_name })),
       // true when the accounts state the clients' money themselves; what the lines add up to is shown next to it
       clients_money_stated: clientsStated !== null,
       clients_money_from_lines: fromCents(clientsFromLines),

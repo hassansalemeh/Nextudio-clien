@@ -26,6 +26,12 @@ const period = (range: Range) => (range.from ? `${shortDate(range.from)} to ${sh
 const rangeOf = (query: DocumentQuery): Range => ({ from: query.from, to: query.to ?? today() })
 const heading = (text: string, columns: number): Row => ({ cells: [text, ...Array(columns - 1).fill('')], kind: 'h' })
 
+// "A", "A and B", "A, B and C"
+const listOf = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`)
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+// "2026-12-01" -> "Dec 1, 2026"
+const dayName = (day: string) => `${MONTHS_SHORT[Number(day.slice(5, 7)) - 1]} ${Number(day.slice(8, 10))}, ${day.slice(0, 4)}`
+
 function table(columns: ReportSection['columns'], rows: Row[], note: string): ReportSection {
   return { columns, rows: rows.map((row) => row.cells), kinds: rows.map((row) => row.kind ?? ''), note }
 }
@@ -91,7 +97,9 @@ export async function profitAndLossDoc(organizationId: string, query: DocumentQu
     { cells: ['Result after partners', signed(r.afterPartners)], kind: 't' },
     { cells: ['Not profit: money put in by the partners', signed(r.putIn)], kind: 's' },
   ]
-  return { name: 'profit-and-loss', title: 'Profit and loss', subtitle: period(range), sections: [table(NAME_AND_AMOUNT, rows, 'Contracting fees count when charged (automatically on every site cost). Amounts in brackets are costs.')] }
+  // since when a fee is charged on every site cost by itself: the first day one was
+  const firstFee = await reportsRepository.selectFirstFeeDay(organizationId)
+  return { name: 'profit-and-loss', title: 'Profit and loss', subtitle: period(range), sections: [table(NAME_AND_AMOUNT, rows, `Contracting fees count when charged (${firstFee ? `from ${dayName(firstFee)} ` : ''}automatically on every site cost). Amounts in brackets are costs.`)] }
 }
 
 // ---- balance sheet ----
@@ -104,6 +112,8 @@ export async function balanceSheetDoc(organizationId: string, query: DocumentQue
   const ofKind = (kind: string) => accounts.filter((account) => account.kind === kind)
   // the money accounts in the order they were added
   const money = ofKind('money').sort((x, y) => Number(x.id) - Number(y.id))
+  // whose client money a company account still holds, when the projects' own accounts say
+  const kept = await reportsRepository.selectKeptElsewhere(organizationId)
   const own = money.filter((account) => account.project_id === null)
   const held = money.filter((account) => account.project_id !== null && balance(account) !== 0)
   const ownTotal = sumOf(own.map(balance))
@@ -133,7 +143,7 @@ export async function balanceSheetDoc(organizationId: string, query: DocumentQue
     heading('Liabilities', 2),
     { cells: ['Client money held for projects', dollars(clientMoney)] },
     ...(feesInside !== 0 ? [{ cells: [`(project accounts ${dollars(heldTotal)} less Nextudio fees charged, still in them, ${dollars(feesInside)})`, ''], kind: 's' as const }] : []),
-    ...(transit < 0 ? [{ cells: ["Client money still in Nextudio's accounts, and money in transit", dollars(-transit)] }] : []),
+    ...(transit < 0 ? [{ cells: [kept.length > 0 ? `Client money still in ${listOf([...new Set(kept.map((part) => part.in_account_name))])} (${kept.map((part) => part.label).join(', ')}) and bank difference` : "Client money still in Nextudio's accounts, and money in transit", dollars(-transit)] }] : []),
     { cells: ['Total liabilities', dollars(liabilities)], kind: 't' },
     heading('Equity (owners)', 2),
     ...equity.map(([label, amount]): Row => ({ cells: [label, signed(amount)] })),
@@ -213,8 +223,17 @@ export async function cashFlowDoc(organizationId: string, query: DocumentQuery):
     change += net
   }
   rows.push({ cells: ['Net change', signed(change)], kind: 't' }, { cells: ['Nextudio money at the end', signed(start + change)], kind: 't' })
-  const keeps = own.filter((account) => account.clients_money_kept !== null && account.clients_money_kept !== 0).map((account) => account.name)
-  const note = `Nextudio's ${own.length} accounts (${own.map((account) => account.name).join(', ')}).${keeps.length > 0 ? ` ${keeps.join(' and ')} includes the client money still in the bank.` : ''} Brackets = money out.`
+  // the accounts as the admin names them in this note, when Books has those words; and whose money a company
+  // account still holds, when the projects' own accounts say
+  const named = (await reportsRepository.selectScreenNote(organizationId, 'cash flow accounts')) ?? own.map((account) => account.name).join(', ')
+  const kept = await reportsRepository.selectKeptElsewhere(organizationId)
+  const keeps = own
+    .filter((account) => account.clients_money_kept !== null && account.clients_money_kept !== 0)
+    .map((account) => {
+      const whose = kept.filter((part) => part.in_account_id === account.id).map((part) => part.label)
+      return `${account.name} includes the ${whose.length > 0 ? `${listOf(whose)} money` : 'client money'} still in the bank.`
+    })
+  const note = `Nextudio's ${own.length} accounts (${named}).${keeps.length > 0 ? ` ${keeps.join(' ')}` : ''} Brackets = money out.`
   return { name: 'cash-flow', title: 'Cash flow', subtitle: period(range), sections: [table(NAME_AND_AMOUNT, rows, note)] }
 }
 
@@ -232,7 +251,15 @@ export async function accountBalancesDoc(organizationId: string, query: Document
   const own = accounts.filter((account) => account.project_id === null)
   const rows = [...part('Nextudio accounts', 'Total Nextudio', own), ...part('Project accounts (client money)', 'Total project accounts', accounts.filter((account) => account.project_id !== null && account.amounts.some((amount) => amount !== 0)))]
   // what an account says about the clients' money it keeps is the note typed on that account
-  const note = own.filter((account) => account.clients_money_kept !== null && account.note).map((account) => `${account.name}: ${account.note}`).join(' ')
+  // (or, when the projects' own accounts say whose money it is, built from them)
+  const kept = await reportsRepository.selectKeptElsewhere(organizationId)
+  const note = own
+    .filter((account) => account.clients_money_kept !== null && (account.note || kept.some((part) => part.in_account_id === account.account_id)))
+    .map((account) => {
+      const whose = kept.filter((part) => part.in_account_id === account.account_id).map((part) => `${part.label} ${dollars(part.cents).replace(/\.00$/, '')}`)
+      return whose.length > 0 ? `${account.name} is the full bank balance, including ${listOf(whose)} kept in the bank.` : `${account.name}: ${account.note}`
+    })
+    .join(' ')
   return { name: 'account-balances', title: 'Account balances', subtitle: period(range), sections: [table(columns, rows, note)] }
 }
 

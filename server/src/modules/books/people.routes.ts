@@ -6,6 +6,7 @@ import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
 import { customerDetailsBody, dashboardQuery, documentParams, documentQuery, idParams, partnerBody, payProviderBody, supplierDetailsBody, suppliersQuery } from './books.schemas'
 import { createPartner, listPartners, updatePartner } from './partners.service'
+import { selectProjectsWithPeople } from './reports.repository'
 import { customers, dashboard, type DashboardQuery, payProvider, saveCustomerDetails, saveSupplierDetails } from './people.service'
 import { type DocumentName, type DocumentQuery, reportDocument, reportPdf } from './reportdocs.service'
 
@@ -26,6 +27,15 @@ export function registerBooksPeopleRoutes(app: Express) {
       res.send(pdf)
     } catch (err) {
       sendBooksError(res, err, 'Failed to make the report')
+    }
+  })
+
+  // The projects that have a line with someone on it: what the "Project" pickers of the people screens list
+  app.get('/api/books/projects-with-people', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await selectProjectsWithPeople(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the projects')
     }
   })
 

@@ -103,7 +103,7 @@ export async function selectEntryLineOnAccount(tx: Prisma.TransactionClient, ent
 export async function selectOverlappingStatement(db: Db, organizationId: string, accountId: string, from: string, to: string) {
   return db.books_statements.findFirst({
     where: { organization_id: BigInt(organizationId), account_id: BigInt(accountId), period_from: { lte: dateInput(to) }, period_to: { gte: dateInput(from) } },
-    select: { file_name: true, period_from: true, period_to: true },
+    select: { id: true, file_name: true, period_from: true, period_to: true },
   })
 }
 

@@ -1,30 +1,26 @@
 import { useEffect, useState } from 'react'
 import Spinner from '../../../shared/components/Spinner'
-import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
-import { fetchSigners } from '../../signatures-and-stamps/document-signers-api'
-import type { DocumentSigner } from '../../signatures-and-stamps/document-signers-api'
-import { booksGet, booksPut } from '../api'
+import { booksGet, booksPost, booksPut } from '../api'
 import styles from '../Books.module.css'
-import type { CompanyDetails, FeeSettings } from '../types'
+import type { CompanyDetails } from '../types'
 
 const EMPTY: Record<keyof CompanyDetails, string> = { name: '', address: '', phone: '', mobile: '', website: '', vat_number: '', footer: '', bank_details: '' }
 
-// The company's details as printed on every document, and the company's signature that is put on every receipt.
+// The company's details as printed on every document. (Nextudio's signature on receipts is saved on the Receipts
+// screen, where it is signed or uploaded.)
 // Typed once here; nothing of it is built into the app.
 function CompanyDetailsCard() {
-  const settings = useLoadData(() => booksGet<FeeSettings>('/settings'), [], 'Could not load the settings.')
-  const [signers, setSigners] = useState<DocumentSigner[]>([])
   const [form, setForm] = useState(EMPTY)
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  // the VAT rate of invoices and estimates: fixed in the code, only shown here
+  const [vatRate, setVatRate] = useState<number | null>(null)
 
-  useEffect(() => {
-    fetchSigners().then((rows) => setSigners(rows.filter((row) => row.is_active && row.data_uri)), () => setSigners([]))
-  }, [])
-  const show = (details: CompanyDetails) => {
+  const show = (details: CompanyDetails & { vat_rate?: number }) => {
+    if (typeof details.vat_rate === 'number') setVatRate(details.vat_rate)
     setForm(Object.fromEntries(Object.keys(EMPTY).map((name) => [name, details[name as keyof CompanyDetails] ?? ''])) as typeof EMPTY)
     setLoaded(true)
   }
@@ -41,7 +37,7 @@ function CompanyDetailsCard() {
     setBusy(true)
     try {
       show(await booksPut<CompanyDetails>('/company', form, 'Could not save the company details.'))
-      setMessage('Saved. New documents and PDFs use these details.')
+      setMessage('Saved. New documents use these details.')
     } catch (err) {
       setError(getErrorMessage(err, 'Could not save the company details.'))
     } finally {
@@ -49,14 +45,17 @@ function CompanyDetailsCard() {
     }
   }
 
-  async function saveSigner(signerId: string) {
-    if (!settings.data) return
+  // the details as they were first filled in
+  async function restore() {
     setError('')
+    setMessage('')
+    setBusy(true)
     try {
-      settings.setData(await booksPut<FeeSettings>('/settings', { ...settings.data, default_signer_id: signerId || null }, 'Could not save the company signature.'))
-      setMessage(signerId ? 'Company signature saved.' : 'Company signature removed.')
+      show(await booksPost<CompanyDetails>('/company/restore', {}, 'Could not put the original details back.'))
     } catch (err) {
-      setError(getErrorMessage(err, 'Could not save the company signature.'))
+      setError(getErrorMessage(err, 'Could not put the original details back.'))
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -77,23 +76,16 @@ function CompanyDetailsCard() {
             <label>VAT number (shown when an invoice has VAT)<input maxLength={60} {...field('vat_number')} /></label>
             <label>Footer<input maxLength={600} {...field('footer')} /></label>
             <label>Bank details (Notes / Terms on new invoices)<textarea rows={7} maxLength={1000} {...field('bank_details')} /></label>
-            {settings.data && (
-              <label>
-                Nextudio's signature on receipts
-                <select value={settings.data.default_signer_id ?? ''} onChange={(e) => saveSigner(e.target.value)}>
-                  <option value="">None: sign each one</option>
-                  {signers.map((signer) => <option key={signer.id} value={signer.id}>{signer.display_name}</option>)}
-                </select>
-              </label>
-            )}
           </div>
         </div>
         <div className={styles.actions}>
           <button type="submit" className="btn-primary" disabled={busy || !loaded}>{busy && <Spinner />} Save company details</button>
+          <button type="button" className="btn-ghost" disabled={busy || !loaded} onClick={restore}>Back to the original details</button>
           {message && <span className={styles.msg}>{message}</span>}
           {error && <span className={styles.msg + ' ' + styles.msgError}>{error}</span>}
         </div>
       </form>
+      {vatRate !== null && <p className="stat-note">The VAT rate ({vatRate}%) is fixed here on purpose: changing it would change the totals of invoices already issued. Your developer should store the rate on each invoice in Control.</p>}
     </div>
   )
 }

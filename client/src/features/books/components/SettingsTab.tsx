@@ -12,14 +12,16 @@ type MoneyAccounts = { imported_last_day: string | null; accounts: { account_id:
 // what each kind of money in and money out posts to.
 function SettingsTab({ data }: { data: BooksData }) {
   const today = localDateString()
-  const list = useLoadData(() => booksGet<MoneyAccounts>(`/reports/money-accounts${query({ from: `${today.slice(0, 4)}-01-01`, to: today })}`, 'Could not load the accounts.'), [today], 'Could not load the accounts.')
+  const list = useLoadData(() => booksGet<MoneyAccounts>(`/reports/money-accounts${query({ from: `${data.year}-01-01`, to: today })}`, 'Could not load the accounts.'), [today], 'Could not load the accounts.')
   // the closing of the books that were imported, under their year; without such books, what each account holds today
   const importedYear = list.data?.imported_last_day?.slice(0, 4) ?? null
   const clientMoney = data.accounts.find((account) => account.kind === 'project')
   const postsTo = (category: Category) => (category.to_project_account ? `${clientMoney ? clientMoney.code.slice(0, 4) + ' ' : ''}client money held` : (category.account_code ?? ''))
   // in the order they were added
-  const projects = data.projects.slice().sort((x, y) => Number(x.id) - Number(y.id))
-  const categories = (direction: Category['direction']) => data.categories.filter((category) => category.direction === direction && category.is_active)
+  const projects = data.projects
+  // a money-out category that posts to the client money held is the one the imported history's site costs carry:
+  // it is not one to pick, and is not listed
+  const categories = (direction: Category['direction']) => data.categories.filter((category) => category.direction === direction && category.is_active && !(direction === 'out' && category.to_project_account))
 
   return (
     <>
@@ -70,7 +72,7 @@ function SettingsTab({ data }: { data: BooksData }) {
       </div>
       <div className="card">
         <h2>Where entries are saved</h2>
-        <p>In the shared database of Control: everyone who opens Books sees the same entries.</p>
+        <p>In the shared database of this page: everyone who opens it sees the same entries.</p>
       </div>
     </>
   )

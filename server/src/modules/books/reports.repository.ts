@@ -133,6 +133,107 @@ export async function selectClientsMoneyKept(organizationId: string) {
   return rows.length === 0 ? null : rows.reduce((sum, row) => sum + cents(row.clients_money_kept ?? 0), 0)
 }
 
+// Client money of a project that is not in the project's own account but still in one of the company's accounts, as
+// the project's account states it. label: the short name the books use for the project in a sentence.
+export async function selectKeptElsewhere(organizationId: string) {
+  const org = BigInt(organizationId)
+  const rows = await prisma.books_accounts.findMany({
+    where: { organization_id: org, kind: 'money', project_id: { not: null }, kept_elsewhere: { not: null } },
+    select: { id: true, name: true, project_id: true, kept_elsewhere: true, kept_label: true, kept_in_account_id: true },
+    orderBy: { id: 'asc' },
+  })
+  const holders = new Map((await prisma.books_accounts.findMany({ where: { organization_id: org, id: { in: rows.map((row) => row.kept_in_account_id!) } }, select: { id: true, name: true } })).map((row) => [row.id.toString(), row.name]))
+  return rows.map((row) => ({
+    account_id: row.id.toString(),
+    project_id: row.project_id!.toString(),
+    name: row.name,
+    label: row.kept_label ?? row.name,
+    cents: cents(row.kept_elsewhere ?? 0),
+    in_account_id: row.kept_in_account_id!.toString(),
+    in_account_name: holders.get(row.kept_in_account_id!.toString()) ?? '',
+  }))
+}
+
+// Every account that has a line, with the name its latest line gives it. A money in or money out line typed into
+// the imported books after their year names the account on its other side itself (without what it says in brackets
+// at its end); any other line leaves the account its own name. By code.
+export async function selectLedgerAccounts(organizationId: string) {
+  const rows = await prisma.$queryRaw<{ id: bigint; code: string; name: string; kind: string; entry_kind: string; source_part: string | null; source_label: string | null; category: string | null }[]>`
+    SELECT DISTINCT ON (a.id) a.id, a.code, a.name, a.kind, e.kind AS entry_kind, e.source_part, e.source_label, c.name AS category
+    FROM books_entry_lines l
+    JOIN books_accounts a ON a.id = l.account_id
+    JOIN books_entries e ON e.id = l.entry_id
+    LEFT JOIN books_categories c ON c.id = e.category_id
+    WHERE l.organization_id = ${BigInt(organizationId)}
+    ORDER BY a.id, e.entry_date DESC, e.id DESC, l.id DESC`
+  return rows
+    .map((row) => {
+      const typed = row.source_part === 'typed' && (row.entry_kind === 'money_in' || row.entry_kind === 'money_out') && row.kind !== 'money'
+      const given = typed ? (row.source_label ?? row.category)?.replace(/\s*\(.*\)$/, '') : null
+      return { id: row.id.toString(), code: row.code, name: given || row.name }
+    })
+    .sort((x, y) => (x.code < y.code ? -1 : x.code > y.code ? 1 : 0))
+}
+
+// The accounts that keep the statement sheet of the imported books (their ids)
+export async function selectAccountsWithSheet(organizationId: string) {
+  const rows = await prisma.books_account_sheets.findMany({ where: { organization_id: BigInt(organizationId) }, select: { account_id: true } })
+  return new Set(rows.map((row) => row.account_id.toString()))
+}
+
+// The statement sheet of one account, as the imported books had it: rows of cells (null: none is kept)
+export async function selectAccountSheet(organizationId: string, accountId: string) {
+  const row = await prisma.books_account_sheets.findUnique({ where: { organization_id_account_id: { organization_id: BigInt(organizationId), account_id: BigInt(accountId) } }, select: { rows: true } })
+  return row ? (row.rows as (string | number | null)[][]) : null
+}
+
+// One of the admin's own notes that the screens show inside their sentences (null: none)
+export async function selectScreenNote(organizationId: string, key: string) {
+  return (await prisma.books_screen_notes.findUnique({ where: { organization_id_key: { organization_id: BigInt(organizationId), key } }, select: { text: true } }))?.text ?? null
+}
+
+// The first day a fee was charged on a site cost (null: never)
+export async function selectFirstFeeDay(organizationId: string) {
+  const first = await prisma.books_entries.aggregate({ where: { organization_id: BigInt(organizationId), fee_amount: { not: null }, reversal_of_id: null, reversed_at: null }, _min: { entry_date: true } })
+  return first._min.entry_date === null ? null : dateOnly(first._min.entry_date)
+}
+
+// The projects' own accounts that paid the company otherwise than as a fee in the dates: a transfer out of the
+// account that is not a fee (the imported books name such a line "Transfer out: ...", and say so when it is a fee).
+// The accounts' ids.
+export async function selectProjectAccountsThatPaid(organizationId: string, range: Range) {
+  const rows = await prisma.$queryRaw<{ id: bigint }[]>`
+    SELECT DISTINCT a.id
+    FROM books_entry_lines l
+    JOIN books_accounts a ON a.id = l.account_id
+    JOIN books_entries e ON e.id = l.entry_id
+    WHERE l.organization_id = ${BigInt(organizationId)} AND a.kind = 'money' AND a.project_id IS NOT NULL AND l.credit > 0
+      AND e.reversal_of_id IS NULL AND e.reversed_at IS NULL
+      AND ((e.source_counted = 'moved' AND e.source_label ILIKE 'Transfer out%' AND e.source_label NOT ILIKE '%fee%') OR (e.source_counted IS NULL AND e.kind = 'transfer'))
+      ${range.from ? Prisma.sql`AND e.entry_date >= ${dateInput(range.from)}` : Prisma.empty}
+      ${range.to ? Prisma.sql`AND e.entry_date <= ${dateInput(range.to)}` : Prisma.empty}
+    ORDER BY a.id`
+  return rows.map((row) => row.id.toString())
+}
+
+// The projects that have a line with someone on it (a client, a supplier, an employee or a typed name): the
+// "Project" pickers of the people screens list these, as the imported books do. The projects' ids.
+export async function selectProjectsWithPeople(organizationId: string) {
+  const rows = await prisma.books_entries.findMany({
+    where: {
+      organization_id: BigInt(organizationId),
+      is_mirror: false,
+      reversal_of_id: null,
+      reversed_at: null,
+      project_id: { not: null },
+      OR: [{ client_id: { not: null } }, { supplier_id: { not: null } }, { employee_id: { not: null } }, { partner_id: { not: null } }, { counterparty_name: { not: null } }],
+    },
+    distinct: ['project_id'],
+    select: { project_id: true },
+  })
+  return rows.map((row) => row.project_id!.toString())
+}
+
 // The small corrections of a month's money in and money out that the imported books state, per month (YYYY-MM)
 export async function selectMonthCorrections(organizationId: string) {
   const rows = await prisma.books_month_corrections.findMany({ where: { organization_id: BigInt(organizationId) }, select: { month: true, money_in: true, money_out: true } })
@@ -160,7 +261,7 @@ export async function selectAccountLines(organizationId: string, accountId: stri
     include: {
       entry: {
         select: {
-          id: true, entry_date: true, kind: true, description: true, external_ref: true, counterparty_name: true, reversal_of_id: true, reversed_at: true, source_label: true, source_part: true, fee_amount: true,
+          id: true, entry_date: true, kind: true, description: true, external_ref: true, counterparty_name: true, reversal_of_id: true, reversed_at: true, source_label: true, source_part: true, import_source: true, fee_amount: true,
           project_id: true, client_id: true, supplier_id: true, employee_id: true,
           category: { select: { name: true } }, voucher: { select: { voucher_number: true } }, children: { select: { fee_amount: true, reversed_at: true, reversal_of_id: true } },
         },
@@ -199,6 +300,8 @@ export async function selectAccountLines(organizationId: string, accountId: stri
     source_part: row.entry.source_part,
     // the name the imported books gave the line (empty for a line made here)
     source_label: row.entry.source_label,
+    // the type an imported line had in the books it came from (its label above is the name the dashboard counts it under)
+    source_type: row.entry.source_part !== null ? (row.entry.import_source?.match(/^[^:]*: (.+)$/s)?.[1] ?? null) : null,
     project_id: row.entry.project_id === null ? null : row.entry.project_id.toString(),
     party: nameOf(names.clients, row.entry.client_id) ?? nameOf(names.suppliers, row.entry.supplier_id) ?? nameOf(names.employees, row.entry.employee_id) ?? row.entry.counterparty_name,
     // how the line is named: its category, or the name the imported books gave it

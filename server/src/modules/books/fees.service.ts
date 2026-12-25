@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { Prisma } from '../../generated/prisma/client'
 import { lockForNumberingTx, prisma, retryOnUniqueViolation } from '../../db'
 import { HttpError } from '../../shared'
 import * as accountsRepository from './accounts.repository'
@@ -21,6 +22,11 @@ export async function loadCompanyDetails(organizationId: string) {
 
 export async function saveCompanyDetails(organizationId: string, input: z.infer<typeof companyDetailsBody>) {
   await feesRepository.upsertCompanyDetails(organizationId, input)
+  return feesRepository.selectCompanyDetails(organizationId)
+}
+
+export async function restoreCompanyDetails(organizationId: string) {
+  if (!(await feesRepository.restoreCompanyDetails(organizationId))) throw new HttpError(400, 'There are no original details to go back to yet.')
   return feesRepository.selectCompanyDetails(organizationId)
 }
 
@@ -82,8 +88,15 @@ export async function saveProjectFeeSettings(organizationId: string, projectId: 
   return projectFees(organizationId, projectId)
 }
 
+// What the Invoices screen adds when it makes a fee invoice official: the number comes from the invoices' own
+// series, and the fee invoice gets its invoice in the list of invoices (see papers.service)
+export type OfficialFeeInvoice = {
+  number: (tx: Prisma.TransactionClient) => Promise<string>
+  saved: (tx: Prisma.TransactionClient, feeInvoice: { id: bigint; number: string; total: number; discount: number }) => Promise<void>
+}
+
 // "Make it official": the charges in the preview are frozen under a number, less the discount
-export async function makeFeeInvoice(organizationId: string, projectId: string, input: z.infer<typeof feeInvoiceBody>, userId: string) {
+export async function makeFeeInvoice(organizationId: string, projectId: string, input: z.infer<typeof feeInvoiceBody>, userId: string, official: OfficialFeeInvoice | null = null) {
   await projectOrThrow(organizationId, projectId)
   const id = await retryOnUniqueViolation(() =>
     prisma.$transaction(async (tx) => {
@@ -111,7 +124,7 @@ export async function makeFeeInvoice(organizationId: string, projectId: string, 
         )
       }
 
-      const number = `${FEE_INVOICE_PREFIX}-${String((await feesRepository.selectLastFeeInvoiceNumber(tx, organizationId, FEE_INVOICE_PREFIX)) + 1).padStart(4, '0')}`
+      const number = official ? await official.number(tx) : `${FEE_INVOICE_PREFIX}-${String((await feesRepository.selectLastFeeInvoiceNumber(tx, organizationId, FEE_INVOICE_PREFIX)) + 1).padStart(4, '0')}`
       const org = BigInt(organizationId)
       const invoice = await tx.books_fee_invoices.create({
         data: {
@@ -129,6 +142,7 @@ export async function makeFeeInvoice(organizationId: string, projectId: string, 
         },
         select: { id: true },
       })
+      if (official) await official.saved(tx, { id: invoice.id, number, total: (charged - discount) / 100, discount: discount / 100 })
       return invoice.id.toString()
     }),
     3

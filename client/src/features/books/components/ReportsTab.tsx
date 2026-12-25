@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { localDateString } from '../../../shared/lib/timeUtils'
+import { booksGet } from '../api'
 import styles from '../Books.module.css'
 import { PdfButton, ReportPaper } from './DocumentView'
 import type { BooksData } from '../types'
@@ -19,16 +21,20 @@ const AS_AT: Report[] = ['trial-balance', 'balance-sheet']
 // The reports. Each one is a sheet of paper built by the server from the lines of the books, and its PDF is made
 // from the very same rows. An empty "To" means today.
 function ReportsTab({ data }: { data: BooksData }) {
-  const today = localDateString()
-  const year = today.slice(0, 4)
+  // the year the screens show: its last day stands for today once that year is over
+  const year = data.year
+  const today = year === localDateString().slice(0, 4) ? localDateString() : `${year}-12-31`
   const [report, setReport] = useState<Report>('trial-balance')
   const [from, setFrom] = useState(`${year}-01-01`)
   const [to, setTo] = useState('')
   // the general ledger opens on the first money account of the company; "All accounts" is the empty choice
   const [accountId, setAccountId] = useState<string | null>(null)
-  const accounts = data.accounts.slice().sort((x, y) => x.code.localeCompare(y.code))
+  // the accounts that have a line, as the ledger names them
+  const ledger = useLoadData(() => booksGet<{ id: string; code: string; name: string }[]>('/reports/ledger-accounts', 'Could not load the accounts.'), [], 'Could not load the accounts.')
+  const accounts = ledger.data ?? []
   const firstMoney = data.accounts.filter((account) => account.kind === 'money' && account.project_id === null).sort((x, y) => Number(x.id) - Number(y.id))[0]
-  const chosenAccount = accountId ?? firstMoney?.id ?? ''
+  // (an account without a line is not in the list: the ledger then opens on all accounts)
+  const chosenAccount = accountId ?? (firstMoney && (!ledger.data || accounts.some((account) => account.id === firstMoney.id)) ? firstMoney.id : '')
   const asAt = AS_AT.includes(report)
   const label = REPORTS.find((item) => item.key === report)?.label ?? ''
   const params = asAt ? { as_of: to || today } : { from: from || `${year}-01-01`, to: to || today, account_id: report === 'general-ledger' ? chosenAccount || null : null }

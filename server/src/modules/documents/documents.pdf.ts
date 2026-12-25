@@ -77,6 +77,31 @@ export async function renderHtmlPdf(html: string): Promise<Buffer> {
   }
 }
 
+// A one-page paper that lays out the whole A4 sheet itself (a Books receipt): printed edge to edge
+export async function renderHtmlPagePdf(html: string): Promise<Buffer> {
+  const browser = await getBrowser()
+  const page = await browser.newPage()
+  try {
+    await page.setContent(html, { waitUntil: 'load' })
+    return await page.pdf({ format: 'A4', printBackground: true, margin: { top: '0', bottom: '0', left: '0', right: '0' } })
+  } finally {
+    await page.close()
+  }
+}
+
+// The same paper as a picture (JPEG), one A4 sheet 1470 pixels wide, to send in a chat
+export async function renderHtmlPageJpeg(html: string): Promise<Buffer> {
+  const browser = await getBrowser()
+  // 210mm x 297mm at 96 dots an inch is 794 x 1123; drawn 1.85 times as sharp
+  const page = await browser.newPage({ viewport: { width: 794, height: 1123 }, deviceScaleFactor: 1.85 })
+  try {
+    await page.setContent(html, { waitUntil: 'load' })
+    return await page.screenshot({ type: 'jpeg', quality: 92, clip: { x: 0, y: 0, width: 794, height: 1123 } })
+  } finally {
+    await page.close()
+  }
+}
+
 // Used by `npm run check` on a new host: really launches the browser and prints a small test PDF
 export async function checkPdfEngine(): Promise<{ ok: boolean; browser?: string; bytes?: number; ms?: number; error?: string }> {
   const started = Date.now()

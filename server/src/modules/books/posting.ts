@@ -141,7 +141,9 @@ export async function postEntry(
 
 // A mistake is never edited away: a reversing entry with every line swapped cancels it, on the same date (so that
 // period's reports are right again), and the original is marked reversed. Its voucher, if any, is cancelled with it.
-export async function reverseEntry(tx: Prisma.TransactionClient, organizationId: string, entryId: string, userId: string, reason: string): Promise<string> {
+// keepVouchers: the line is being replaced by its corrected version, so its signed papers are not cancelled (the
+// caller moves them to the new line in the same transaction; a paper never stays on a reversed line).
+export async function reverseEntry(tx: Prisma.TransactionClient, organizationId: string, entryId: string, userId: string, reason: string, { keepVouchers = false }: { keepVouchers?: boolean } = {}): Promise<string> {
   const org = BigInt(organizationId)
   const locked = await tx.$queryRaw<{ id: bigint }[]>`SELECT id FROM books_entries WHERE id = ${BigInt(entryId)} AND organization_id = ${org} FOR UPDATE`
   if (locked.length === 0) throw new HttpError(404, 'Entry not found')
@@ -154,6 +156,10 @@ export async function reverseEntry(tx: Prisma.TransactionClient, organizationId:
   const onFeeInvoice = await tx.books_fee_invoice_entries.findUnique({ where: { entry_id: original.id }, select: { fee_invoice: { select: { invoice_number: true } } } })
   if (onFeeInvoice) throw new HttpError(400, `This site cost is on fee invoice ${onFeeInvoice.fee_invoice.invoice_number}. Cancel that fee invoice first`)
   await assertDateOpen(tx, organizationId, dateOnly(original.entry_date))
+  // a move between accounts that came with the imported closed books is part of them: it is never undone here
+  if (original.source_part === 'history' && ['transfer', 'fee_move', 'fee_from_site'].includes(original.kind)) {
+    throw new HttpError(409, 'This transfer comes from the locked books, so it cannot be changed or reversed')
+  }
 
   await tx.$executeRaw`UPDATE books_entries SET reversed_at = now(), reversed_by = ${BigInt(userId)}, reverse_reason = ${reason} WHERE id = ${original.id}`
   const reversal = await tx.books_entries.create({
@@ -198,6 +204,12 @@ export async function reverseEntry(tx: Prisma.TransactionClient, organizationId:
     where: { organization_id: org, matched_line_id: { in: original.lines.map((line) => line.id) } },
     data: { status: 'unmatched', matched_line_id: null },
   })
+  // the fee charged on a site cost as an entry of its own (the lines an import brought in) goes with its site cost
+  if (original.kind === 'money_out') {
+    const fees = await tx.books_entries.findMany({ where: { organization_id: org, parent_entry_id: original.id, kind: 'fee_adjust', reversal_of_id: null, reversed_at: null }, select: { id: true } })
+    for (const fee of fees) await reverseEntry(tx, organizationId, fee.id.toString(), userId, reason)
+  }
+  if (keepVouchers) return reversal.id.toString()
   if (original.voucher && original.voucher.cancelled_at === null) {
     await tx.$executeRaw`UPDATE books_vouchers SET cancelled_at = now(), cancelled_by = ${BigInt(userId)}, cancel_reason = ${reason} WHERE id = ${original.voucher.id}`
   }

@@ -34,6 +34,17 @@ export async function openMonths(organizationId: string, moneyOfYear: (year: num
   return months.filter((month) => !locked.has(month)).map((month) => ({ month, lines: counts.get(month) ?? 0, money_in: money.get(month)?.in ?? '0.00', money_out: money.get(month)?.out ?? '0.00' }))
 }
 
+// What every screen needs to know about the calendar of the books, read fast: the locked history, the months locked
+// on their own, and the last day of the imported, closed books (null: none imported).
+export async function calendar(organizationId: string) {
+  const org = BigInt(organizationId)
+  const company = await prisma.organizations.findUniqueOrThrow({ where: { id: org }, select: { books_locked_through: true } })
+  const months = await prisma.books_month_locks.findMany({ where: { organization_id: org, unlocked_at: null }, select: { month: true } })
+  const history = await prisma.books_entries.aggregate({ where: { organization_id: org, source_part: 'history' }, _max: { entry_date: true } })
+  const day = (date: Date | null) => (date === null ? null : date.toISOString().slice(0, 10))
+  return { locked_through: day(company.books_locked_through), months: [...new Set(months.map((row) => day(row.month)!.slice(0, 7)))].sort(), history_end: day(history._max.entry_date) }
+}
+
 export async function lockMonth(organizationId: string, month: string, userId: string, confirmUnmatched: boolean) {
   const monthStart = monthStartOf(month)
   await prisma.$transaction(async (tx) => {

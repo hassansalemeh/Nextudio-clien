@@ -588,7 +588,8 @@
   border-color: var(--books-line);
 }
 
-:global(body):has(.space) :global(.btn-ghost)[aria-pressed='true'] {
+/* (a pair of buttons the admin's books draw alike whichever is on says so with data-plain) */
+:global(body):has(.space) :global(.btn-ghost)[aria-pressed='true']:not([data-plain]) {
   background: var(--books-ink);
   border-color: var(--books-ink);
   color: var(--books-on-ink);
@@ -1416,4 +1417,118 @@
 
 :global(body):has(.space) :global(.data-table).roomy :is(th, td):first-child {
   width: 46%;
+}
+
+/* -- a statement of account of a supplier, an employee or a monthly service provider: the receipt's paper, with
+   its lines in a grid of six columns that keeps each line on one row (only the description wraps) -- */
+.paper.party {
+  margin-top: 14px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0;
+  line-height: 1.35;
+}
+
+.paper.party .paperHead {
+  padding: 22px 20px 14px;
+  border-bottom: 0;
+  font-size: 12px;
+}
+
+.paper.party .paperHead img {
+  width: 170px;
+  margin-top: 8px;
+}
+
+:global(body):has(.space) .paper.party .paperHead h3 {
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.paper.party .paperParty {
+  padding: 14px 20px;
+  border-top: 1px solid #dddddd;
+  font-size: 12px;
+}
+
+.paper.party .paperFoot {
+  margin: 0;
+  padding: 14px 20px 18px;
+  color: #888888;
+  font-size: 12px;
+}
+
+.paper.party .partyLines {
+  display: grid;
+  grid-template-columns: max-content minmax(220px, 1fr) repeat(4, max-content);
+  font-size: 12px;
+}
+
+.paper.party .partyLines > div {
+  display: contents;
+}
+
+.paper.party .partyLines > div > * {
+  padding: 7px 12px;
+  border-bottom: 2px solid #e6e6e6;
+  white-space: nowrap;
+}
+
+.paper.party .partyLines > div > :nth-child(2) {
+  white-space: normal;
+}
+
+.paper.party .partyLines > div > b {
+  border-bottom: 0;
+  background: #000000;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.paper.party .partyLines .partyAll {
+  grid-column: 1 / -1;
+}
+
+.paper.party .partyNum {
+  text-align: right;
+}
+
+.paper.party .partyMuted {
+  color: #888888;
+}
+
+.paper.party .partyTotal {
+  padding: 3px 6px;
+  background: #f0f0f0;
+}
+
+/* ---- Receipts screen (helper B): the signature pads as the demo draws them, their buttons, the saved receipt's buttons ---- */
+.pad {
+  width: 100%;
+  max-width: 700px;
+  height: auto;
+  aspect-ratio: 700 / 220;
+  border: 1px dashed #999;
+  border-radius: 8px;
+}
+
+.sigButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.fileButton {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
 }

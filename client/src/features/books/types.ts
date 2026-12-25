@@ -52,6 +52,8 @@ export type Entry = {
   fee_amount: string | null
   // the fee charged on this site cost, also when an import brought the fee in as a line of its own
   fee_charged?: string | null
+  // the site cost a fee entry was charged on
+  parent_entry_id?: string | null
   // the corrected version of a line that was corrected
   edited: boolean
   correction_id: string | null
@@ -89,6 +91,11 @@ export type Voucher = {
   entry_id: string
   // false: made for lines already in the books, so cancelling it leaves the money where it is
   recorded_money: boolean
+  // a voucher for a move between accounts (a transfer voucher), and the account the money left or arrived in
+  is_transfer?: boolean
+  money_account_type?: string | null
+  money_account_is_safe?: boolean
+  created_at?: string
   entry_date: string
   amount: string
   party_name: string
@@ -225,7 +232,12 @@ export type EmployeeRow = { id: string; full_name: string; position: string; mon
 export type Locks = { open_months?: { month: string; lines: number; money_in: string; money_out: string }[]; locked_through: string | null; site_accounts_archived: boolean; months: { month: string; locked_at: string }[]; reopened: { month: string; locked_at: string; unlocked_at: string; reason: string | null }[]; log: { id: string; action: 'lock' | 'reopen' | 'start_date'; month: string | null; locked_through: string | null; reason: string | null; at: string; by: string | null }[] }
 
 // What every Books tab is handed: the company's accounts, categories and projects, and a way to load them again
-export type BooksData = { accounts: Account[]; categories: Category[]; projects: Project[]; reload: () => Promise<void> }
+// year: the year the screens show. It is the current year, but a new year only starts on the screens once the last
+// month of the year before is locked. historyEnd: the last day of the imported, closed books (null: none imported).
+export type BooksData = { accounts: Account[]; categories: Category[]; projects: Project[]; year: string; historyEnd: string | null; reload: () => Promise<void> }
+
+// What the receipt form shows before anything is typed
+export type ReceiptFormInfo = { next_receipt_number: string; next_payment_number: string; saved_signature: string | null; reader_enabled: boolean }
 
 export type FeeSettings = { contracting_fee_category_id: string | null; design_fee_category_id: string | null; receipt_voucher_prefix: string; payment_voucher_prefix: string; default_signer_id?: string | null }
 export type CompanyDetails = { name: string | null; address: string | null; phone: string | null; mobile: string | null; website: string | null; vat_number: string | null; footer: string | null; bank_details: string | null }
@@ -283,7 +295,7 @@ export type ReportSection = { heading?: string; columns: { label: string; right?
 export type ReportDocument = { name: string; title: string; subtitle: string; sections: ReportSection[] }
 
 export type PartnerRow = { id: string; code: string | null; name: string; is_active: boolean; opening: string; put_in: string; paid: string; balance: string; lines?: number }
-export type Partners = { partners: PartnerRow[]; totals: { put_in: string; paid: string; balance: string } }
+export type Partners = { partners: PartnerRow[]; totals: { put_in: string; paid: string; balance: string }; shared_note?: string | null }
 
 export type FeeSummary = { payments: string; fees_on_payments: string; payments_and_fees: string; taken_from_site: string; fees_charged: string; collected: string; not_collected: string }
 // One page of a money list. count: every line the filters keep; lines and total: the live ones among them;
@@ -310,11 +322,12 @@ export type Dashboard = {
   month: string
   categories: { label: string; in: string; out: string }[]
   // only for client money (all projects, or one): how the project accounts get to today's money
-  client_money: { opening: string; received: string; paid_out: string; moved_to_company: string; put_back: string; today: string } | null
+  // paid_company: the projects (by the short name the books use) whose account paid Nextudio otherwise than as a fee
+  client_money: { opening: string; received: string; paid_out: string; moved_to_company: string; paid_company?: string[]; put_back: string; today: string } | null
   glance: { income: string; costs: string; result_before_partners: string; paid_to_partners: string; result_after_partners: string; to_collect: string } | null
   // only for the company: opening + money in - money out = the company's own money; with the clients' money that
   // sits in the company's accounts (worked out from the lines) that is what the accounts hold
   // clients_money_stated: the accounts themselves state the clients' money kept in them (imported books do); what
   // the lines add up to is then in clients_money_from_lines, and the difference shows in `other`
-  bridge: { opening_accounts: { account_id: string; code: string; name: string; amount: string }[]; clients_money_stated: boolean; clients_money_from_lines: string; own_opening: string; money_in: string; money_out: string; corrections: string; put_back: string; other: string; own_now: string; clients_money: string; now: string; clients: { project_id: string | null; project_name: string | null; amount: string }[] } | null
+  bridge: { clients_money_parts?: { project_id: string; label: string; amount: string; account_name: string }[]; opening_accounts: { account_id: string; code: string; name: string; amount: string }[]; clients_money_stated: boolean; clients_money_from_lines: string; own_opening: string; money_in: string; money_out: string; corrections: string; put_back: string; other: string; own_now: string; clients_money: string; now: string; clients: { project_id: string | null; project_name: string | null; amount: string }[] } | null
 }

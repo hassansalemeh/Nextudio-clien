@@ -8,14 +8,22 @@ import styles from '../Books.module.css'
 import { PROJECT_TYPE_LABELS } from '../types'
 import type { BooksData, ProjectType } from '../types'
 
-const empty = () => ({ name: '', client: '', phone: '', type: 'design' as ProjectType, agreedFee: '', percent: '', ownAccount: false, code: '' })
+const empty = () => ({ name: '', client: '', phone: '', type: 'design' as ProjectType, agreedFee: '', percent: '', ownAccount: false })
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-// The next free number after the highest code of the project accounts; '' when none of them is a number
+// The code a new project account takes by itself: the next free number after the highest code of the project
+// accounts (of the money accounts, when no project account has a number yet); 'P1', 'P2'... when none is a number
 function nextAccountCode(data: BooksData) {
   const taken = new Set(data.accounts.map((account) => account.code))
-  const numbers = data.accounts.filter((account) => account.kind === 'money' && account.project_id !== null && /^\d+$/.test(account.code)).map((account) => account.code)
-  if (numbers.length === 0) return ''
+  const numeric = (list: BooksData['accounts']) => list.filter((account) => /^\d+$/.test(account.code)).map((account) => account.code)
+  const money = data.accounts.filter((account) => account.kind === 'money')
+  const ofProjects = numeric(money.filter((account) => account.project_id !== null))
+  const numbers = ofProjects.length > 0 ? ofProjects : numeric(money)
+  if (numbers.length === 0) {
+    let count = 1
+    while (taken.has(`P${count}`)) count += 1
+    return `P${count}`
+  }
   const longest = Math.max(...numbers.map((code) => code.length))
   let next = Math.max(...numbers.map(Number)) + 1
   while (taken.has(String(next).padStart(longest, '0'))) next += 1
@@ -30,26 +38,25 @@ function NewProjectCard({ data, onCreated }: { data: BooksData; onCreated?: () =
   const [form, setForm] = useState(empty())
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState({ text: '', error: false })
-  const suggested = nextAccountCode(data)
 
   useEffect(() => {
     fetchClients().then(setClients, () => setClients([]))
   }, [])
 
-  const set = (name: 'name' | 'client' | 'phone' | 'agreedFee' | 'percent' | 'code') => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [name]: e.target.value })
+  const set = (name: 'name' | 'client' | 'phone' | 'agreedFee' | 'percent') => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [name]: e.target.value })
   const fail = (text: string) => setMessage({ text, error: true })
 
   async function save(event: React.FormEvent) {
     event.preventDefault()
     setMessage({ text: '', error: false })
-    if (!form.name.trim()) return fail('Type the name of the project.')
-    if (!form.client.trim()) return fail('Type the client: a new one, or one already listed.')
+    if (!form.name.trim() || !form.client.trim()) return fail('Enter the project and the client.')
+    if (data.projects.some((project) => same(project.name, form.name))) return fail('A project with that name already exists.')
     const percent = form.percent === '' ? 0 : Number(form.percent)
     if (!Number.isFinite(percent) || percent < 0 || percent > 100) return fail('Nextudio % must be between 0 and 100.')
     const agreed = form.agreedFee === '' ? null : Number(form.agreedFee)
     if (agreed !== null && (!Number.isFinite(agreed) || agreed < 0)) return fail('The agreed fee cannot be negative.')
-    const code = (form.code || suggested).trim()
-    if (form.ownAccount && !code) return fail('Type the code of the project account.')
+    // the project account takes the next free account number by itself
+    const code = nextAccountCode(data)
     const known = clients.find((client) => same(client.name, form.client))
     setBusy(true)
     try {
@@ -68,13 +75,13 @@ function NewProjectCard({ data, onCreated }: { data: BooksData; onCreated?: () =
         },
         'Could not create the project.'
       )
-      setMessage({ text: `Project created: ${form.name.trim()}${form.ownAccount ? `, with project account ${code}` : ''}.`, error: false })
+      setMessage({ text: 'Project created and linked everywhere.', error: false })
       setForm(empty())
       await data.reload()
       fetchClients().then(setClients, () => undefined)
       onCreated?.()
     } catch (err) {
-      fail(getErrorMessage(err, 'Could not create the project.'))
+      fail(getErrorMessage(err, 'Could not save: try again'))
     } finally {
       setBusy(false)
     }
@@ -96,8 +103,7 @@ function NewProjectCard({ data, onCreated }: { data: BooksData; onCreated?: () =
         </label>
         <label>Agreed fee (USD)<input type="number" min="0" step="0.01" placeholder="Optional" value={form.agreedFee} onChange={set('agreedFee')} /></label>
         <label>Nextudio % on site works<input type="number" min="0" max="100" step="0.1" placeholder="e.g. 12" value={form.percent} onChange={set('percent')} /></label>
-        <label className={styles.tick}><input type="checkbox" checked={form.ownAccount} onChange={(e) => setForm({ ...form, ownAccount: e.target.checked })} />Open a project account for the client&rsquo;s site money (contracting projects)</label>
-        {form.ownAccount && <label>Project account code<input maxLength={40} placeholder={suggested} value={form.code} onChange={set('code')} /></label>}
+        <label className={styles.tick}><input type="checkbox" checked={form.ownAccount} onChange={(e) => setForm({ ...form, ownAccount: e.target.checked })} />Open a project account for the client&apos;s site money (contracting projects)</label>
         <button type="submit" className="btn-primary" disabled={busy}>{busy && <Spinner />} Create project</button>
         <p className={styles.msg + (message.error ? ' ' + styles.msgError : '')} role="status">{message.text}</p>
       </form>

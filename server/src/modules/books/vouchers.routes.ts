@@ -6,8 +6,8 @@ import { Role } from '../../shared'
 import { MAX_RECEIPT_FILE_BYTES, RECEIPT_UPLOAD_TYPES } from '../site-accounts/site-accounts.files'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
-import { idParams, reverseBody, voucherBody, voucherForEntriesBody, voucherPartyParams, vouchersQuery } from './books.schemas'
-import { attachPhoto, cancelVoucher, createVoucher, createVoucherForEntries, listVouchers, loadPhoto, loadSignature, loadVoucher, readPaper, voucherPdf, voucherShare } from './vouchers.service'
+import { idParams, moveReplaceBody, reverseBody, savedSignatureBody, voucherBody, voucherForEntriesBody, voucherPartyParams, vouchersQuery } from './books.schemas'
+import { attachPhoto, cancelVoucher, createVoucher, createVoucherForEntries, listVouchers, loadPhoto, loadSignature, loadVoucher, readPaper, receiptForm, replaceMove, saveSavedSignature, voucherJpeg, voucherPdf, voucherShare } from './vouchers.service'
 
 // A photo or PDF arrives as the raw request body, not as JSON (the same way Site Accounts takes a receipt file)
 const paperFileBody = express.raw({ type: RECEIPT_UPLOAD_TYPES, limit: MAX_RECEIPT_FILE_BYTES })
@@ -91,6 +91,46 @@ export function registerBooksVoucherRoutes(app: Express) {
       res.send(pdf)
     } catch (err) {
       sendBooksError(res, err, 'Failed to make the PDF')
+    }
+  })
+
+  // The same paper as one picture (to send on WhatsApp or keep)
+  app.get('/api/books/vouchers/:id/jpeg', allow(Role.Admin), booksEnabled, validate({ params: idParams }), async (req, res) => {
+    try {
+      const { jpeg, fileName } = await voucherJpeg(organizationIdOf(req), req.params.id)
+      res.setHeader('Content-Type', 'image/jpeg')
+      res.setHeader('Content-Disposition', `inline; filename="${fileName}"`)
+      res.send(jpeg)
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to make the JPEG')
+    }
+  })
+
+  // What the receipt form shows before anything is typed: the next numbers, Nextudio's saved signature, the reader switch
+  app.get('/api/books/receipt-form', allow(Role.Admin), booksEnabled, async (req, res) => {
+    try {
+      res.json(await receiptForm(organizationIdOf(req)))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the receipt form')
+    }
+  })
+
+  // Nextudio's own signature, saved from the Receipts screen and filled in on every new receipt
+
+  app.put('/api/books/signature', allow(Role.Admin), booksEnabled, validate({ body: savedSignatureBody }), async (req, res) => {
+    try {
+      res.json(await saveSavedSignature(organizationIdOf(req), req.body.image))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to save the signature')
+    }
+  })
+
+  // Editing a transfer made in Books: the old move is reversed and the new one posted, together
+  app.post('/api/books/entries/:id/replace-move', allow(Role.Admin), booksEnabled, validate({ params: idParams, body: moveReplaceBody }), async (req, res) => {
+    try {
+      res.json(await replaceMove(organizationIdOf(req), req.params.id, req.body, req.user!.id))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to save the changes')
     }
   })
 

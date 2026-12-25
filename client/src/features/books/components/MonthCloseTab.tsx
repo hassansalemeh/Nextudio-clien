@@ -9,7 +9,7 @@ import { apiPost } from '../../../shared/api/client'
 import { booksGet, booksPost } from '../api'
 import styles from '../Books.module.css'
 import { dayName, money, monthName } from '../format'
-import type { Correction, Locks } from '../types'
+import type { BooksData, Correction, Locks } from '../types'
 
 const nextMonth = (month: string) => (month.endsWith('-12') ? `${Number(month.slice(0, 4)) + 1}-01` : `${month.slice(0, 5)}${String(Number(month.slice(5, 7)) + 1).padStart(2, '0')}`)
 const shortMonth = (month: string) => `${monthName(month).slice(0, 3)} ${month.slice(0, 4)}`
@@ -17,7 +17,7 @@ const lastDayOf = (month: string) => `${month}-${String(new Date(Number(month.sl
 
 // Month close: once a month's statements are matched, lock it; nothing dated in a locked month can change.
 // Reopening a month needs a written reason, kept in the lock log.
-function MonthCloseTab() {
+function MonthCloseTab({ data }: { data: BooksData }) {
   const toast = useToast()
   const confirm = useConfirm()
   const today = localDateString()
@@ -39,6 +39,8 @@ function MonthCloseTab() {
       }
       if (!response.ok) throw new Error(body?.error || 'Could not lock the month.')
       await locks.reload()
+      // locking the last month of a year moves every screen on to the next year
+      await data.reload()
       toast.success(`${month} is locked.`)
     } catch (err) {
       toast.error(getErrorMessage(err, 'Could not lock the month.'))
@@ -51,6 +53,7 @@ function MonthCloseTab() {
     try {
       await booksPost<Locks>(`/locks/${reopening}/reopen`, { reason }, 'Could not reopen the month.')
       await locks.reload()
+      await data.reload()
       toast.success(`${reopening} is open again.`)
       setReopening('')
       setReason('')
@@ -79,9 +82,10 @@ function MonthCloseTab() {
   const through = locks.data.locked_through
   const isLocked = (month: string) => lockedMonths.has(month) || (through !== null && lastDayOf(month) <= through)
   const thisMonth = today.slice(0, 7)
-  const year = today.slice(0, 4)
-  // the months of this year so far
-  const yearMonths = Array.from({ length: Number(thisMonth.slice(5, 7)) }, (_, index) => `${year}-${String(index + 1).padStart(2, '0')}`)
+  // the year the screens show: a year that still has an open month stays, also after the next one has started
+  const year = data.year
+  // its months so far (all twelve once the year is over)
+  const yearMonths = Array.from({ length: year === thisMonth.slice(0, 4) ? Number(thisMonth.slice(5, 7)) : 12 }, (_, index) => `${year}-${String(index + 1).padStart(2, '0')}`)
   // the first month after the locked history, and from there to three months on (or to this month, if later).
   // Without locked history: from the start of the year, so that the months that are over can be locked.
   const firstOpen = through ? nextMonth(through.slice(0, 7)) : yearMonths[0]
