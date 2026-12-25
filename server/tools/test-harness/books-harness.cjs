@@ -55,8 +55,12 @@ function makeClient(baseUrl) {
   }
 }
 
-// `port` is only for run-books-demo.cjs, which the client's dev server looks for on a fixed port
-async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUILD !== '1', port = 0 } = {}) {
+// `port` is only for run-books-demo.cjs, which the client's dev server looks for on a fixed port.
+// `backupFile` (run-books-live-copy-test.cjs only): a backup file made by `npm run backup`, kept OUTSIDE the
+// repository. The in-memory database then starts as a copy of the database the backup was taken from: the
+// migrations that database had are applied, the backup is restored with the real restore script, and the migrations
+// it did not have yet are applied on top, as `npm run migrate` would.
+async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUILD !== '1', port = 0, backupFile = null } = {}) {
   const log = (...args) => console.log(`[${tag}]`, ...args)
   const results = []
   const record = (name, ok, detail) => {
@@ -133,8 +137,62 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
 
   process.env.DATABASE_URL = 'postgres://pglite-fake-host/pglite' // never actually dialed
   const migrationFiles = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()
-  for (const file of migrationFiles) await db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'))
-  log(`applied ${migrationFiles.length} migrations to the in-memory database`)
+
+  // Runs one of the server's own command-line scripts (dist/scripts) inside this process, on the in-memory database.
+  // Such a script ends by closing its connection pool: that is how its end is seen here.
+  async function runScript(name, argv) {
+    const file = path.join(SERVER_DIR, 'dist', 'scripts', `${name}.js`)
+    const before = { argv: process.argv, end: Pool.prototype.end, exitCode: process.exitCode }
+    process.exitCode = undefined
+    process.argv = [process.argv[0], file, ...argv]
+    const ended = new Promise((resolve) => {
+      Pool.prototype.end = async function () {
+        resolve()
+      }
+    })
+    delete require.cache[require.resolve(file)]
+    require(file)
+    await ended
+    // one more turn: the script sets its exit code before it closes the pool, and prints after
+    await new Promise((resolve) => setImmediate(resolve))
+    const failed = process.exitCode !== undefined && process.exitCode !== 0
+    process.argv = before.argv
+    Pool.prototype.end = before.end
+    process.exitCode = before.exitCode
+    return { ok: !failed }
+  }
+
+  // Every table of the database: how many rows it has, and a fingerprint of them (sessions left out). Two of
+  // these tell whether anything was changed in between, without reading one value out of the database.
+  async function fingerprint() {
+    const tables = (await db.query("select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by table_name")).rows.map((row) => row.table_name)
+    const state = {}
+    for (const table of tables) {
+      if (table === 'auth_sessions') continue
+      const row = (await db.query(`select count(*)::int as rows, md5(coalesce(string_agg(md5(t::text), '' order by md5(t::text)), '')) as print from "${table}" t`)).rows[0]
+      state[table] = { rows: row.rows, print: row.print }
+    }
+    return state
+  }
+  const changedTables = (before, after) => [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((table) => !before[table] || !after[table] || before[table].rows !== after[table].rows || before[table].print !== after[table].print)
+
+  if (backupFile) {
+    if (!path.relative(REPO_ROOT, path.resolve(backupFile)).startsWith('..')) throw new Error(`${backupFile} is inside this repository: a backup holds real data and must stay outside it`)
+    const had = new Set(JSON.parse(fs.readFileSync(backupFile, 'utf8')).meta.migrations ?? [])
+    const unknown = [...had].filter((name) => !migrationFiles.includes(name))
+    if (unknown.length > 0) throw new Error(`The backup names ${unknown.length} migration(s) this repository does not have: ${unknown.join(', ')}`)
+    for (const file of migrationFiles.filter((name) => had.has(name))) await db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'))
+    log(`applied the ${had.size} migrations the backup's database had`)
+    // the migrations seed a few rows of their own (a first company, categories): the backup replaces them
+    const restored = await runScript('restore', [backupFile, '--wipe', '--confirm=YES'])
+    if (!restored.ok) throw new Error('The backup could not be restored into the in-memory database')
+    const later = migrationFiles.filter((name) => !had.has(name))
+    for (const file of later) await db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'))
+    log(`applied the ${later.length} migration(s) that database did not have yet: ${later.join(', ') || 'none'}`)
+  } else {
+    for (const file of migrationFiles) await db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'))
+    log(`applied ${migrationFiles.length} migrations to the in-memory database`)
+  }
 
   const { app } = require(path.join(SERVER_DIR, 'dist', 'app.js'))
   const httpServer = await new Promise((resolve, reject) => {
@@ -281,7 +339,7 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
     return { day: isoDay(d), month: isoDay(d).slice(0, 7) }
   }
 
-  return { db, baseUrl, log, record, finish, makeClient, seedCompany, seedEmployeeLogin, seedProject, seedInvoice, seedChart, checkEveryEntryBalances, today, pastMonth, SERVER_DIR, REPO_ROOT }
+  return { db, baseUrl, log, record, finish, makeClient, runScript, fingerprint, changedTables, seedCompany, seedEmployeeLogin, seedProject, seedInvoice, seedChart, checkEveryEntryBalances, today, pastMonth, SERVER_DIR, REPO_ROOT }
 }
 
 module.exports = { startBooksHarness }

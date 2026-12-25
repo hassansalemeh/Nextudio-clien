@@ -36,34 +36,43 @@ async function main() {
     if (missing.length) throw new Error(`These tables do not exist in the database: ${missing.join(', ')}. Run "npm run migrate" first.`)
 
     // Load order: a table after the tables it references. Some data links in a circle (an estimate belongs to a project,
-    // and that project points back at its estimate and invoice). For those links the column is loaded empty first and
-    // filled in a second step once every table exists.
+    // and that project points back at its estimate and invoice; a login belongs to an employee, the employee to a
+    // company member, and the member to a login). A circle is opened at a link that may be empty: that column is
+    // loaded empty first and filled in a second step once every table exists. A link that must always be filled, or
+    // that a rule of its table reads (an employee's login must name its employee), is never left empty, so its table
+    // always comes after the table it points at.
     const strip = (name: unknown) => String(name).replace(/^"?[a-z_0-9]+"?\./, '').replace(/"/g, '')
     const deps = (
       await client.query(
         `SELECT c.conrelid::regclass::text AS child, c.confrelid::regclass::text AS parent,
                 (SELECT array_agg(a.attname::text ORDER BY k.ord) FROM unnest(c.conkey) WITH ORDINALITY k(attnum, ord)
-                 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS cols
+                 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS cols,
+                (SELECT bool_or(a.attnotnull OR EXISTS (SELECT 1 FROM pg_constraint rule WHERE rule.conrelid = c.conrelid AND rule.contype = 'c' AND a.attnum = ANY (rule.conkey)))
+                 FROM unnest(c.conkey) k(attnum) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) AS required
          FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
          WHERE c.contype = 'f' AND n.nspname = $1`,
         [schema]
       )
-    ).rows.map((r) => ({ child: strip(r.child), parent: strip(r.parent), cols: r.cols as string[] }))
+    )
+      .rows.map((r) => ({ child: strip(r.child), parent: strip(r.parent), cols: r.cols as string[], required: r.required === true }))
+      .filter((d) => d.child !== d.parent && names.includes(d.child) && names.includes(d.parent))
 
     const ordered: string[] = []
-    const state = new Map<string, 'visiting' | 'done'>()
+    const placed = new Set<string>()
     const deferred: { table: string; cols: string[] }[] = [] // links that close a circle
-    const visit = (name: string) => {
-      if (state.has(name) || !names.includes(name)) return
-      state.set(name, 'visiting')
-      for (const d of deps.filter((x) => x.child === name && x.parent !== name && names.includes(x.parent))) {
-        if (state.get(d.parent) === 'visiting') deferred.push({ table: name, cols: d.cols })
-        else visit(d.parent)
+    const waitingFor = (name: string, requiredOnly: boolean) => deps.filter((d) => d.child === name && !placed.has(d.parent) && (!requiredOnly || d.required))
+    while (ordered.length < names.length) {
+      const left = names.filter((n) => !placed.has(n))
+      // a table whose links are all loaded; else, in a circle, the one that can wait for the fewest links
+      let next = left.find((n) => waitingFor(n, false).length === 0)
+      if (!next) {
+        next = left.filter((n) => waitingFor(n, true).length === 0).sort((a, b) => waitingFor(a, false).length - waitingFor(b, false).length)[0]
+        if (!next) throw new Error(`These tables need each other and none can be loaded first: ${left.join(', ')}`)
+        for (const d of waitingFor(next, false)) deferred.push({ table: next, cols: d.cols })
       }
-      state.set(name, 'done')
-      ordered.push(name)
+      placed.add(next)
+      ordered.push(next)
     }
-    names.forEach((n) => visit(n))
 
     // the target must be empty unless --wipe
     const nonEmpty: string[] = []
@@ -83,6 +92,14 @@ async function main() {
     }
 
     await client.query('BEGIN')
+    // The rows are loaded exactly as the backup has them. The database's own triggers stay off for the load: some
+    // add rows by themselves (a new company gets its standard site divisions, a new project its site fund), which
+    // would collide with the same rows of the backup, and some guard the books (a locked month, a signed voucher,
+    // the lock log, which refuses to be emptied). They are switched on again before anything is kept.
+    const guarded = (
+      await client.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name`, [schema])
+    ).rows.map((r) => r.table_name as string)
+    for (const name of guarded) await client.query(`ALTER TABLE "${name}" DISABLE TRIGGER USER`)
     if (wipe) await client.query(`TRUNCATE ${ordered.map((n) => `"${n}"`).join(', ')} RESTART IDENTITY CASCADE`)
 
     for (const name of ordered) {
@@ -115,7 +132,12 @@ async function main() {
     }
 
     // numbering continues after the highest restored id / invoice number
+    const withId = new Set(
+      (await client.query(`SELECT table_name FROM information_schema.columns WHERE table_schema = $1 AND column_name = 'id'`, [schema])).rows.map((r) => r.table_name as string)
+    )
     for (const name of ordered) {
+      // a table without an id column (a table of links, a table of details kept beside another) has no numbering
+      if (!withId.has(name)) continue
       const seq = (await client.query(`SELECT pg_get_serial_sequence($1, 'id') AS s`, [`"${schema}"."${name}"`])).rows[0].s
       if (seq) await client.query(`SELECT setval($1, coalesce((SELECT max(id) FROM "${name}"), 1), (SELECT count(*) > 0 FROM "${name}"))`, [seq])
     }
@@ -135,6 +157,7 @@ async function main() {
       const n = (await client.query(`SELECT count(*)::int AS n FROM "${name}"`)).rows[0].n
       if (n !== backup.tables[name].length) throw new Error(`Table ${name}: restored ${n} rows but the backup has ${backup.tables[name].length}`)
     }
+    for (const name of guarded) await client.query(`ALTER TABLE "${name}" ENABLE TRIGGER USER`)
     await client.query('COMMIT')
     console.log('Restore complete. Every table matches the backup.')
     for (const name of ordered) console.log(`  ${name.padEnd(24)} ${backup.tables[name].length} rows`)

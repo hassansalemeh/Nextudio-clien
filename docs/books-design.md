@@ -197,6 +197,8 @@ node dist/scripts/check-books.js  --org <id> --workbook <path> --export <path> -
 
 ### 8.5 As built: the scripts and the mapping file
 
+The script described here is the first one, which read the admin's workbook. The script as it is now reads the demo's export, or the demo itself: see sections 15, 18 and 27.
+
 ```
 node dist/scripts/import-books.js --org <company> --workbook <file.xlsx> --map <mapping.json>
      --locked-through <YYYY-MM-DD> [--export <demo-export.xlsx>] [--demo-rows-entered-by-hand] [--apply]
@@ -508,7 +510,7 @@ Notes:
 - While the project map (section 15) still has open lines, the names it has not settled are put on one stand-in project called "Unmapped", in memory only; the script says how many entries are on it. When the map is complete every project shows its official name.
 - The lock date is the day before the "open start date" the export's "DB month locks" sheet names; without one, the closing day its "Money accounts" sheet names (or `--locked-through <YYYY-MM-DD>`). See section 22.
 - A file `ledger-decisions.csv` in the files folder, when there is one, is applied before the import (section 22.3).
-- Employees are added in memory from the export so that salaries link to them. On the real system employees are added by hand before the import.
+- Employees are added in memory from the export so that salaries link to them. On the real system employees are added by hand before the import. (or by the import, when it is asked to: section 27.1).
 - The port must be free: stop the normal dev server first, or give another port with `--port`. The client's dev server is pointed at that port with the variable `BOOKS_API`, for example `BOOKS_API=http://localhost:4100 npx vite --port 5180` from `client/` (without the variable it goes to port 4000 as before).
 
 ## 17. Version 2 of the admin's files (23 Dec 2026)
@@ -1087,3 +1089,246 @@ The demo keeps the ledger it worked out and only works it out again when the num
 - `run-books-fees-test.cjs`: the corrected site cost is charged at the project's rate of the day.
 - The four browser tests now run their browser on the harness's clock (UTC): run just after local midnight, the browser and the harness were on two different days and two checks of dates failed.
 - The figure check (26.1) is run by hand against the admin's demo; its result is written outside the repository.
+
+## 27. The real import reads the demo itself, and the STAGE 2 runbook (26 Dec 2026)
+
+Until now the real import script read the export file. The in-memory demo of section 23 reads the admin's demo itself, which is newer and holds more (its receipts, its numbering, Petty cash). The live Books must be loaded from exactly what the in-memory demo loads, so the script now takes the same source.
+
+### 27.1 `import-books --demo-live <folder>`
+
+- **One loader.** The script opens the demo folder with `tools/test-harness/books-demo-live.cjs`, the loader the in-memory demo and the figure check use. It asks the page for the sheets, the saved receipts, the next invoice and estimate numbers, and the lock date (the day before the demo's open books start). `--locked-through` may still give another date. The folder needs jsdom installed inside it (`npm i jsdom@24`), never in the repository; the script refuses a folder inside the repository.
+- **One source.** `--export` and `--demo-live` together are refused.
+- **Same safety.** Without `--apply` everything is loaded and checked inside one transaction that is rolled back. With `--apply` it is all or nothing. A second load with the same label is refused. `--check` reads only.
+- **What only the demo holds is loaded in the same transaction** (`import/extras.ts`): the receipts and payment vouchers saved in the demo, with their own numbers; the series of those numbers; the demo's saved signature; and where the numbers of new invoices and estimates go on. The in-memory demo used to do this after the import, in its own steps; it now calls the same code.
+- **Strict, as before.** The project map and the client map are required, and a line that still says ASK or PENDING stops the script before anything is read. The invoice numbers file is applied (no two invoices with one number). The ledger decisions file is not given: the demo wins (section 23).
+- **Employees the app does not have** stop the import, as before, unless `--add-missing-employees` is given: then each is added with the role and salary the demo's card says (nothing, for most).
+- **Other spellings.** The names file (`--map`) may now name suppliers as well as employees: `{ "employees": { "name in the demo": "name in the app" }, "suppliers": { ... } }`. A supplier named there is the app's supplier, never a second one. Two suppliers of the demo cannot be one supplier of the app, and a name the app does not have stops the import.
+- **Books is never switched on by the import.** `--apply` locks the history and sets the archive date of Site Accounts, which only takes effect once `books_enabled` is on (decision 2 of section 12).
+
+### 27.2 The figure check on the company's own Books
+
+`import-books --demo-live <folder> --check` first compares the books with their source (as `--check` always did), then compares every figure on every screen of the demo with Books' own figure: the same comparison as `run-books-demo-check.cjs`, whose core now lives in `tools/test-harness/books-figure-check.cjs`.
+
+- It reads Books through Books' own API, served by a small server inside the script (`import/readOnlyServer.ts`): on 127.0.0.1 only, GET only, no login and no session written, closed when the check ends. It works while Books is still switched off for the company.
+- It prints how many figures match per screen and lists every one that does not. `--figures-out <file>` saves the comparison (outside the repository), `--all-figures` prints every figure.
+- A dry run cannot be compared this way: its books are rolled back before anything could read them. The comparison belongs to `--check`, after `--apply`. What it will say is known beforehand from the rehearsal (27.4).
+- Figures that differ do not change the exit code: on a live company the app's own data is in Books too (27.5). The exit code says whether the books equal their source.
+- The site cost steps of section 26 are not run on a real company: they would write.
+
+### 27.3 The backup and restore scripts
+
+The same-day undo is a restore of that day's backup. Rehearsing it showed that `restore` could not load a backup of the current database. Fixed in `server/src/scripts/restore.ts` (a script of the app, not of Books):
+
+- **Tables that point at each other in a circle** (logins, employees and members): the order of loading now puts a table after the tables its required links point to, and fills the optional links afterwards. A link is required when its column cannot be empty or a CHECK rule of its table reads it.
+- **Rows the database adds by itself** (the standard site divisions of a new company, the site fund of a new project) were added a second time. The user triggers are off while the rows are loaded and on again before the transaction ends. The same applies to Books' own guards, which would refuse the wipe of locked books.
+- **A table without an `id`** stopped the reset of the counters.
+
+With `--wipe` the backup must have the same tables as the database: make the backup after `npm run migrate`, not before.
+
+### 27.4 The rehearsal on a copy of the live database
+
+`run-books-live-copy-test.cjs --backup <file>` restores a backup file into the in-memory database with the real restore script, applies the migrations that database did not have yet, and then runs the real script as the runbook does: dry run, backup, `--apply`, `--check`, and the undo. Nothing real is reached: `server/.env` is not read and a backup inside the repository is refused.
+
+Run on the backup of 25 December with the maps of 27.6:
+
+- **All 18 steps pass.** The dry run changes no row of any table. `--apply` loads the books; a second one is refused. `--check` says the books equal their source and changes no row. No row of the app is gone and no row of Site Accounts is changed. The undo gives back every table exactly as it was.
+- **2,887 of 2,913 figures match the demo.** The 26 that do not are all explained by what the app already holds (27.5).
+
+### 27.5 Why the live Books cannot equal the demo in every figure yet
+
+The demo starts from an empty company. The live company already has data of its own, and some of it is the same thing as something in the demo:
+
+| What differs | Figures | Why |
+|---|---|---|
+| Invoices the app already has | 15 | Three invoices of the demo are already in the app under another number, with their payments. The import cannot know they are the same, so each is in Books twice: still to collect (three places), three customers' invoiced, paid and still to pay, and three open invoices only Books lists. |
+| The shared invoice number | 3 | Safety rule: the second invoice of the shared number gets the next free number. The next invoice number is then one higher than the demo's. |
+| Monthly salaries | 4 | The app knows the salary of three employees; the demo's cards are empty. What the app says about an employee is never changed. |
+| The app's own estimates | 2 | The demo has no estimates. The app's are listed and counted. |
+| Number of suppliers | 1 | The app has suppliers the demo does not list. Some are other spellings of a demo supplier (27.6). |
+| One receipt | 1 | Safety rule: the demo keeps a receipt whose line was deleted; Books makes no receipt without a line. |
+
+The first row is the one that changes money figures. It needs the admin's decision (which of the two copies stays, and under which number) before the live import; the script does not choose.
+
+### 27.6 The maps for the demo's data
+
+The client map and the project map of section 18 were built on the export, whose customer cards were spelled differently. Both were rebuilt for the demo's customer list (the old ones are kept beside them). They stay outside the repository.
+
+- **Client map:** one line per customer card. A card is the app's client when the admin said so, when the map of 23 December had settled it for the same card code, or when the names are the same; otherwise it is created. The app's clients that have no card are not in the map, so they stay untouched. A client added to the app after the old map was built, which holds a project one card names, is left as an ASK line: the import stops on it until it is answered.
+- **A project on two cards** has its `project_client` line with the admin's answer. The import never changes the client of a project the app already has, so for such a project the answer only settles the question; the project stays with the client the app gives it, which is also the one the demo shows.
+- **Project map:** the lines the demo's data still uses, the two official projects the files never name, and a project added to the app since. The one line that waited for the admin named a spelling only the export used; it is gone.
+- **Names file:** empty until the admin confirms which employees and suppliers the app spells otherwise.
+
+### 27.7 Runbook: STAGE 2, on the live database
+
+**This is run by the owner, by hand, on the live database. It is never run by a script, a test or an assistant.** Every command is PowerShell. Two folders are used:
+
+```powershell
+$main  = "$env:USERPROFILE\OneDrive\Desktop\Nextudio-client"     # the main folder of the repository
+$files = "$env:USERPROFILE\OneDrive\Desktop\books-import"        # the admin's files, outside the repository
+```
+
+**Before the day**
+
+1. Every open question is answered: the client map has no ASK line, the names file names the employees and suppliers the app spells otherwise, and the three invoices of 27.5 are decided.
+2. `$files\demo-live` is the demo as it is now. If anything was typed into the demo after the folder was pulled, pull it again (its README says how) and run `npm i jsdom@24` inside it. From the pull on, nobody types into the demo.
+3. Nobody enters anything in Control or Site Accounts from step 4 until step 9 is done. The undo of step 10 brings back the backup of step 4: anything entered after it would be lost.
+
+**Step 1. The new code: merge, push, install, build**
+
+```powershell
+cd $main
+git status                          # must say "On branch main"; note what it lists as changed
+git fetch origin
+git merge origin/FEAT-08-books      # the new import code
+git push origin main
+cd $main\server
+npm install
+npm run build
+cd $main\client
+npm install
+npm run build
+```
+
+If `git merge` refuses because of local changes, stop: do not force it.
+
+**Step 2. The migration**
+
+```powershell
+cd $main\server
+npm run migrate:status              # lists what the live database does not have yet
+npm run migrate                     # applies only those
+Copy-Item "$main\supabase\migrations\20261226000000_books.sql" "$main\deploy\godaddy\migrations\"
+```
+
+The Books migration adds tables and columns and changes no existing row. After it Books is still off for the company.
+
+**Step 3. Optional: the rehearsal on today's data**
+
+In a new terminal that has no `DATABASE_URL` set. It runs in memory and reaches nothing real.
+
+```powershell
+cd $main\server
+npm run backup -- "$files\rehearsal-backup.json"     # outside the repository: the rehearsal refuses a backup inside it
+cd $main
+node server/tools/test-harness/run-books-live-copy-test.cjs --backup "$files\rehearsal-backup.json" --map "$files\names.json" --rename-projects --out "$files\rehearsal-figures.json"
+```
+
+The backup reads the live database; the rehearsal itself never does. Add `--add-missing-employees` if that is the decision. It must end with "All 18 checks passed", and its list of figures that differ is the list to expect in step 7.
+
+**Step 4. The backup**
+
+```powershell
+cd $main\server
+npm run backup                      # after the migration, never before
+npm run restore -- "backups\<the file it printed>" --dry-run     # proves the file can be read; changes nothing
+```
+
+Write the file name down: it is the undo.
+
+**Step 5. The dry run**
+
+```powershell
+cd $main\server
+$import = @('--org', 'Nextudio', '--demo-live', "$files\demo-live", '--project-map', "$files\project-map.csv", '--client-map', "$files\client-map.csv", '--invoice-numbers', "$files\invoice-numbers.csv", '--workbook', "$files\nextudio-2026-final.xlsx", '--map', "$files\names.json", '--rename-projects')
+node dist/scripts/import-books.js @import
+```
+
+Add `'--add-missing-employees'` to the list if the employees the app lacks are to be added by the import; otherwise add them on the Employees page first. The dry run takes minutes: it loads everything, checks it, and rolls it back.
+
+**Safe to apply** looks like this, all of it:
+
+- the first lines say "Trying (nothing will be changed)", the company, the demo folder and the lock date (the last day of the last month the demo has locked);
+- every line under "Checks (source / books)" starts with `OK`; there is no `FAIL`;
+- there is no "problem(s)" block and no "is not ready";
+- "Receipts of the demo" says how many were made and how many were not, as in the rehearsal;
+- the last line is "Everything checks out. Nothing was changed; run again with --apply to load it."
+
+Read the notes too. Each says something the import decided from the files (a project renamed, an employee added, an invoice renumbered, a receipt not made). Anything surprising there is a reason to stop.
+
+**Not safe:** any problem, any `FAIL`, an error, or a last line "Nothing was changed." Fix the file it names and run the dry run again. Nothing was written.
+
+**Step 6. The import**
+
+```powershell
+node dist/scripts/import-books.js @import --apply
+```
+
+It ends with "Loaded. ... The history is locked and Site Accounts is archived." If it stops for any reason, nothing was kept. Do not run it a second time after it loaded: it would be refused.
+
+**Step 7. The check**
+
+```powershell
+node dist/scripts/import-books.js @import --check --figures-out "$files\live-figures.json"
+```
+
+It must say "The books equal their source." Then it prints, screen by screen, how many figures match the demo, and lists those that do not. That list must be the list of the rehearsal (27.5, less whatever was decided since). A figure that differs and is not on that list is a reason to undo (step 10).
+
+**Step 8. The new version on the live site, and Books switched on**
+
+1. Put the new version on the live site as `docs/DEPLOY-GODADDY.md` section 6 says (`npm run package` from `$main`, upload, Run NPM Install, Restart). The migration is already applied.
+2. Switch Books on, in the Supabase SQL editor:
+
+```sql
+select id, name, books_enabled, books_locked_through, site_accounts_archived_at from organizations;
+update organizations set books_enabled = true where name = 'Nextudio';
+```
+
+From that moment the admins see Books, the Site Accounts pages leave the menu, and the Site Accounts API only reads (it is archived, not removed). Employees see no Books.
+
+**Step 9. Checks on the live site**
+
+Open the demo viewer beside it (`node "$files\demo-live\serve-demo.cjs"`, port 4200).
+
+- Log in as an admin: the Books button is in the sidebar footer, and Books opens on the Dashboard.
+- Dashboard: the tiles and the twelve months equal the demo's.
+- Money in, Money out, Transfers: December's lines are there; a line dated in a locked month shows "Locked".
+- Accounts: the six accounts and the project accounts have the demo's balances.
+- Month close: locked through the month the import said.
+- Receipts: the demo's receipts, with their numbers.
+- Invoices: the next invoice number, and the invoices of 27.5 as decided.
+- Reports: open each of the six.
+- Site Accounts: its pages are gone from the menu; nothing can be saved there.
+- Log in as an employee: no Books button, and `/books` does not open.
+- Control: clients, projects, estimates and invoices open as before. The clients, projects, suppliers and employees the import added are there.
+
+Then people may work again.
+
+**Step 10. Same-day undo**
+
+Two levels. Use the first when something only looks wrong; the second only when the import itself must go.
+
+- **Switch Books off** (nothing is lost, takes effect at once):
+
+```sql
+update organizations set books_enabled = false where name = 'Nextudio';
+```
+
+Site Accounts is back in the menu and can be written again, because the archive only counts while Books is on. The imported books stay in the database, unused.
+
+- **Restore the backup of step 4** (everything goes back to that moment):
+
+```powershell
+cd $main\server
+npm run restore -- "backups\<the file of step 4>" --wipe --confirm=YES
+npm run check
+```
+
+It deletes everything and loads the backup: the imported books, and the clients, projects, suppliers and employees the import added, are gone, and so is anything entered since step 4. Everyone is logged out. Only do it the same day, and only if nothing that must be kept was entered since. It was rehearsed on the copy (27.4): every table came back exactly as it was. Supabase keeps its own daily backups as a second net.
+
+The migration is not undone by either: its tables stay, empty, and do no harm with Books off.
+
+### 27.8 Decisions made without the admin
+
+1. **The figure comparison is part of `--check`, not of the dry run** (27.2). The rehearsal on a copy says beforehand what it will show.
+2. **Figures that differ do not fail `--check`.** They are listed and counted. Two differ by rule, and a live company has data of its own.
+3. **Receipts made by the import are saved by no user.** The in-memory demo saves them as its seeded admin.
+4. **`--add-missing-employees` adds an employee as the demo's card has it**, which for most is a name only: no role, no salary, no login.
+5. **The restore script was changed** (27.3). It is the app's script, used for every restore, not only for Books.
+6. **The import does not change the client of a project the app already has**, also when the client map says which customer the project belongs to (27.6).
+7. **An app client added since the old map was built is asked about**, not matched by its likeness to a card.
+
+### 27.9 Tests
+
+- `run-books-live-import-test.cjs` (new, invented data, 38 checks): the script itself, run as the runbook runs it. What it refuses before anything is read; a missing employee with and without `--add-missing-employees`; a supplier under another spelling; the demo's receipts, series, signature and numbering in the same transaction; Books left off; the read-only server; and the backup and restore scripts giving back the database exactly as it was.
+- `run-books-live-copy-test.cjs` (new): the rehearsal of 27.4. It needs a backup file and the admin's files, all outside the repository, so it is run by hand.
+- `books-figure-check.cjs` (new): the comparison core, shared by `run-books-demo-check.cjs` and the script.

@@ -129,7 +129,7 @@ export async function selectStoredSigner(tx: Prisma.TransactionClient, organizat
 export async function insertVoucher(
   tx: Prisma.TransactionClient,
   organizationId: string,
-  voucher: { voucher_type: string; voucher_number: string; entry_id: string | null; for_entry_ids?: string[]; party_name: string; party_phone: string | null; service: string | null; project_id?: string | null; company_signer_id: string | null; created_by: string },
+  voucher: { voucher_type: string; voucher_number: string; entry_id: string | null; for_entry_ids?: string[]; party_name: string; party_phone: string | null; service: string | null; project_id?: string | null; company_signer_id: string | null; created_by: string | null },
   items: { description: string; amount: number }[],
   signatures: { party: string; signer_name: string; image: Buffer; mime_type: string }[]
 ) {
@@ -145,7 +145,7 @@ export async function insertVoucher(
       service: voucher.service,
       project_id: voucher.project_id ? BigInt(voucher.project_id) : null,
       company_signer_id: voucher.company_signer_id === null ? null : BigInt(voucher.company_signer_id),
-      created_by: BigInt(voucher.created_by),
+      created_by: voucher.created_by === null ? null : BigInt(voucher.created_by),
     },
     select: { id: true },
   })
