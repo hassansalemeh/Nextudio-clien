@@ -132,7 +132,8 @@ async function main() {
     // ---- the browser ----
     browser = await chromium.launch({ executablePath, headless: true })
     const errors = []
-    const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, acceptDownloads: true })
+    // the browser keeps the harness's clock (UTC): just after local midnight the two would not be on the same day
+    const context = await browser.newContext({ timezoneId: 'UTC', viewport: { width: 1360, height: 900 }, acceptDownloads: true })
     // "Send on WhatsApp" may open WhatsApp's own address: answered here, so that nothing leaves this machine
     await context.route('https://wa.me/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<p>ok</p>' }))
     // a computer without a share menu, as the admin's

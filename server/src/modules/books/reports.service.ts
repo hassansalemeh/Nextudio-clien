@@ -31,7 +31,9 @@ const dayBefore = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 8
 
 // ---- account statement: every line of one account with a running balance ----
 
-export async function accountStatement(organizationId: string, accountId: string, range: Range) {
+// liveOnly: a line that was reversed (edited or deleted) and its reversal are left out, the way the screens and the
+// printed reports show an account. The two sit on the same date and cancel each other, so no balance changes.
+export async function accountStatement(organizationId: string, accountId: string, range: Range, liveOnly = false) {
   const account = await accountsRepository.selectAccountRow(organizationId, accountId)
   if (!account) throw new HttpError(404, 'Account not found')
   const sign = DEBIT_KINDS.has(account.kind) ? 1 : -1
@@ -41,7 +43,7 @@ export async function accountStatement(organizationId: string, accountId: string
     running = before ? balanceCents(account.kind, before.debit, before.credit) : 0
   }
   // An opening balance entered inside the period belongs to the opening: it is no money in and no money out.
-  const everyLine = await reportsRepository.selectAccountLines(organizationId, accountId, range)
+  const everyLine = (await reportsRepository.selectAccountLines(organizationId, accountId, range)).filter((row) => !liveOnly || (!row.reversed && !row.is_reversal))
   for (const line of everyLine.filter((row) => row.kind === 'opening')) running += sign * (line.debit - line.credit)
   const opening = running
   const lines = everyLine.filter((row) => row.kind !== 'opening').map((line) => {
@@ -73,9 +75,9 @@ export async function moneyAccounts(organizationId: string, range: Range) {
   const withSheet = await reportsRepository.selectAccountsWithSheet(organizationId)
   const rows = []
   for (const account of [...accounts.filter((row) => row.project_id === null), ...accounts.filter((row) => row.project_id !== null)]) {
-    const statement = await accountStatement(organizationId, account.id, range)
     // in and out count live lines only: a line that was reversed is not money in and money out again
-    const live = statement.lines.filter((line) => !line.reversed && !line.is_reversal)
+    const statement = await accountStatement(organizationId, account.id, range, true)
+    const live = statement.lines
     const fees = account.project_id === null ? null : await feesRepository.selectFeeTotals(organizationId, account.project_id)
     const project = projects.find((row) => row.id.toString() === account.project_id)
     rows.push({
@@ -195,7 +197,9 @@ export async function projectsReport(organizationId: string, range: Range) {
       sumOf(
         lines
           .filter((row) => row.kind === 'income' && row.imported === imported)
-          .filter((row) => (which === 'charged' ? row.entry_kind === 'fee_adjust' : which === 'design' ? row.account_id === feeAccounts.design : which === 'contracting' ? row.account_id === feeAccounts.contracting : row.account_id !== feeAccounts.design && row.account_id !== feeAccounts.contracting))
+          // a fee charged on a site cost: a line of its own in imported books, inside the site cost's own entry when
+          // the site cost is typed in Books
+          .filter((row) => (which === 'charged' ? row.entry_kind === 'fee_adjust' || row.entry_kind === 'money_out' : which === 'design' ? row.account_id === feeAccounts.design : which === 'contracting' ? row.account_id === feeAccounts.contracting : row.account_id !== feeAccounts.design && row.account_id !== feeAccounts.contracting))
           .map((row) => row.credit - row.debit),
       )
     const paidBackImported = sumOf(lines.filter((row) => row.kind === 'pass_through' && row.imported && row.entry_kind === 'money_in').map((row) => row.credit))

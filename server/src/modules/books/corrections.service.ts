@@ -72,7 +72,10 @@ function valuesOf(entry: Loaded): Values {
 // Reverses `entry` and posts `values` in its place. Statement lines matched to the old line follow to the new one
 // when the amount is the same; otherwise they go back to "not in the books". The signed papers of the old line
 // (its voucher, or a receipt made for it afterwards) follow to the new line: they are never left on a reversed line.
-async function replace(tx: Prisma.TransactionClient, organizationId: string, entry: Loaded, values: Values, userId: string, reason: string, { noFee = false }: { noFee?: boolean } = {}) {
+// The fee of a site cost typed in Books: an edited site cost is charged again at the rate its project has today,
+// also when its fee had been taken off before (as the admin's demo does). noFee: this edit is the taking off of the
+// fee. keepRate: the line is put back as it was (a correction undone), at the rate it had.
+async function replace(tx: Prisma.TransactionClient, organizationId: string, entry: Loaded, values: Values, userId: string, reason: string, { noFee = false, keepRate = false }: { noFee?: boolean; keepRate?: boolean } = {}) {
   const org = BigInt(organizationId)
   const matched = await tx.books_statement_lines.findMany({ where: { organization_id: org, matched_line_id: { in: entry.lines.map((line) => line.id) } }, select: { id: true } })
   // the fees charged on this site cost as entries of their own (the lines an import brought in): reversed with it below
@@ -86,7 +89,7 @@ async function replace(tx: Prisma.TransactionClient, organizationId: string, ent
   const newId =
     entry.kind === 'money_in'
       ? await createMoneyInWithinTransaction(tx, organizationId, values, userId, { reusePaymentId: entry.payment_id?.toString() ?? null, source })
-      : await createMoneyOutWithinTransaction(tx, organizationId, values, userId, { ...(noFee ? { feePercent: 0 } : sameProject && entry.category?.to_project_account ? { feePercent: Number(entry.fee_percent ?? 0) } : {}), source })
+      : await createMoneyOutWithinTransaction(tx, organizationId, values, userId, { ...(noFee ? { feePercent: 0 } : keepRate && sameProject && entry.category?.to_project_account ? { feePercent: Number(entry.fee_percent ?? 0) } : {}), source })
   // a site cost that is still a site cost is charged its fee again, on the corrected amount
   if (feeEntries.length > 0 && sameType) await chargeFeesAgain(tx, organizationId, entry, feeEntries, values, newId, userId)
   if (matched.length > 0 && cents(values.amount) === cents(entry.amount)) {
@@ -226,7 +229,7 @@ export async function undoCorrection(organizationId: string, correctionId: strin
     if (replacement.corrected_by) throw new HttpError(400, 'This line was corrected again since. Undo the later correction first')
     assertCorrectable(replacement)
     const original = await loadForCorrection(tx, organizationId, correction.original_entry_id.toString())
-    const restored = await replace(tx, organizationId, { ...replacement, fee_percent: original.fee_percent }, valuesOf(original), userId, 'Correction undone')
+    const restored = await replace(tx, organizationId, { ...replacement, fee_percent: original.fee_percent }, valuesOf(original), userId, 'Correction undone', { keepRate: true })
     if (replacement.payment_id !== null) await correctPaymentOfLine(tx, organizationId, replacement.payment_id.toString(), valuesOf(original))
     await tx.books_corrections.update({ where: { id: correction.id }, data: { undone_at: new Date(), undone_by: BigInt(userId), restored_entry_id: BigInt(restored) } })
     return restored

@@ -34,9 +34,13 @@ export async function selectLockState(organizationId: string, db: Db = prisma) {
 // How many lines each month holds, from a day on (YYYY-MM -> lines). Live entries only, and a line shown on a second
 // account too counts once. An import can make several entries from one line of the imported books (a transfer is
 // two): they count as that one line, and what those books only work out, and do not keep, is not a line.
+// The fee charged on a site cost is a line of its own (the imported books keep it as one): a site cost typed in
+// Books carries its fee inside its own entry, and counts as the two lines it is.
 export async function selectLineCountsByMonth(organizationId: string, from: string | null, db: Db = prisma) {
   const rows = await db.$queryRaw<{ month: string; lines: bigint }[]>`
-    SELECT to_char(e.entry_date, 'YYYY-MM') AS month, count(DISTINCT coalesce('line:' || e.source_line, 'entry:' || e.id::text)) AS lines
+    SELECT to_char(e.entry_date, 'YYYY-MM') AS month,
+      count(DISTINCT coalesce('line:' || e.source_line, 'entry:' || e.id::text))
+        + count(*) FILTER (WHERE e.kind = 'money_out' AND EXISTS (SELECT 1 FROM books_entry_lines l JOIN books_accounts a ON a.id = l.account_id WHERE l.entry_id = e.id AND a.kind = 'income' AND l.credit > 0)) AS lines
     FROM books_entries e
     WHERE e.organization_id = ${BigInt(organizationId)} AND e.reversal_of_id IS NULL AND e.reversed_at IS NULL AND NOT e.is_mirror
       AND e.source_part IS DISTINCT FROM 'calculated'

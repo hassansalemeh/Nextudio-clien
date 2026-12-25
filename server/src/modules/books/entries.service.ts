@@ -204,7 +204,8 @@ export async function createMoneyIn(organizationId: string, input: MoneyIn, user
 // A site cost (money out against the client's money) is charged the project's fee rate there and then: rate x
 // cost, rounded to cents. The fee is income when charged, taken out of what is held for the client; the cash itself
 // stays in the project's account until "Move earned fees" moves it.
-// feePercent: a correction keeps the rate the line was first charged at.
+// feePercent: a fee taken off on its own (0), or a correction undone, which keeps the rate the line had. Without it
+// the site cost is charged at the rate its project has today.
 export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyOut, userId: string, { feePercent, source = {} }: { feePercent?: number; source?: SourceFacts } = {}) {
   await assertDateNotInFuture(tx, input.entry_date)
   const place = await moneyAccount(tx, organizationId, input.money_account_id)

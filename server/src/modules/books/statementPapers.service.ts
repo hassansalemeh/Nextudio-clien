@@ -52,7 +52,7 @@ const companyOf = async (organizationId: string): Promise<StatementPaper['compan
 export async function accountPaper(organizationId: string, query: { id: string; from?: string | null; to?: string | null; today?: string }): Promise<StatementPaper> {
   const today = query.today ?? new Date().toISOString().slice(0, 10)
   const to = query.to || today
-  const statement = await accountStatement(organizationId, query.id, { from: query.from ?? null, to })
+  const statement = await accountStatement(organizationId, query.id, { from: query.from ?? null, to }, true)
   const org = BigInt(organizationId)
   const account = await prisma.books_accounts.findFirst({ where: { organization_id: org, id: BigInt(query.id) }, select: { name: true, code: true, project_id: true } })
   if (!account) throw new HttpError(404, 'Account not found')

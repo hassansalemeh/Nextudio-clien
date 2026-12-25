@@ -90,7 +90,7 @@ export const FLOW_LABELS: Record<string, string> = { money_in: 'Money in', money
 const LEDGER_COLUMNS = [{ label: 'Date' }, { label: 'Description' }, { label: 'Reference' }, { label: 'In', right: R }, { label: 'Out', right: R }, { label: 'Balance', right: R }]
 
 async function statementSection(organizationId: string, accountId: string, range: { from: string | null; to: string | null }, heading?: string): Promise<{ section: ReportSection; moved: boolean }> {
-  const statement = await accountStatement(organizationId, accountId, range)
+  const statement = await accountStatement(organizationId, accountId, range, true)
   const section: ReportSection = {
     heading: heading ?? `${statement.account.code} · ${statement.account.name}`,
     columns: LEDGER_COLUMNS,

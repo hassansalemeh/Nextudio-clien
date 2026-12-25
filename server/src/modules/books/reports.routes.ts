@@ -35,8 +35,8 @@ export function registerBooksReportRoutes(app: Express) {
 
   app.get('/api/books/reports/account-statement', allow(Role.Admin), booksEnabled, validate({ query: accountStatementQuery }), async (req, res) => {
     try {
-      const { account_id, from, to } = req.query as unknown as Range & { account_id: string }
-      res.json(await accountStatement(organizationIdOf(req), account_id, { from, to }))
+      const { account_id, from, to, live_only } = req.query as unknown as Range & { account_id: string; live_only: string | null }
+      res.json(await accountStatement(organizationIdOf(req), account_id, { from, to }, live_only === '1'))
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the account statement')
     }

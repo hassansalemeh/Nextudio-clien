@@ -200,7 +200,7 @@ export async function cashFlowDoc(organizationId: string, query: DocumentQuery):
   let start = 0
   const groups = new Map<string, Map<string, number>>()
   for (const account of own) {
-    const statement = await accountStatement(organizationId, account.id, range)
+    const statement = await accountStatement(organizationId, account.id, range, true)
     start += cents(statement.opening_balance)
     for (const line of statement.lines) {
       // a line that was reversed, and its reversal, moved no money
@@ -271,7 +271,8 @@ export async function generalLedgerDoc(organizationId: string, query: DocumentQu
   const columns = [{ label: 'Date' }, { label: 'Description' }, { label: 'Other account' }, { label: 'Debit', right: true }, { label: 'Credit', right: true }, { label: 'Balance', right: true }]
   const rows: Row[] = []
   for (const account of accounts) {
-    const statement = await accountStatement(organizationId, account.id, range)
+    // a line that was edited or deleted shows as it stands now: the line it replaced and its reversal are left out
+    const statement = await accountStatement(organizationId, account.id, range, true)
     // here a balance is always debits less credits, whatever the kind of account
     let balance = (DEBIT_KINDS.has(account.kind) ? 1 : -1) * cents(statement.opening_balance)
     if (statement.lines.length === 0 && balance === 0) continue

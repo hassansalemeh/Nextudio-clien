@@ -819,6 +819,8 @@ It reads the admin's files where they are and writes nothing into the repository
 
 `run-books-source-test.cjs` tests the new import columns and the figures built on them with invented data only.
 
+Since section 26 the check goes on after the first comparison: it types the same new site cost into the demo and into Books, then changes its amount in both, then deletes it in both, and compares every figure of every screen after each step (26.1). `--site-cost <amount>` sets the amount (1,000 unless given), `--no-site-cost` leaves these steps out.
+
 Since section 24 the check also reads the demo's five other reports row by row (it asks the demo's own report code for each one: profit and loss, balance sheet, cash flow, account balances, and the general ledger of the account the demo opens on) and the closing balance of every account on the Settings screen. 17 screens are read.
 
 ### 23.5 What cannot be the same
@@ -1020,8 +1022,8 @@ The parity check counts a control that differs only by the "(2)" of rule 1 as th
 
 84. **An invoice needs a customer.** The demo saves an invoice with an empty "Bill to"; Books refuses it, because an invoice of the app always belongs to a client.
 85. **"All N Nextudio accounts"** in the account pickers counts the kinds of account the words name (the safe, the wallets, the banks, the card); the filter itself takes every account of Nextudio, as the demo's does.
-86. **A site cost typed in Books** is posted Books' way (client money of the project account, and the fee charged by itself), not as an expense the way the imported books hold their own site costs. The forms offer one site-cost category.
-87. **A fee taken off a site cost alone** stays off when that site cost is edited later.
+86. **A site cost typed in Books** is posted against the client money of the project account, with the fee charged by itself. This is what the demo does with a site cost typed into it, and every figure of every screen is the same (section 26). The forms offer one site-cost category.
+87. **A fee taken off a site cost alone** is charged again when that site cost is edited later, as in the demo (section 26.3). Replaces the earlier rule that it stayed off.
 88. **"In the books, not on the statement"** lists the lines inside the statement's dates.
 89. **The example names in the editors and in the sentence of the Invoices page** are taken from the books (the representative is the last active partner); the demo has them as fixed text.
 90. **No screen makes a supplier a monthly provider** any more, as in the demo; the API still can. `/pay-salary` and `/pay-provider` are no longer used by a screen.
@@ -1039,3 +1041,49 @@ The parity check counts a control that differs only by the "(2)" of rule 1 as th
 - `run-books-ui-test.cjs`: the frame, every section, the Dashboard, Reports, Accounts, Partners, Settings, Month close and the year rule.
 - The browser tests copy the built client into `server/public` and delete it when they end: run them one after the other.
 - The parity check (25.1) and the figure check (23.4) read the admin's own demo and are run by hand; their results are written outside the repository.
+
+## 26. A site cost typed in Books is the demo's site cost (25 Dec 2026)
+
+A site cost typed on Money out, paid from a project's own account, must do to every screen and every report what the same site cost typed into the admin's demo does: the same postings, the same fee, the same figures on the Dashboard, Money out, Transfers, Projects, Suppliers, Accounts, Invoices (the fee invoice card), the six reports and Month close. And the same when it is edited, and when it is deleted.
+
+### 26.1 The proof: four comparisons in the figure check
+
+`run-books-demo-check.cjs` (23.4) now compares every figure of every screen four times:
+
+1. **As the books are.**
+2. **After the same site cost is typed into both.** In the demo the check fills the page's own Money out form and presses Save (the first project account of the "From account" picker, its project, the site-cost type, the first supplier, today, 1,000). In Books it sends what the Money out screen sends for the same choices. It also finds the accounts whose ledger grew in the demo and compares the general ledger of each of them row by row: the two post to the same accounts.
+3. **After the amount is changed in both** (Edit, to one and a half times the amount). The fee must follow.
+4. **After the site cost is deleted in both.** Every figure must be as it was in the first comparison.
+
+Both lines live in memory only. The check ends with an error while any figure of any of the four differs.
+
+The same site cost was also typed in a real browser into the demo's viewer and into Books' Money out screen, and the text of every screen and of the six reports compared before and after: every line the site cost changes in the demo changes the same way in Books. The screenshots of both are outside the repository.
+
+### 26.2 What was changed in Books
+
+The postings were already the same (the project's account against the client money held, and the fee as income against the client money held, with no cash moved). Three figures and two lists were not:
+
+- **Projects, "New entries".** The fee of a site cost typed in Books sits inside the site cost's own entry; the imported books keep it as a line of its own. The column now counts both.
+- **Month close, "Lines".** The fee counts as a line of its own, as in the demo: a site cost with a fee is two lines of the month.
+- **An edited or deleted line shows as the books stand now.** Books never overwrites a line: an edit reverses the line and posts the new version, a delete reverses it. The reversed line and its reversal stay in the database, and the list of corrections still has them, but the Accounts screen, the general ledger, the account statements, the whole-year sheet and the cash flow no longer list them, as the demo lists nothing of a line that was changed or deleted. The two sit on the same date and cancel each other, so no balance changes. `GET /api/books/reports/account-statement` takes `live_only=1` for this (the screens send it); without it the statement still lists every line.
+- **Accounts, "In" and "Out".** They already left reversed lines out; they now read the same statement as the rest.
+
+### 26.3 The fee when a site cost is edited
+
+In the demo an edited site cost is charged its fee again, at the rate its project account has on the day of the edit. Books now does the same for a site cost typed in Books:
+
+- the rate is the project's rate today, not the rate the line was first charged at;
+- a fee that was taken off on its own is charged again by the edit.
+
+Undoing a correction (API only, no screen) still puts the line back as it was, at the rate it had. The fee lines of the imported books are not touched by this: an edited imported site cost keeps the rate of its own fee line, as before.
+
+### 26.4 Found in the demo: its reports go stale after an edit
+
+The demo keeps the ledger it worked out and only works it out again when the number of its lines changes. An edit keeps the number of lines the same, so after an edit the demo's six reports and the "Nextudio fees" tile still show the old amount until another line is added or deleted, or the page is opened again. Its lists, the Accounts screen and the project figures are right at once. Books does not copy this: it always shows the books as they stand. The check makes the demo work its ledger out again after the edit, as opening the page again would, and then every figure agrees. For the admin to know.
+
+### 26.5 Tests
+
+- `run-books-site-cost-test.cjs`: invented data. A site cost typed in Books charges its fee, the fee is a line of the month and a new entry of the project; after an edit the fee follows, also at a rate changed since, and a fee taken off comes back; after an edit and after a delete the account, the accounts list and the general ledger show the books as they stand, and the reversed lines are still kept.
+- `run-books-fees-test.cjs`: the corrected site cost is charged at the project's rate of the day.
+- The four browser tests now run their browser on the harness's clock (UTC): run just after local midnight, the browser and the harness were on two different days and two checks of dates failed.
+- The figure check (26.1) is run by hand against the admin's demo; its result is written outside the repository.

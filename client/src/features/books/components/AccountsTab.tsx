@@ -101,7 +101,7 @@ function AccountsTab({ data }: { data: BooksData }) {
   const own = accounts.filter((account) => account.project_id === null)
   const held = accounts.filter((account) => account.project_id !== null)
   const account = accounts.find((row) => row.account_id === chosen) ?? accounts[0] ?? null
-  const statementPath = account ? `/reports/account-statement${query({ account_id: account.account_id, from, to: until })}` : ''
+  const statementPath = account ? `/reports/account-statement${query({ account_id: account.account_id, from, to: until, live_only: '1' })}` : ''
   const statement = useLoadData(() => (statementPath ? booksGet<Statement>(statementPath, 'Could not load the statement.') : Promise.resolve(null)), [statementPath], 'Could not load the statement.')
   const keeping = own.filter((row) => row.clients_money_kept !== null && Number(row.clients_money_kept) !== 0)
   const kept = sumOf(keeping.map((row) => row.clients_money_kept ?? '0'))
@@ -185,7 +185,7 @@ function AccountsTab({ data }: { data: BooksData }) {
                   {s.lines.map((line) => [
                     <tr key={line.line_id} className={through && line.entry_date <= through ? styles.lockedRow : undefined}>
                       <td>{line.entry_date}</td>
-                      <td className={styles.wrap}>{described(line)}{line.reversed && ' (reversed)'}</td>
+                      <td className={styles.wrap}>{described(line)}</td>
                       <td>{line.source_type ?? line.source_label ?? line.type ?? ''}</td>
                       <td>{line.project_name ?? ''}</td>
                       <td className="num">{Number(line.money_in) !== 0 ? money(line.money_in) : ''}</td>

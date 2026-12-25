@@ -72,7 +72,8 @@ async function main() {
     browser = await chromium.launch({ executablePath, headless: true })
     const errors = []
     const openPage = async () => {
-      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+      // the browser keeps the harness's clock (UTC): just after local midnight the two would not be on the same day
+      const context = await browser.newContext({ timezoneId: 'UTC', viewport: { width: 1280, height: 900 } })
       const page = await context.newPage()
       page.on('pageerror', (err) => errors.push(`page error: ${err.message}`))
       page.on('console', (message) => {

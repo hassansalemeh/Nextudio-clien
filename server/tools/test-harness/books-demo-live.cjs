@@ -69,24 +69,38 @@ async function openDemo(folder) {
     beforeParse(window) {
       window.fetch = async () => ({ ok: true, json: async () => JSON.parse(sheets) })
       const snapshot = (name) => ({ docs: (saved[name] ?? []).map((doc) => ({ id: doc.id, data: () => doc.data })) })
+      const one = (name, id) => {
+        const doc = (saved[name] ?? []).find((entry) => entry.id === id)
+        return { exists: !!doc, data: () => doc && doc.data }
+      }
+      // What the page saves (a line typed into one of its forms) is kept in memory only, never in the admin's files,
+      // and the page is told, as its shared database would tell it
+      const listeners = []
+      const tell = (name) => setTimeout(() => listeners.filter((listener) => listener.name === name).forEach((listener) => listener.callback(listener.id === undefined ? snapshot(name) : one(name, listener.id))), 0)
       const database = {
         collection: (name) => ({
           onSnapshot: (callback) => {
+            listeners.push({ name, callback })
             setTimeout(() => callback(snapshot(name)), 0)
             return () => {}
           },
         }),
         doc: (docPath) => {
           const [name, id] = docPath.split('/')
-          const doc = (saved[name] ?? []).find((entry) => entry.id === id)
           return {
             onSnapshot: (callback) => {
-              setTimeout(() => callback({ exists: !!doc, data: () => doc && doc.data }), 0)
+              listeners.push({ name, id, callback })
+              setTimeout(() => callback(one(name, id)), 0)
               return () => {}
             },
-            // the page is only read here: nothing it would save is kept
-            set: async () => {},
-            delete: async () => {},
+            set: async (data) => {
+              saved[name] = (saved[name] ?? []).filter((entry) => entry.id !== id).concat({ id, data })
+              tell(name)
+            },
+            delete: async () => {
+              saved[name] = (saved[name] ?? []).filter((entry) => entry.id !== id)
+              tell(name)
+            },
           }
         },
       }
@@ -481,6 +495,100 @@ function readScreen(demo, screen) {
 
 const screensFromDemo = (demo) => Object.fromEntries(SCREENS.map((screen) => [screen, readScreen(demo, screen)]))
 
+// ---- typing a line into the demo, as the admin would ----
+
+const turn = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// What the page's Money out form offers for a site cost paid from a project's own account: the first project account
+// of its "From account" picker, the project of that account, its site-cost category, and the first supplier of its
+// "Paid to" picker. Nothing is typed yet.
+function siteCostChoice(demo) {
+  showScreen(demo, 'out')
+  const { document } = demo.window
+  const options = (id) => [...(document.getElementById(id)?.options ?? [])].map((option) => ({ value: option.value, text: clean(option.textContent), group: option.parentElement.tagName === 'OPTGROUP' ? option.parentElement.label : '' }))
+  const account = options('out-acc').find((option) => demo.ask(`!isNX(${JSON.stringify(option.value)})`))
+  const category = options('out-type').find((option) => /^site cost/i.test(option.value))
+  const supplier = options('out-who').find((option) => /^suppliers/i.test(option.group))
+  if (!account || !category || !supplier) throw new Error('The demo page offers no project account, no site-cost category or no supplier on Money out')
+  const projectName = String(demo.ask(`AC[${JSON.stringify(account.value)}].name.replace(" (on hold)", "")`))
+  const project = options('out-proj').find((option) => option.value === projectName)
+  if (!project) throw new Error(`The demo page does not offer the project of ${account.text} on Money out`)
+  return { account: account.value, accountName: account.text, category: category.value, project: project.value, supplier: supplier.value, percent: Number(demo.ask(`pctOf(${JSON.stringify(account.value)})`)) || 0 }
+}
+
+// Fills the page's own Money out form and presses "Save money out". The line is kept in memory only. Hands back
+// what the page answered under the form.
+async function typeMoneyOut(demo, line) {
+  showScreen(demo, 'out')
+  const { document, Event } = demo.window
+  const form = document.getElementById('fout')
+  if (!form) throw new Error('The demo page has no Money out form')
+  const before = demo.saved.entries.length
+  const known = new Set(demo.saved.entries.map((entry) => entry.id))
+  const fill = (id, value) => {
+    const field = document.getElementById(id)
+    if (!field) throw new Error(`The demo's Money out form has no field ${id}`)
+    field.value = String(value)
+    if (field.value !== String(value)) throw new Error(`The demo's Money out form does not take "${value}" in ${id}`)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  fill('out-date', line.date)
+  fill('out-acc', line.account)
+  fill('out-type', line.category)
+  fill('out-proj', line.project)
+  fill('out-who', line.who)
+  fill('out-amt', line.amount)
+  fill('out-desc', line.description)
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  for (let waited = 0; demo.saved.entries.length === before && waited < 5000; waited += 50) await turn(50)
+  // the fee line follows the line itself, then the page draws again
+  await turn(400)
+  const message = clean(document.getElementById('out-msg')?.textContent)
+  if (demo.saved.entries.length === before) throw new Error(`The demo did not save the line: ${message || 'no answer'}`)
+  const line_ = demo.saved.entries.find((entry) => !known.has(entry.id) && entry.data.kind === 'out')
+  return { message, added: demo.saved.entries.length - before, id: line_ ? line_.id : null }
+}
+
+// Presses "Edit" on a typed line of the page's Money out list, types another amount and presses "Save money out".
+async function changeMoneyOutAmount(demo, id, amount) {
+  showScreen(demo, 'out')
+  const { document, Event } = demo.window
+  const amountOf = () => Number(demo.saved.entries.find((entry) => entry.id === id)?.data.amount)
+  const button = [...document.querySelectorAll('[data-edit]')].find((one) => one.dataset.edit === id)
+  if (!button) throw new Error('The demo page shows no Edit button for the typed line')
+  // the page scrolls to its form, which a page without a window to draw in cannot do
+  if (typeof demo.window.Element.prototype.scrollIntoView !== 'function') demo.window.Element.prototype.scrollIntoView = () => {}
+  button.click()
+  await turn(500)
+  const field = document.getElementById('out-amt')
+  if (!field || Number(field.value) !== amountOf()) throw new Error('The demo page did not open the typed line in its form')
+  field.value = String(amount)
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  document.getElementById('fout').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  for (let waited = 0; amountOf() !== Number(amount) && waited < 5000; waited += 50) await turn(50)
+  await turn(400)
+  if (amountOf() !== Number(amount)) throw new Error('The demo did not save the changed amount')
+  // The page keeps the ledger it worked out and only works it out again when the NUMBER of its lines changes, so
+  // after an edit its reports and its fee tile still show the old amount until the next line is added or deleted
+  // (or the page is opened again). The ledger is thrown away here, as opening the page again would do.
+  demo.ask('GLc = null')
+}
+
+// Presses "Delete" on a typed line of the page's Money out list. Hands back how many lines the page took away.
+async function deleteMoneyOut(demo, id) {
+  showScreen(demo, 'out')
+  const { document } = demo.window
+  const before = demo.saved.entries.length
+  const button = [...document.querySelectorAll('[data-del]')].find((one) => one.dataset.del === id)
+  if (!button) throw new Error('The demo page shows no Delete button for the typed line')
+  button.click()
+  for (let waited = 0; demo.saved.entries.some((entry) => entry.id === id) && waited < 5000; waited += 50) await turn(50)
+  await turn(400)
+  if (demo.saved.entries.some((entry) => entry.id === id)) throw new Error('The demo did not delete the line')
+  return before - demo.saved.entries.length
+}
+
 // ---- shared by run-books-demo.cjs and run-books-demo-check.cjs ----
 
 const SERVER_DIR = path.resolve(__dirname, '..', '..')
@@ -643,4 +751,4 @@ async function loadReceipts(h, company, receipts) {
   return { loaded: made.length, made, skipped }
 }
 
-module.exports = { SCREENS, UNMAPPED, openDemo, sheetsFromDemo, receiptsFromDemo, showScreen, readScreen, screensFromDemo, refuseRealDatabase, lockDate, loadCompany, loadReceipts, nextNumbersFromDemo, inside, REPO_ROOT, SERVER_DIR }
+module.exports = { SCREENS, UNMAPPED, openDemo, sheetsFromDemo, receiptsFromDemo, showScreen, readScreen, screensFromDemo, siteCostChoice, typeMoneyOut, changeMoneyOutAmount, deleteMoneyOut, refuseRealDatabase, lockDate, loadCompany, loadReceipts, nextNumbersFromDemo, inside, REPO_ROOT, SERVER_DIR }

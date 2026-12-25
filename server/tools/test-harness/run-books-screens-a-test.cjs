@@ -63,7 +63,8 @@ async function main() {
 
     browser = await chromium.launch({ executablePath, headless: true })
     const errors = []
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true })
+    // the browser keeps the harness's clock (UTC): just after local midnight the two would not be on the same day
+    const context = await browser.newContext({ timezoneId: 'UTC', viewport: { width: 1440, height: 900 }, acceptDownloads: true })
     // the share menu and the clipboard of a real desktop are not there in a headless browser: the picture is saved
     // as a file instead, and the WhatsApp link is kept here in place of opening a real web page
     await context.addInitScript(() => {

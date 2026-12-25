@@ -7,7 +7,14 @@
 //      the tables, the amounts written in notes and sentences;
 //   2. loads Books, in memory, from the demo's own data with the real import, and makes the demo's saved receipts;
 //   3. asks Books' own API for the figure that stands in the same place, and compares the two to the cent;
-//   4. prints how many figures agree per screen, and every figure that does not, with both values.
+//   4. prints how many figures agree per screen, and every figure that does not, with both values;
+//   5. types the same new site cost into both (the demo's own Money out form, and Books' Money out the way its
+//      screen saves it): $1,000 paid today from the first project account to the first supplier. Then it reads every
+//      screen of both again and compares every figure once more. A site cost typed in Books must do to every screen
+//      what the same site cost typed in the demo does. Both lines live in memory only;
+//   6. changes the amount of that site cost in both (Edit, as each screen does it) and compares every figure again:
+//      the fee must follow the new amount;
+//   7. deletes that site cost in both and compares every figure a last time: everything must be as it was.
 //
 // A figure is an amount, a count ("15 lines") or a number of a document. A cell the demo leaves empty must be
 // nothing or zero in Books; those are counted apart. An amount that is only wording typed into the demo page (not
@@ -26,6 +33,9 @@
 //                     that change a figure or a number (ledger-decisions.csv, invoice-numbers.csv) are applied too,
 //                     to see what they change against the demo
 //   --all             print every figure, not only those that differ
+//   --site-cost       the amount of the site cost typed into both for steps 5 to 7 (1000 unless given; step 6
+//                     changes it to one and a half times that)
+//   --no-site-cost    leave steps 5 to 7 out
 // Exit code: 0 when every figure agrees, 1 when one does not.
 
 const fs = require('fs')
@@ -37,8 +47,8 @@ live.refuseRealDatabase()
 const { REPO_ROOT, inside } = live
 const { startBooksHarness } = require('./books-harness.cjs')
 
-const OPTIONS = ['--files', '--demo', '--port', '--out']
-const FLAGS = ['--with-decisions', '--all']
+const OPTIONS = ['--files', '--demo', '--port', '--out', '--site-cost']
+const FLAGS = ['--with-decisions', '--all', '--no-site-cost']
 
 function readArguments(argv) {
   const values = {}
@@ -220,7 +230,7 @@ async function check(context) {
   const moneyList = async (screen, kind) => {
     const table = tablesOf(screens[screen])[0]
     if (!table) return
-    const page = await api(`/api/books/entries/page?kind=${kind}&${range}&limit=500`)
+    const page = await api(`/api/books/entries/page?kind=${kind}&${range}&live_only=1&limit=500`)
     if (page.count > page.entries.length) throw new Error(`The ${kind} list has more than 500 lines in the period: the check reads one page only`)
     const [dateAt, accountAt, amountAt, feeAt] = [column(table, /^date$/i), column(table, /^account$/i), column(table, /^amount$/i), column(table, /fee charged/i)]
     const pool = page.entries.map((entry) => ({
@@ -273,7 +283,7 @@ async function check(context) {
       const [dateAt, accountAt, amountAt] = [column(table, /^date$/i), column(table, /^account$/i), column(table, /^amount$/i)]
       const pool = []
       for (const kind of ['transfer', 'fee_from_site', 'fee_move']) {
-        const page = await api(`/api/books/entries/page?kind=${kind}&${range}&limit=500`)
+        const page = await api(`/api/books/entries/page?kind=${kind}&${range}&live_only=1&limit=500`)
         for (const entry of page.entries) for (const line of entry.lines.filter((row) => row.account_kind === 'money')) pool.push({ date: entry.entry_date, account: line.account_name, side: Number(line.debit) > 0 ? 'into' : 'out of', cents: booksCents(Number(line.debit) > 0 ? line.debit : line.credit), used: false })
       }
       const take = (date, account, side, cents) => {
@@ -430,7 +440,7 @@ async function check(context) {
   // -- accounts --
   {
     const screen = 'acc'
-    const statementOf = async (account, period) => (account ? api(`/api/books/reports/account-statement?account_id=${account.id}&${period}`) : null)
+    const statementOf = async (account, period) => (account ? api(`/api/books/reports/account-statement?account_id=${account.id}&${period}&live_only=1`) : null)
     const compareLines = (where, rows, columns, statement) => {
       const lines = statement ? statement.lines : []
       rows.forEach((row, index) => {
@@ -540,6 +550,9 @@ async function check(context) {
       ['cf', 'cash-flow', `from=${from}&to=${today}`],
       ['ab', 'account-balances', `from=${from}&to=${today}`],
       ['gl', 'general-ledger', `from=${from}&to=${today}${ledgerAccount ? `&account_id=${ledgerAccount.id}` : ''}`],
+      // the general ledger of more accounts, each asked from the page with its account picked (after a line is
+      // typed into both: the accounts that line posts to)
+      ...(context.ledgers ?? []).filter((code) => code !== ledgerAccount?.code).map((code) => ['gl', 'general-ledger', `from=${from}&to=${today}&account_id=${accounts.find((account) => account.code === code)?.id ?? 0}`, code]),
     ]
     // "$1,234.50" or "($1,234.50)" -> whole cents
     const amountOf = (text) => {
@@ -547,10 +560,11 @@ async function check(context) {
       const cents = centsOf(inBrackets ? inBrackets[1] : text)
       return cents === null ? null : inBrackets ? -cents : cents
     }
-    for (const [key, name, query] of REPORTS) {
-      const shownByDemo = JSON.parse(demo.ask(`(function(){const before=REPS.r;REPS.r=${JSON.stringify(key)};const R=REPF[REPS.r][1]();REPS.r=before;return JSON.stringify(R?{cols:R.cols,num:R.num,rows:R.rows.map(function(r){return r.c})}:null)})()`))
+    for (const [key, report, query, code] of REPORTS) {
+      const name = code ? `${report} of ${code}` : report
+      const shownByDemo = JSON.parse(demo.ask(`(function(){const before=REPS.r,account=REPS.acc;REPS.r=${JSON.stringify(key)};${code ? `REPS.acc=${JSON.stringify(code)};` : ''}const R=REPF[REPS.r][1]();REPS.r=before;REPS.acc=account;return JSON.stringify(R?{cols:R.cols,num:R.num,rows:R.rows.map(function(r){return r.c})}:null)})()`))
       if (!shownByDemo) continue
-      const document = await api(`/api/books/documents/${name}?${query}`)
+      const document = code && !accounts.some((account) => account.code === code) ? { sections: [] } : await api(`/api/books/documents/${report}?${query}`)
       const numeric = new Set(shownByDemo.num)
       const wording = (row) => row.filter((_, index) => !numeric.has(index)).map((cell) => String(cell).trim()).join(' | ')
       const amounts = (row) => row.filter((_, index) => numeric.has(index)).map(amountOf).join(' ')
@@ -783,38 +797,117 @@ async function main() {
   const today = new Date().toISOString().slice(0, 10)
   // the demo's lists open on the period from the start of its open books to today
   const start = String(demo.ask('typeof START === "string" ? START : ""')) || `${today.slice(0, 7)}-01`
+  const context = { api, demo, receipts: made, today, year: Number(today.slice(0, 4)), range: `from=${start}&to=${today}` }
   const result = new Result()
-  await check({ api, demo, screens, result, receipts: made, today, year: Number(today.slice(0, 4)), range: `from=${start}&to=${today}` })
-  demo.close()
+  await check({ ...context, screens, result })
 
-  const { figures, blanks } = result
-  const differing = figures.filter((figure) => !figure.ok)
+  const report = (title, { figures, blanks }) => {
+    const differing = figures.filter((figure) => !figure.ok)
+    print('')
+    print(title)
+    print('screen    figures that agree')
+    for (const screen of live.SCREENS) {
+      const mine = figures.filter((figure) => figure.screen === screen)
+      print(`${screen.padEnd(9)} ${String(mine.filter((figure) => figure.ok).length).padStart(5)} / ${String(mine.length).padEnd(5)}${mine.length === 0 ? ' (no figures on this screen)' : ''}`)
+    }
+    print(`${'ALL'.padEnd(9)} ${String(figures.length - differing.length).padStart(5)} / ${figures.length}`)
+    print(`Cells the demo leaves empty: ${blanks.agree} of ${blanks.total} are empty or zero in Books too.`)
+    if (args['--all']) {
+      print('\nEvery figure:')
+      for (const figure of figures) print(`  ${figure.ok ? 'same  ' : 'DIFFER'} [${figure.screen}] ${figure.where}: demo ${figure.demo}, Books ${figure.books}`)
+    }
+    if (differing.length > 0) {
+      print(`\n${differing.length} figure(s) do not agree:`)
+      for (const figure of differing) print(`  [${figure.screen}] ${figure.where}: demo ${figure.demo}, Books ${figure.books}${figure.why ? ` (${figure.why})` : ''}`)
+    } else print('\nEvery figure agrees.')
+    return differing
+  }
+
   print('')
   print(`Books against the admin's demo, both from the data in ${demoFolder}`)
   print(`Period of the lists: ${start} to ${today}.${args['--with-decisions'] ? " The admin's decisions on ledger lines and invoice numbers were APPLIED." : ''}`)
   for (const note of loaded.result.notes.filter((entry) => /admin's decision/.test(entry))) print(`  applied: ${note}`)
   for (const receipt of made.skipped) print(`  receipt ${receipt.number} was not made: ${receipt.reason}`)
-  print('')
-  print('screen    figures that agree')
-  for (const screen of live.SCREENS) {
-    const mine = figures.filter((figure) => figure.screen === screen)
-    print(`${screen.padEnd(9)} ${String(mine.filter((figure) => figure.ok).length).padStart(5)} / ${String(mine.length).padEnd(5)}${mine.length === 0 ? ' (no figures on this screen)' : ''}`)
+  const differing = report('1. As the books are', result)
+
+  // ---- the same new site cost typed into both ----
+  let typed = null
+  let after = null
+  let differingAfter = []
+  let changed = null
+  let differingChanged = []
+  let deleted = null
+  let differingDeleted = []
+  if (!args['--no-site-cost']) {
+    const amount = Number(args['--site-cost'] ?? 1000)
+    if (!(amount > 0)) throw new Error('--site-cost must be an amount above zero')
+    const choice = live.siteCostChoice(demo)
+    // how many lines the general ledger of each account has in the demo, before and after: the accounts whose
+    // ledger grows are the ones the new line posts to
+    const ledgerSizes = () => JSON.parse(demo.ask('(function(){const before=REPS.r,account=REPS.acc,sizes={};REPS.r="gl";for(const p of GL())if(!(p.code in sizes)){REPS.acc=p.code;sizes[p.code]=REPF.gl[1]().rows.length}REPS.r=before;REPS.acc=account;return JSON.stringify(sizes)})()'))
+    const sizesBefore = ledgerSizes()
+    const description = 'Site cost typed for the check'
+    // the demo takes a date from the start of its open books on
+    const date = today < start ? start : today
+    const answer = await live.typeMoneyOut(demo, { date, account: choice.account, category: choice.category, project: choice.project, who: choice.supplier, amount, description })
+    // Books: what its Money out screen sends when the same is picked there
+    const admin = loaded.company.admin
+    const accounts = (await admin.get('/api/books/accounts')).json
+    const place = accounts.filter((account) => account.kind === 'money' && account.project_id !== null && account.name === choice.accountName)
+    if (place.length !== 1) throw new Error(`Books has ${place.length} project accounts named like the demo's first project account`)
+    const categories = (await admin.get('/api/books/categories')).json
+    const category = categories.find((entry) => entry.direction === 'out' && entry.to_project_account && entry.is_active)
+    if (!category) throw new Error('Books offers no site-cost category on Money out')
+    const suppliers = (await admin.get('/api/books/suppliers')).json.suppliers.filter((supplier) => supplier.name === choice.supplier)
+    if (suppliers.length !== 1) throw new Error(`Books has ${suppliers.length} suppliers named like the demo's first supplier`)
+    const saved = await admin.post('/api/books/money-out', { entry_date: date, money_account_id: place[0].id, category_id: category.id, amount, project_id: place[0].project_id, description, external_ref: null, supplier_id: suppliers[0].id, employee_id: null, counterparty_name: null })
+    if (saved.status !== 201) throw new Error(`Books did not save the site cost: ${saved.status} ${JSON.stringify(saved.json).slice(0, 300)}`)
+    typed = { amount, date, demo_answer: answer.message, demo_lines: answer.added, demo_fee_percent: choice.percent, books_fee: Number(saved.json.fee_amount ?? 0), books_fee_percent: Number(saved.json.fee_percent ?? 0) }
+    const sizesAfter = ledgerSizes()
+    const ledgers = Object.keys(sizesAfter).filter((code) => sizesAfter[code] !== (sizesBefore[code] ?? 0))
+    typed.ledgers = ledgers
+    cache.clear()
+    after = new Result()
+    await check({ ...context, screens: live.screensFromDemo(demo), result: after, ledgers })
+    // what the two said when the line was saved
+    after.figure('out', 'the fee charged when the site cost was saved', String(Math.round(amount * choice.percent) / 100), typed.books_fee)
+    after.figure('out', 'the fee percent of the project account', String(choice.percent), typed.books_fee_percent)
+    print('')
+    print(`The demo answered: ${answer.message.replace(/\$[\d,.]+/g, '$…')} (${answer.added} line(s) added)`)
+    differingAfter = report(`2. After the same site cost of ${amount} typed into both (first project account, first supplier, ${date})`, after)
+
+    // ---- the amount of that site cost changed in both: the fee must follow ----
+    const more = Math.round(amount * 150) / 100
+    await live.changeMoneyOutAmount(demo, answer.id, more)
+    // Books: what its Money out screen sends when Edit is pressed, the amount changed and the form saved
+    const corrected = await admin.post(`/api/books/entries/${saved.json.id}/correct`, { amount: more })
+    if (corrected.status >= 300) throw new Error(`Books did not change the site cost: ${corrected.status} ${JSON.stringify(corrected.json).slice(0, 300)}`)
+    typed.changed_to = more
+    typed.books_fee_after_change = Number(corrected.json.fee_amount ?? 0)
+    cache.clear()
+    changed = new Result()
+    await check({ ...context, screens: live.screensFromDemo(demo), result: changed, ledgers })
+    changed.figure('out', 'the fee charged when the changed site cost was saved', String(Math.round(more * choice.percent) / 100), typed.books_fee_after_change)
+    differingChanged = report(`3. After the amount of that site cost is changed to ${more} in both`, changed)
+
+    // ---- that site cost deleted in both: everything must be as it was ----
+    typed.demo_lines_deleted = await live.deleteMoneyOut(demo, answer.id)
+    // Books: what its Money out screen sends when Delete is pressed
+    const removed = await admin.post(`/api/books/entries/${corrected.json.id}/reverse`, { reason: 'Deleted', cancel_payment: true })
+    if (removed.status >= 300) throw new Error(`Books did not delete the site cost: ${removed.status} ${JSON.stringify(removed.json).slice(0, 300)}`)
+    cache.clear()
+    deleted = new Result()
+    await check({ ...context, screens: live.screensFromDemo(demo), result: deleted, ledgers })
+    differingDeleted = report('4. After that site cost is deleted in both', deleted)
   }
-  print(`${'ALL'.padEnd(9)} ${String(figures.length - differing.length).padStart(5)} / ${figures.length}`)
-  print(`Cells the demo leaves empty: ${blanks.agree} of ${blanks.total} are empty or zero in Books too.`)
-  if (args['--all']) {
-    print('\nEvery figure:')
-    for (const figure of figures) print(`  ${figure.ok ? 'same  ' : 'DIFFER'} [${figure.screen}] ${figure.where}: demo ${figure.demo}, Books ${figure.books}`)
-  }
-  if (differing.length > 0) {
-    print(`\n${differing.length} figure(s) do not agree:`)
-    for (const figure of differing) print(`  [${figure.screen}] ${figure.where}: demo ${figure.demo}, Books ${figure.books}${figure.why ? ` (${figure.why})` : ''}`)
-  } else print('\nEvery figure agrees.')
+  demo.close()
+
   if (outFile) {
-    fs.writeFileSync(outFile, JSON.stringify({ demo: demoFolder, from: start, to: today, decisions: Boolean(args['--with-decisions']), agree: figures.length - differing.length, total: figures.length, blanks, figures }, null, 1))
+    const part = (one, list) => ({ agree: one.figures.length - list.length, total: one.figures.length, blanks: one.blanks, figures: one.figures })
+    fs.writeFileSync(outFile, JSON.stringify({ demo: demoFolder, from: start, to: today, decisions: Boolean(args['--with-decisions']), ...part(result, differing), after_site_cost: after ? { typed, ...part(after, differingAfter) } : null, after_change: changed ? part(changed, differingChanged) : null, after_delete: deleted ? part(deleted, differingDeleted) : null }, null, 1))
     print(`\nSaved to ${outFile}`)
   }
-  process.exit(differing.length === 0 ? 0 : 1)
+  process.exit(differing.length + differingAfter.length + differingChanged.length + differingDeleted.length === 0 ? 0 : 1)
 }
 
 main().catch((error) => {

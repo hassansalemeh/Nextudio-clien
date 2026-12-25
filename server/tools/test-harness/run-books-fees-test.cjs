@@ -174,7 +174,7 @@ async function main() {
   await a.put(`/api/books/projects/${p3.projectId}/fee-settings`, { fee_percent: 20, fees_count_as: 'contracting' })
   const cost3b = await a.post(`/api/books/entries/${cost3.id}/correct`, { amount: 800 })
   f = await fees(a, p3.projectId)
-  record('fees use the corrected version, at the rate first charged (10% of 800, not 20%)', cost3b.json.fee_amount === '80.00' && cost3b.json.fee_percent === '10.00' && f.charged === '80.00', `${cost3b.json?.fee_amount} ${f.charged}`)
+  record("fees use the corrected version, at the project's rate of the day (20% of 800, not the 10% first charged)", cost3b.json.fee_amount === '160.00' && cost3b.json.fee_percent === '20.00' && f.charged === '160.00', `${cost3b.json?.fee_amount} ${f.charged}`)
   const moved = await a.post(`/api/books/entries/${cost3b.json.id}/correct`, { project_id: p1.projectId })
   record('moving a site cost to another project charges that project at its own rate (12.5% of 800)', moved.status === 200 && moved.json.fee_amount === '100.00' && (await fees(a, p3.projectId)).charged === '0.00', `${moved.json?.fee_amount}`)
 
