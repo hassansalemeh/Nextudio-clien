@@ -55,6 +55,11 @@ import {
 // Site Accounts is switched on per company (organizations.site_accounts_enabled). For a company that
 // has it off, every route below answers exactly as if the space did not exist for them.
 function siteAccountsEnabled(req: Request, res: Response, next: NextFunction) {
+  // Once this company's books were imported into Books and checked, Site Accounts can still be read but not changed
+  if (req.user?.siteAccountsArchived && req.method !== 'GET') {
+    res.status(403).json({ error: 'Site Accounts is archived: this company now keeps its money in Books' })
+    return
+  }
   if (req.user?.siteAccountsEnabled) return next()
   res.status(403).json({ error: 'Site Accounts is not switched on for this company' })
 }

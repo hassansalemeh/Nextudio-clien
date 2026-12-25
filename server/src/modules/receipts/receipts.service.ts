@@ -7,6 +7,7 @@ import { createPaymentWithinTransaction } from '../payments/payments.service'
 import * as paymentsRepository from '../payments/payments.repository'
 import type { createReceiptBody } from './receipts.schemas'
 import * as receiptsRepository from './receipts.repository'
+import { reverseBooksEntryForPayment } from '../books/payment-hook'
 
 type ReceiptInput = Omit<z.infer<typeof createReceiptBody>, 'receipt_number'> & { receipt_number: string }
 
@@ -192,6 +193,7 @@ export async function cancelReceipt(organizationId: string, id: string, reason: 
 
     await receiptsRepository.updateReceiptCancelled(tx, id, cancelledBy, reason)
     if (receipt.payment_id) {
+      await reverseBooksEntryForPayment(tx, organizationId, receipt.payment_id, cancelledBy, reason)
       await paymentsRepository.updatePaymentCancelled(tx, receipt.payment_id, cancelledBy, reason)
     }
   })

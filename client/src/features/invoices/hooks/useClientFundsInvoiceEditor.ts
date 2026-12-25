@@ -4,6 +4,7 @@ import { useToast } from '../../../shared/components/Toast'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { addDays, daysBetween, localDateString } from '../../../shared/lib/timeUtils'
 import { fetchClientsForInvoices, fetchInvoice, fetchNextClientFundsInvoiceNumber, fetchProjectsForInvoices, saveClientFundsInvoice } from '../api'
+import { VAT_RATE_PERCENT } from '../../estimates/constants'
 import type { ClientFundsClient, ClientFundsItemForm, ClientFundsProject } from '../types'
 
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -32,7 +33,7 @@ function emptyForm() {
 }
 
 let nextKey = 1
-const newItem = (): ClientFundsItemForm => ({ key: nextKey++, name: '', description: '', quantity: '1', unit: 'ls', unit_price: '' })
+const newItem = (): ClientFundsItemForm => ({ key: nextKey++, name: '', description: '', quantity: '1', unit: 'ls', unit_price: '', vat: false })
 
 // Everything the Client Funds invoice editor page needs: form state, derived totals, and every handler the
 // page's sections call. Kept as one hook so the page itself stays presentational.
@@ -104,6 +105,7 @@ export function useClientFundsInvoiceEditor() {
         quantity: String(Number(item.quantity)),
         unit: item.unit,
         unit_price: String(Number(item.unit_price)),
+        vat: Boolean(item.vat),
       }))
     )
     setLocked(invoice.paid > 0)
@@ -150,6 +152,11 @@ export function useClientFundsInvoiceEditor() {
     })
   }
 
+  const toggleItemVat = (key: number) => {
+    setSaved(false)
+    setItems((previous) => previous.map((item) => (item.key === key ? { ...item, vat: !item.vat } : item)))
+  }
+
   const addItem = () => {
     setSaved(false)
     setItems((previous) => [...previous, newItem()])
@@ -164,7 +171,10 @@ export function useClientFundsInvoiceEditor() {
   const subtotal = round2(items.reduce((sum, item) => sum + lineAmount(item), 0))
   const discountValue = Number(form.discount_value) || 0
   const discount = form.discount_type === 'percent' ? round2((subtotal * discountValue) / 100) : discountValue
-  const total = round2(subtotal - discount)
+  // VAT: the ticked lines, after the discount, at the fixed rate
+  const vatLines = items.reduce((sum, item) => sum + (item.vat ? lineAmount(item) : 0), 0)
+  const vat = subtotal > 0 && vatLines > 0 ? round2((vatLines * (1 - discount / subtotal) * VAT_RATE_PERCENT) / 100) : 0
+  const total = round2(subtotal - discount + vat)
 
   const client = clients.find((c) => c.id === form.client_id)
   const clientProjects = projects.filter((p) => !form.client_id || p.client_id === form.client_id)
@@ -231,6 +241,7 @@ export function useClientFundsInvoiceEditor() {
           quantity: Number(item.quantity),
           unit: item.unit,
           unit_price: Number(item.unit_price),
+          vat: item.vat,
         })),
       })
       setSaved(true)
@@ -279,12 +290,14 @@ export function useClientFundsInvoiceEditor() {
     update,
     updateInvoiceDate,
     updateItem,
+    toggleItemVat,
     moveItem,
     addItem,
     deleteItem,
     lineAmount,
     subtotal,
     discount,
+    vat,
     total,
     client,
     clientProjects,

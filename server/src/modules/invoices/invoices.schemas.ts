@@ -19,6 +19,8 @@ const invoiceItemSchema = z.object({
   quantity: z.number({ error: 'quantity must be a number' }).finite().positive('quantity must be greater than 0'),
   unit: z.enum(UNITS, { error: `unit must be one of ${UNITS.join(', ')}` }),
   unit_price: z.number({ error: 'unit price must be a number' }).finite().min(0, 'unit price must be 0 or more'),
+  // VAT applies to this line (fixed rate, after the discount)
+  vat: z.boolean({ error: 'vat must be true or false' }).optional().default(false),
 })
 
 const invoiceItemsField = z.array(invoiceItemSchema).max(MAX_ITEMS, `An invoice can have at most ${MAX_ITEMS} items`).optional().default([])
@@ -65,6 +67,12 @@ export const createClientFundsInvoiceBody = clientFundsHeaderShape.extend({
 })
 
 export const updateClientFundsInvoiceBody = clientFundsHeaderShape
+
+// How an invoice is collected: whether it is a retention, and what was written off (never collected)
+export const updateInvoiceCollectionBody = z.object({
+  is_retention: z.boolean({ error: 'is_retention must be true or false' }),
+  written_off: z.number({ error: 'The written-off amount must be a number' }).finite().min(0, 'The written-off amount must be 0 or more'),
+})
 
 export const updateInvoiceContractBody = z.object({
   contract_terms: optionalLongText('Contract terms'),

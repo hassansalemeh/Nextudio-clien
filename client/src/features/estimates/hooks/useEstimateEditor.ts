@@ -14,6 +14,7 @@ import {
   fetchProjectsForEstimates,
   saveEstimate,
 } from '../api'
+import { VAT_RATE_PERCENT } from '../constants'
 import type { Client, EstimateLinks, ItemForm, Project } from '../types'
 
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -49,7 +50,7 @@ function emptyForm() {
 }
 
 let nextKey = 1
-const newItem = (): ItemForm => ({ key: nextKey++, name: '', description: '', quantity: '1', unit: 'sqm', unit_price: '', is_free: false })
+const newItem = (): ItemForm => ({ key: nextKey++, name: '', description: '', quantity: '1', unit: 'sqm', unit_price: '', is_free: false, vat: false })
 
 // Everything the estimate editor page needs: form state, derived totals, and every handler the page's
 // sections call. Kept as one hook (rather than split further) because every piece of state here feeds the
@@ -135,6 +136,7 @@ export function useEstimateEditor() {
         unit: item.unit,
         unit_price: item.is_free ? '' : String(Number(item.unit_price)),
         is_free: Boolean(item.is_free),
+        vat: Boolean(item.vat),
       }))
     )
     setLinks({
@@ -196,8 +198,13 @@ export function useEstimateEditor() {
   const toggleItemFree = (key: number) => {
     setSaved(false)
     setItems((previous) =>
-      previous.map((item) => (item.key === key ? { ...item, is_free: !item.is_free, unit_price: item.is_free ? item.unit_price : '' } : item))
+      previous.map((item) => (item.key === key ? { ...item, is_free: !item.is_free, vat: item.is_free ? item.vat : false, unit_price: item.is_free ? item.unit_price : '' } : item))
     )
+  }
+
+  const toggleItemVat = (key: number) => {
+    setSaved(false)
+    setItems((previous) => previous.map((item) => (item.key === key ? { ...item, vat: !item.vat } : item)))
   }
 
   const moveItem = (index: number, direction: -1 | 1) => {
@@ -229,7 +236,10 @@ export function useEstimateEditor() {
   const subtotal = isLumpSum ? round2(Number(form.lump_sum_fee) || 0) : itemsSubtotal
   const discountValue = Number(form.discount_value) || 0
   const discount = form.discount_type === 'percent' ? round2((subtotal * discountValue) / 100) : discountValue
-  const total = round2(subtotal - discount)
+  // VAT: the ticked lines, after the discount, at the fixed rate (itemized pricing only)
+  const vatLines = isLumpSum ? 0 : items.reduce((sum, item) => sum + (item.vat ? lineAmount(item) : 0), 0)
+  const vat = subtotal > 0 && vatLines > 0 ? round2((vatLines * (1 - discount / subtotal) * VAT_RATE_PERCENT) / 100) : 0
+  const total = round2(subtotal - discount + vat)
 
   const client = clients.find((c) => c.id === form.client_id)
 
@@ -289,6 +299,7 @@ export function useEstimateEditor() {
           unit: item.unit,
           unit_price: item.is_free ? 0 : Number(item.unit_price),
           is_free: item.is_free,
+          vat: item.vat && !item.is_free && !isLumpSum,
         })),
       })
       applyEstimate(estimate)
@@ -421,6 +432,7 @@ export function useEstimateEditor() {
     updateEstimateDate,
     updateItem,
     toggleItemFree,
+    toggleItemVat,
     moveItem,
     addItem,
     deleteItem,
@@ -428,6 +440,7 @@ export function useEstimateEditor() {
     lineAmount,
     subtotal,
     discount,
+    vat,
     total,
     client,
     chooseClient,

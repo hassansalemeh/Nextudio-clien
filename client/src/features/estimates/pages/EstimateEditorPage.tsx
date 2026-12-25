@@ -35,6 +35,7 @@ function EstimateEditorPage() {
     updateEstimateDate,
     updateItem,
     toggleItemFree,
+    toggleItemVat,
     moveItem,
     addItem,
     deleteItem,
@@ -42,6 +43,7 @@ function EstimateEditorPage() {
     lineAmount,
     subtotal,
     discount,
+    vat,
     total,
     client,
     chooseClient,
@@ -159,6 +161,7 @@ function EstimateEditorPage() {
             currency={form.currency}
             updateItem={updateItem}
             toggleItemFree={toggleItemFree}
+            toggleItemVat={toggleItemVat}
             moveItem={moveItem}
             deleteItem={deleteItem}
             addItem={addItem}
@@ -171,6 +174,7 @@ function EstimateEditorPage() {
             discountValue={form.discount_value}
             onDiscountValueChange={(value) => update('discount_value', value)}
             discount={discount}
+            vat={vat}
             onCurrencyChange={(value) => update('currency', value)}
             total={total}
             termValues={{

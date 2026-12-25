@@ -91,13 +91,18 @@ const NO_BODY_ROUTES = new Set([
   'POST /api/estimates/:estimateId/approve',
   'POST /api/estimates/:estimateId/duplicate',
   'POST /api/reminders/preview',
+  'POST /api/books/corrections/:id/undo',
+  'POST /api/books/statements/:id/match',
+  'POST /api/books/statements/:id/lines/:lineId/unmatch',
+  'POST /api/books/statements/:id/lines/:lineId/ignore',
+  'POST /api/books/statements/:id/lines/:lineId/unignore',
 ])
 
 // Routes whose body schema makes every field optional, by design (see their .schemas.ts for why) - an empty
 // body is genuinely valid input here, so it sails through validation and then 404s on this test's made-up id
 // (1) instead of 400. The "wrong types / bogus ids / bad dates / overlong strings" body below still must 400
 // on these like everywhere else.
-const EMPTY_BODY_MAY_BE_VALID_ROUTES = new Set(['PUT /api/invoices/:invoiceId/contract', 'POST /api/pending-work-entries/:id/approve'])
+const EMPTY_BODY_MAY_BE_VALID_ROUTES = new Set(['PUT /api/invoices/:invoiceId/contract', 'POST /api/pending-work-entries/:id/approve', 'POST /api/books/entries/:id/correct'])
 
 // This route checks "is this entry still pending" before the body is even looked at (see
 // pending-work.routes.ts), and seeding a real pending entry needs a whole employee + clock-in + manual-entry
@@ -295,8 +300,9 @@ async function main() {
 
   // ---- seed one company with one admin ----
   // site_accounts_enabled: the Site Accounts routes answer 403 for a company that has the space off, before
-  // any validation runs - it has to be on here so their validation is actually what gets tested.
-  const org = await db.query("insert into organizations (name, site_accounts_enabled) values ('Validation Test Co', true) returning id")
+  // any validation runs - it has to be on here so their validation is actually what gets tested. The same goes
+  // for books_enabled and the Books routes.
+  const org = await db.query("insert into organizations (name, site_accounts_enabled, books_enabled) values ('Validation Test Co', true, true) returning id")
   const orgId = org.rows[0].id
 
   const ADMIN_EMAIL = 'validation-test-admin@nextudio.local'

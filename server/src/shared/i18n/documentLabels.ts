@@ -39,6 +39,8 @@ export type DocumentLabels = {
   amount: string
   free: string
   subtotal: string
+  vat: string
+  vatNumber: string
   lumpSumFee: string
   discount: string
   grandTotal: string
@@ -106,6 +108,8 @@ const en: DocumentLabels = {
   amount: 'Amount',
   free: 'Free',
   subtotal: 'Subtotal',
+  vat: 'VAT',
+  vatNumber: 'VAT No.',
   lumpSumFee: 'Lump Sum Fee',
   discount: 'Discount',
   grandTotal: 'Grand Total',
@@ -174,6 +178,8 @@ const fr: DocumentLabels = {
   amount: 'Montant',
   free: 'Gratuit',
   subtotal: 'Sous-total',
+  vat: 'TVA',
+  vatNumber: 'N° TVA',
   lumpSumFee: 'Forfait global',
   discount: 'Remise',
   grandTotal: 'Total général',
@@ -242,6 +248,8 @@ const ar: DocumentLabels = {
   amount: 'المبلغ',
   free: 'مجاني',
   subtotal: 'المجموع الفرعي',
+  vat: 'ضريبة القيمة المضافة',
+  vatNumber: 'الرقم الضريبي',
   lumpSumFee: 'المبلغ الإجمالي المقطوع',
   discount: 'الخصم',
   grandTotal: 'الإجمالي الكلي',
