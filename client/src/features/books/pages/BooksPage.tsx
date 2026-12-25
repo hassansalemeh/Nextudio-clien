@@ -18,7 +18,6 @@ import EstimatesTab from '../components/EstimatesTab'
 import FeesTab from '../components/FeesTab'
 import MoneyTab from '../components/MoneyTab'
 import MonthCloseTab from '../components/MonthCloseTab'
-import OverviewTab from '../components/OverviewTab'
 import PartnersTab from '../components/PartnersTab'
 import CustomersTab from '../components/CustomersTab'
 import { EmployeesTab, SuppliersTab } from '../components/PeopleTabs'
@@ -29,7 +28,8 @@ import ToCollectTab from '../components/ToCollectTab'
 import TransfersTab from '../components/TransfersTab'
 import VouchersTab from '../components/VouchersTab'
 
-// The sections of the sidebar, in the order of the admin's demo. Each keeps its own address, /books/<key>.
+// The sections of the sidebar, in the order of the admin's demo. Each keeps its own address, /books/<key>, and
+// writes its own title.
 const SECTIONS = [
   { key: 'dashboard', label: 'Dashboard' },
   { key: 'money-in', label: 'Money in' },
@@ -50,18 +50,14 @@ const SECTIONS = [
   { key: 'settings', label: 'Settings' },
 ]
 
-// The Dashboard has two views: the year, and today's balances with what is waiting (/books/overview)
-const DASHBOARD_VIEWS = [
-  { key: 'dashboard', label: 'The year' },
-  { key: 'overview', label: 'Today' },
-]
-
 // Books: the company's accounting. A full-screen space of its own (drawn without the app's sidebar, like Site
 // Accounts), with its own sidebar: one section per job. Each section keeps its own address, /books/<tab>, so Back
 // and refresh work.
 function BooksPage() {
   const navigate = useNavigate()
-  const tab = useLocation().pathname.split('/')[2] || 'dashboard'
+  // an address that is no section (an old bookmark) opens the Dashboard
+  const asked = useLocation().pathname.split('/')[2]
+  const tab = SECTIONS.some((item) => item.key === asked) ? asked : 'dashboard'
   const spaceRef = useRef<HTMLDivElement>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [categories, setCategories] = useState<Category[]>([])
@@ -71,9 +67,13 @@ function BooksPage() {
 
   const reload = useCallback(async () => {
     try {
-      const [accountRows, categoryRows] = await Promise.all([booksGet<Account[]>('/accounts'), booksGet<Category[]>('/categories')])
+      // the projects are read again too, so that a project made in Books shows in every project list at once
+      const [accountRows, categoryRows, projectsResponse] = await Promise.all([booksGet<Account[]>('/accounts'), booksGet<Category[]>('/categories'), apiGet('/api/projects')])
+      if (!projectsResponse.ok) throw new Error('Could not load projects.')
+      const projectRows: Project[] = await projectsResponse.json()
       setAccounts(accountRows)
       setCategories(categoryRows)
+      setProjects([...projectRows].sort((a, b) => a.name.localeCompare(b.name)))
       setError('')
     } catch (err) {
       setError(getErrorMessage(err, 'Could not load the books.'))
@@ -84,10 +84,6 @@ function BooksPage() {
 
   useEffect(() => {
     reload()
-    apiGet('/api/projects')
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error('Could not load projects.'))))
-      .then((rows: Project[]) => setProjects([...rows].sort((a, b) => a.name.localeCompare(b.name))))
-      .catch((err) => setError(getErrorMessage(err, 'Could not load projects.')))
   }, [reload])
 
   // a new section starts at its top
@@ -104,39 +100,32 @@ function BooksPage() {
 
   const data: BooksData = { accounts, categories, projects, reload }
   const needsSetup = !loading && accounts.filter((account) => account.kind === 'money').length === 0
-  // "Today" is a view of the Dashboard, so the Dashboard stays the chosen section there
-  const section = tab === 'overview' ? 'dashboard' : tab
+  const section = tab
 
   return (
     <div className={styles.space} ref={spaceRef}>
       <aside className={styles.sidebar}>
-        <button type="button" className={styles.back} onClick={goBack}>
-          <span aria-hidden="true">←</span> Back to Control
-        </button>
-        <p className={styles.brand}>Books</p>
+        <img className={styles.logo} src="/nextudio-logo.webp" alt="Nextudio" />
+        <small className={styles.logoNote}>Accounting system</small>
         <nav className={styles.nav} aria-label="Books sections">
           {SECTIONS.map((item) => (
             <Link key={item.key} to={`/books/${item.key}`} aria-current={section === item.key ? 'page' : undefined} className={styles.navItem + (section === item.key ? ' ' + styles.navItemActive : '')}>{item.label}</Link>
           ))}
         </nav>
+        <button type="button" className={styles.back} onClick={goBack}>
+          <span aria-hidden="true">←</span> Back to Control
+        </button>
       </aside>
       <main className={styles.body}>
-      <h1>{SECTIONS.find((item) => item.key === section)?.label ?? 'Books'}</h1>
-      {section === 'dashboard' && (
-        <div className={styles.tabs}>
-          {DASHBOARD_VIEWS.map((view) => <Link key={view.key} to={`/books/${view.key}`} className={styles.tab + (tab === view.key ? ' ' + styles.tabActive : '')}>{view.label}</Link>)}
-        </div>
-      )}
       {error && <p className="error-message">{error}</p>}
       {needsSetup && tab !== 'settings' && (
         <p className={styles.notice}>Start in <NavLink to="/books/settings">Settings</NavLink>: add the money accounts (safe, Whish, banks, card) with their codes, the income and cost accounts, and the categories.</p>
       )}
       {loading ? <PageLoader label="Loading the books..." /> : (
         <>
-          {tab === 'overview' && <OverviewTab />}
           {tab === 'dashboard' && <DashboardTab data={data} />}
-          {tab === 'accounts' && <AccountsTab data={data} />}
-          {tab === 'partners' && <PartnersTab />}
+          {tab === 'accounts' && <AccountsTab />}
+          {tab === 'partners' && <PartnersTab data={data} />}
           {tab === 'money-in' && <MoneyTab key="in" direction="in" data={data} />}
           {tab === 'money-out' && <MoneyTab key="out" direction="out" data={data} />}
           {tab === 'transfers' && <TransfersTab data={data} />}

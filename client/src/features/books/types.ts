@@ -63,6 +63,12 @@ export type Entry = {
   open_item_ref: string | null
   payment_id: string | null
   external_ref: string | null
+  // how the imported books named the line, whether it is of their closed year ('history') or typed after, and their
+  // own id of the line (several entries with one id are one line there). Empty on a line made in Books.
+  source_label?: string | null
+  source_part?: string | null
+  source_type?: string | null
+  source_line?: string | null
   reversal_of_id: string | null
   reversed_at: string | null
   reverse_reason: string | null
@@ -213,7 +219,7 @@ export type ToCollect = {
   site_works_to_collect: string
 }
 
-export type SupplierRow = { id: string; name: string; trade: string | null; phone: string | null; is_active: boolean; paid: string; payments: number; last_paid: string | null; code: string | null; email: string | null; is_monthly_provider: boolean; monthly_amount: string | null; category_id: string | null; provider_paid_this_month: boolean }
+export type SupplierRow = { id: string; name: string; trade: string | null; phone: string | null; notes?: string | null; projects?: string; is_active: boolean; paid: string; payments: number; last_paid: string | null; code: string | null; email: string | null; is_monthly_provider: boolean; monthly_amount: string | null; category_id: string | null; provider_paid_this_month: boolean }
 export type EmployeeRow = { id: string; full_name: string; position: string; monthly_salary: string; is_active: boolean; paid_in_month: string; paid_in_year: string; last_paid: string | null; salary_paid_for_month: boolean }
 
 export type Locks = { open_months?: { month: string; lines: number; money_in: string; money_out: string }[]; locked_through: string | null; site_accounts_archived: boolean; months: { month: string; locked_at: string }[]; reopened: { month: string; locked_at: string; unlocked_at: string; reason: string | null }[]; log: { id: string; action: 'lock' | 'reopen' | 'start_date'; month: string | null; locked_through: string | null; reason: string | null; at: string; by: string | null }[] }
@@ -243,7 +249,7 @@ export const PROJECT_TYPE_LABELS: Record<ProjectType, string> = { design: 'Desig
 export type ProjectSetting = { project_id: string; project_type: ProjectType | null; fees_count_as: 'contracting' | 'design' }
 
 // A customer: a client of the app with its code in the chart. Never the same card as a supplier.
-export type CustomerRow = { id: string; name: string; code: string | null; contact_name: string | null; email: string | null; phone: string | null; projects: string; invoiced: string; paid: string; written_off: string; to_pay: string; also_supplier_id: string | null }
+export type CustomerRow = { id: string; name: string; code: string | null; contact_name: string | null; email: string | null; phone: string | null; address?: string | null; projects: string; invoiced: string; paid: string; written_off: string; to_pay: string; also_supplier_id: string | null }
 
 export type ProjectFees = {
   project_id: string
@@ -272,10 +278,11 @@ export type Correction = {
 }
 
 // A report as rows: what the screen shows and what the PDF prints are the same thing
-export type ReportSection = { heading?: string; columns: { label: string; right?: boolean }[]; rows: string[][]; total?: string[]; note?: string }
+// kinds, when given, has one value per row: 'h' a heading across the table, 't' a total, 's' a quieter row
+export type ReportSection = { heading?: string; columns: { label: string; right?: boolean }[]; rows: string[][]; kinds?: string[]; total?: string[]; note?: string }
 export type ReportDocument = { name: string; title: string; subtitle: string; sections: ReportSection[] }
 
-export type PartnerRow = { id: string; code: string | null; name: string; is_active: boolean; opening: string; put_in: string; paid: string; balance: string }
+export type PartnerRow = { id: string; code: string | null; name: string; is_active: boolean; opening: string; put_in: string; paid: string; balance: string; lines?: number }
 export type Partners = { partners: PartnerRow[]; totals: { put_in: string; paid: string; balance: string } }
 
 export type FeeSummary = { payments: string; fees_on_payments: string; payments_and_fees: string; taken_from_site: string; fees_charged: string; collected: string; not_collected: string }
@@ -295,6 +302,10 @@ export type Dashboard = {
   // fees charged on site costs whose cash is still in the project accounts (all projects, or the one chosen)
   fees_not_moved: string
   accounts: { account_id: string; code: string; name: string; note: string | null; opening: string; in: string; out: string; now: string }[]
+  // only for the company: every account of its own with what it holds today (and the clients' money it states it
+  // keeps), and every project's own account with the fees charged inside it and what is left for the client
+  company_accounts: { account_id: string; code: string; name: string; note: string | null; now: string; clients_money_kept: string | null }[]
+  project_accounts: { account_id: string; project_id: string; code: string; name: string; note: string | null; cash: string; fees_inside: string; clients_money: string }[]
   months: { month: string; in: string; out: string }[]
   month: string
   categories: { label: string; in: string; out: string }[]

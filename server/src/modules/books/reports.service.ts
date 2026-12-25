@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import { prisma } from '../../db'
 import { HttpError } from '../../shared'
 import * as accountsRepository from './accounts.repository'
-import { balanceCents, DEBIT_KINDS, fromCents, roundCents } from './books.shared'
+import { balanceCents, cents, DEBIT_KINDS, fromCents, roundCents } from './books.shared'
 import type { openItemBody, paySalaryBody, supplierBody } from './books.schemas'
 import * as entriesRepository from './entries.repository'
 import * as feesRepository from './fees.repository'
@@ -48,7 +48,7 @@ export async function accountStatement(organizationId: string, accountId: string
     // "in" is what makes this account's balance go up: a debit for money and costs, a credit for the rest
     const up = sign > 0 ? line.debit : line.credit
     const down = sign > 0 ? line.credit : line.debit
-    return { ...line, debit: fromCents(line.debit), credit: fromCents(line.credit), money_in: fromCents(up), money_out: fromCents(down), balance: fromCents(running) }
+    return { ...line, fee_charged: fromCents(line.fee_charged), debit: fromCents(line.debit), credit: fromCents(line.credit), money_in: fromCents(up), money_out: fromCents(down), balance: fromCents(running) }
   })
   return {
     account: { id: accountId, code: account.code, name: account.name, kind: account.kind },
@@ -60,6 +60,40 @@ export async function accountStatement(organizationId: string, accountId: string
     closing_balance: fromCents(running),
     lines,
   }
+}
+
+// Every money account over the dates, as its own statement gives it: the company's own accounts, then each
+// project's own account (client money), in the order they were added. With the clients' money a company account
+// states it keeps, and for a project's account the fees charged inside it that are not moved yet and its fee rate.
+export async function moneyAccounts(organizationId: string, range: Range) {
+  const accounts = (await reportsRepository.selectAccountList(organizationId)).filter((account) => account.kind === 'money').sort((x, y) => Number(x.id) - Number(y.id))
+  const projects = await prisma.projects.findMany({ where: { organization_id: BigInt(organizationId), id: { in: accounts.filter((account) => account.project_id !== null).map((account) => BigInt(account.project_id as string)) } }, select: { id: true, nextudio_share_percent: true } })
+  const imported = await reportsRepository.selectImportedClosings(organizationId)
+  const rows = []
+  for (const account of [...accounts.filter((row) => row.project_id === null), ...accounts.filter((row) => row.project_id !== null)]) {
+    const statement = await accountStatement(organizationId, account.id, range)
+    // in and out count live lines only: a line that was reversed is not money in and money out again
+    const live = statement.lines.filter((line) => !line.reversed && !line.is_reversal)
+    const fees = account.project_id === null ? null : await feesRepository.selectFeeTotals(organizationId, account.project_id)
+    const project = projects.find((row) => row.id.toString() === account.project_id)
+    rows.push({
+      account_id: account.id,
+      code: account.code,
+      name: account.name,
+      note: account.note,
+      project_id: account.project_id,
+      clients_money_kept: account.clients_money_kept === null ? null : fromCents(account.clients_money_kept),
+      fees_inside: fees ? fromCents(fees.charged - fees.discounted - fees.moved) : null,
+      fee_percent: project ? project.nextudio_share_percent.toFixed(2) : null,
+      opening: statement.opening_balance,
+      in: fromCents(sumOf(live.map((line) => cents(line.money_in)))),
+      out: fromCents(sumOf(live.map((line) => cents(line.money_out)))),
+      closing: statement.closing_balance,
+      // what it held at the end of the imported books (null: no line of it was imported)
+      imported_closing: imported.last_day !== null && imported.closings.has(account.id) ? fromCents(imported.closings.get(account.id) ?? 0) : null,
+    })
+  }
+  return { from: range.from, to: range.to, imported_last_day: imported.last_day, accounts: rows }
 }
 
 // ---- profit and loss (cash basis) ----
@@ -292,10 +326,13 @@ export async function listSuppliers(organizationId: string, range: Range, projec
   const details = await selectSupplierDetails(organizationId)
   const month = new Date().toISOString().slice(0, 7)
   const paidThisMonth = await providerPaidMonths(organizationId, month)
+  // the projects each supplier was paid for; the project the books call the office is Nextudio itself, not a project
+  const paidFor = await reportsRepository.selectSupplierProjects(organizationId, range)
+  const projectsOf = (supplierId: string) => (paidFor.get(supplierId) ?? []).sort((x, y) => x.localeCompare(y)).join(', ')
   const rows = (await reportsRepository.selectSuppliers(organizationId)).map((supplier) => {
     const total = totals.get(supplier.id)
     const extra = details.get(supplier.id) ?? { code: null, email: null, is_monthly_provider: false, monthly_amount: null, category_id: null }
-    return { ...supplier, ...extra, paid: fromCents(total?.paid ?? 0), payments: total?.payments ?? 0, last_paid: total?.last_paid ?? null, provider_paid_this_month: paidThisMonth.has(supplier.id) }
+    return { ...supplier, ...extra, paid: fromCents(total?.paid ?? 0), payments: total?.payments ?? 0, last_paid: total?.last_paid ?? null, provider_paid_this_month: paidThisMonth.has(supplier.id), projects: projectsOf(supplier.id) }
   })
   return { from: range.from, to: range.to, suppliers: rows, total_paid: fromCents(sumOf([...totals.values()].map((total) => total.paid))) }
 }

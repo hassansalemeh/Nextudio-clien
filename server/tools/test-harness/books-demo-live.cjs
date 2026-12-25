@@ -18,7 +18,7 @@
 const fs = require('fs')
 const path = require('path')
 
-const SCREENS = ['dash', 'in', 'out', 'tr', 'proj', 'cus', 'sup', 'emp', 'par', 'acc', 'rep', 'close', 'inv', 'est', 'rcp', 'stm']
+const SCREENS = ['dash', 'in', 'out', 'tr', 'proj', 'cus', 'sup', 'emp', 'par', 'acc', 'rep', 'close', 'inv', 'est', 'rcp', 'stm', 'set']
 const COLLECTIONS = ['entries', 'settings', 'hedits', 'invoices', 'projects', 'employees', 'customers', 'suppliers', 'receipts']
 
 const lines = (file) =>

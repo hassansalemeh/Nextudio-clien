@@ -1,136 +1,107 @@
 import { useEffect, useState } from 'react'
 import Spinner from '../../../shared/components/Spinner'
-import { useToast } from '../../../shared/components/Toast'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { fetchClients } from '../../clients/api'
 import type { Client } from '../../clients/types'
 import { booksPost } from '../api'
+import styles from '../Books.module.css'
 import { PROJECT_TYPE_LABELS } from '../types'
-import type { BooksData } from '../types'
+import type { BooksData, ProjectType } from '../types'
 
-const NEW_CLIENT = 'new'
-const empty = () => ({ clientId: '', clientName: '', clientEmail: '', clientPhone: '', name: '', startDate: '', feePercent: '', countsAs: 'contracting', projectType: '', ownAccount: false, code: '', accountName: '', moneyType: 'cash' })
+const empty = () => ({ name: '', client: '', phone: '', type: 'design' as ProjectType, agreedFee: '', percent: '', ownAccount: false, code: '' })
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-// One form for a new project: its client (existing or new), its fee rate, and its own account when the client's
-// site money is kept apart. The project then shows everywhere in the app, not only in Books.
-function NewProjectCard({ data }: { data: BooksData }) {
-  const toast = useToast()
-  const [open, setOpen] = useState(false)
+// The next free number after the highest code of the project accounts; '' when none of them is a number
+function nextAccountCode(data: BooksData) {
+  const taken = new Set(data.accounts.map((account) => account.code))
+  const numbers = data.accounts.filter((account) => account.kind === 'money' && account.project_id !== null && /^\d+$/.test(account.code)).map((account) => account.code)
+  if (numbers.length === 0) return ''
+  const longest = Math.max(...numbers.map((code) => code.length))
+  let next = Math.max(...numbers.map(Number)) + 1
+  while (taken.has(String(next).padStart(longest, '0'))) next += 1
+  return String(next).padStart(longest, '0')
+}
+
+// One form for a new project: its client (typed: an existing one is found by name, a new one is added), its
+// type, its fee rate, and its own account when the client's site money is kept apart. The project then shows
+// everywhere in the app, not only in Books.
+function NewProjectCard({ data, onCreated }: { data: BooksData; onCreated?: () => void }) {
   const [clients, setClients] = useState<Client[]>([])
   const [form, setForm] = useState(empty())
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [message, setMessage] = useState({ text: '', error: false })
+  const suggested = nextAccountCode(data)
 
   useEffect(() => {
-    if (open) fetchClients().then(setClients, () => setClients([]))
-  }, [open])
+    fetchClients().then(setClients, () => setClients([]))
+  }, [])
 
-  const set = (name: keyof ReturnType<typeof empty>) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [name]: e.target.value })
+  const set = (name: 'name' | 'client' | 'phone' | 'agreedFee' | 'percent' | 'code') => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [name]: e.target.value })
+  const fail = (text: string) => setMessage({ text, error: true })
 
   async function save(event: React.FormEvent) {
     event.preventDefault()
-    setError('')
-    const isNew = form.clientId === NEW_CLIENT
-    if (!form.clientId) return setError('Choose the client, or add a new one.')
-    if (isNew && !form.clientName.trim()) return setError('Type the name of the new client.')
-    if (!form.name.trim()) return setError('Type the name of the project.')
-    const fee = form.feePercent === '' ? 0 : Number(form.feePercent)
-    if (!Number.isFinite(fee) || fee < 0 || fee > 100) return setError('The fee rate must be between 0 and 100.')
-    if (form.ownAccount && !form.code.trim()) return setError('Type the code of the project account.')
+    setMessage({ text: '', error: false })
+    if (!form.name.trim()) return fail('Type the name of the project.')
+    if (!form.client.trim()) return fail('Type the client: a new one, or one already listed.')
+    const percent = form.percent === '' ? 0 : Number(form.percent)
+    if (!Number.isFinite(percent) || percent < 0 || percent > 100) return fail('Nextudio % must be between 0 and 100.')
+    const agreed = form.agreedFee === '' ? null : Number(form.agreedFee)
+    if (agreed !== null && (!Number.isFinite(agreed) || agreed < 0)) return fail('The agreed fee cannot be negative.')
+    const code = (form.code || suggested).trim()
+    if (form.ownAccount && !code) return fail('Type the code of the project account.')
+    const known = clients.find((client) => same(client.name, form.client))
     setBusy(true)
     try {
       await booksPost(
         '/projects',
         {
-          client_id: isNew ? null : form.clientId,
-          new_client: isNew ? { name: form.clientName.trim(), email: form.clientEmail.trim() || null, phone: form.clientPhone.trim() || null } : null,
+          client_id: known ? String(known.id) : null,
+          new_client: known ? null : { name: form.client.trim(), email: null, phone: form.phone.trim() || null },
           name: form.name.trim(),
-          start_date: form.startDate || null,
-          fee_percent: fee,
-          fees_count_as: form.countsAs,
-          project_type: form.projectType || null,
-          site_account: form.ownAccount ? { code: form.code.trim(), name: form.accountName.trim() || form.name.trim(), money_type: form.moneyType } : null,
+          start_date: null,
+          fee_percent: percent,
+          fees_count_as: form.type === 'design' ? 'design' : 'contracting',
+          project_type: form.type,
+          total_fee: agreed,
+          site_account: form.ownAccount ? { code, name: form.name.trim() } : null,
         },
         'Could not create the project.'
       )
-      toast.success('Project added.')
+      setMessage({ text: `Project created: ${form.name.trim()}${form.ownAccount ? `, with project account ${code}` : ''}.`, error: false })
       setForm(empty())
-      setOpen(false)
       await data.reload()
+      fetchClients().then(setClients, () => undefined)
+      onCreated?.()
     } catch (err) {
-      setError(getErrorMessage(err, 'Could not create the project.'))
+      fail(getErrorMessage(err, 'Could not create the project.'))
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <div className="card entry-panel" data-new-project>
-      <h2>New project</h2>
-      {!open ? (
-        <button type="button" className="btn-sm btn-ghost" onClick={() => setOpen(true)}>Add a project and its client</button>
-      ) : (
-        <form onSubmit={save} noValidate>
-          <div className="form-grid">
-            <label className="form-field">
-              Client
-              <select aria-label="Client" value={form.clientId} onChange={set('clientId')}>
-                <option value="">Choose...</option>
-                <option value={NEW_CLIENT}>+ New client</option>
-                {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
-              </select>
-            </label>
-            {form.clientId === NEW_CLIENT && (
-              <>
-                <label className="form-field">New client name<input maxLength={200} value={form.clientName} onChange={set('clientName')} /></label>
-                <label className="form-field">Email (optional)<input type="email" maxLength={200} value={form.clientEmail} onChange={set('clientEmail')} /></label>
-                <label className="form-field">Phone (optional)<input maxLength={50} value={form.clientPhone} onChange={set('clientPhone')} /></label>
-              </>
-            )}
-            <label className="form-field">Project name<input maxLength={200} value={form.name} onChange={set('name')} /></label>
-            <label className="form-field">Start date (optional)<input type="date" value={form.startDate} onChange={set('startDate')} /></label>
-            <label className="form-field">Fee rate on site costs, %<input type="number" min="0" max="100" step="any" placeholder="0" value={form.feePercent} onChange={set('feePercent')} /></label>
-            <label className="form-field">
-              Type
-              <select value={form.projectType} onChange={(e) => setForm({ ...form, projectType: e.target.value, countsAs: e.target.value === 'design' ? 'design' : e.target.value ? 'contracting' : form.countsAs })}>
-                <option value="">Not said</option>
-                {Object.entries(PROJECT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
-            <label className="form-field">
-              Fees count as
-              <select value={form.countsAs} onChange={set('countsAs')}>
-                <option value="contracting">Contracting fee</option>
-                <option value="design">Design fee</option>
-              </select>
-            </label>
-          </div>
-          <p>
-            <label><input type="checkbox" checked={form.ownAccount} onChange={(e) => setForm({ ...form, ownAccount: e.target.checked })} /> Keep this client&rsquo;s site money in its own account</label>
-          </p>
-          {form.ownAccount && (
-            <div className="form-grid">
-              <label className="form-field">Account code<input maxLength={40} value={form.code} onChange={set('code')} /></label>
-              <label className="form-field">Account name<input maxLength={200} placeholder={form.name} value={form.accountName} onChange={set('accountName')} /></label>
-              <label className="form-field">
-                Kept as
-                <select value={form.moneyType} onChange={set('moneyType')}>
-                  <option value="cash">Cash</option>
-                  <option value="wallet">Wallet</option>
-                  <option value="bank">Bank</option>
-                  <option value="card">Card</option>
-                </select>
-              </label>
-            </div>
-          )}
-          {error && <p className="error-message">{error}</p>}
-          <div className="form-actions">
-            <button type="submit" className="btn-primary" disabled={busy}>{busy && <Spinner />} Add project</button>
-            <button type="button" className="btn-ghost" disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
-          </div>
-        </form>
-      )}
-      <p className="stat-note">The project and its client are added to the whole app: estimates, invoices, payments, time tracking and every Books list.</p>
+    <div className="card" data-new-project>
+      <h2>New project / client</h2>
+      <form className={styles.form} onSubmit={save} noValidate>
+        <label>Project name<input maxLength={200} placeholder="e.g. Hamra Villa" value={form.name} onChange={set('name')} /></label>
+        <label>Client<input maxLength={200} list="books-client-names" placeholder="New or existing client" value={form.client} onChange={set('client')} /></label>
+        <datalist id="books-client-names">{clients.map((client) => <option key={client.id} value={client.name} />)}</datalist>
+        <label>Client WhatsApp / phone<input type="tel" maxLength={50} value={form.phone} onChange={set('phone')} /></label>
+        <label>
+          Type
+          <select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value as ProjectType })}>
+            {Object.entries(PROJECT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <label>Agreed fee (USD)<input type="number" min="0" step="0.01" placeholder="Optional" value={form.agreedFee} onChange={set('agreedFee')} /></label>
+        <label>Nextudio % on site works<input type="number" min="0" max="100" step="0.1" placeholder="e.g. 12" value={form.percent} onChange={set('percent')} /></label>
+        <label className={styles.tick}><input type="checkbox" checked={form.ownAccount} onChange={(e) => setForm({ ...form, ownAccount: e.target.checked })} />Open a project account for the client&rsquo;s site money (contracting projects)</label>
+        {form.ownAccount && <label>Project account code<input maxLength={40} placeholder={suggested} value={form.code} onChange={set('code')} /></label>}
+        <button type="submit" className="btn-primary" disabled={busy}>{busy && <Spinner />} Create project</button>
+        <p className={styles.msg + (message.error ? ' ' + styles.msgError : '')} role="status">{message.text}</p>
+      </form>
+      <p className="stat-note">A new project appears at once in every Project list (Money in, Money out, Receipts, Invoices), on this page, in Profit and loss, and on the Dashboard. With a project account it also gets its own statement under Accounts.</p>
     </div>
   )
 }

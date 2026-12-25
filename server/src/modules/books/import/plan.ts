@@ -83,7 +83,7 @@ export type Plan = {
 }
 
 const moneyType = (name: string): AccountSpec['money_type'] => (/bank/i.test(name) ? 'bank' : /card/i.test(name) ? 'card' : /wallet|whish|omt|mobile/i.test(name) ? 'wallet' : 'cash')
-const expenseGroup = (name: string) => (/salar|nssf|staff|payroll/i.test(name) ? 'staff' : 'office')
+const expenseGroup = (name: string) => (/salar|nssf|staff|payroll/i.test(name) ? 'staff' : /sub-?consultant/i.test(name) ? 'sub_consultants' : 'office')
 
 export function buildPlan(data: ExportData): Plan {
   const problems: string[] = []

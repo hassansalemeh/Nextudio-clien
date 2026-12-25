@@ -1,91 +1,109 @@
 import { useState } from 'react'
-import EmptyState from '../../../shared/components/EmptyState'
 import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
-import { useToast } from '../../../shared/components/Toast'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
+import { createClient } from '../../clients/api'
 import { booksGet, booksPut } from '../api'
 import styles from '../Books.module.css'
 import { money } from '../format'
-import { sortAndSearch, SORTS } from '../listTools'
-import type { SortKey } from '../listTools'
+import { nextCode } from '../listTools'
 import type { CustomerRow } from '../types'
 
-// Customers: the app's clients, each with its code in the chart of accounts, what was invoiced, paid and is still
-// to pay. A customer who is also a supplier has a card on each list; the two are never merged.
+const empty = () => ({ name: '', email: '', phone: '', first: '', last: '', address: '' })
+const amount = (value: string) => (Number(value) > 0.004 ? money(value) : '')
+
+// Customers: everyone Nextudio bills (the clients of the app), each with its code in the chart of accounts, what
+// was invoiced, paid and is still to pay. A customer who is also a supplier has a card on each list.
 function CustomersTab() {
-  const toast = useToast()
-  const list = useLoadData(() => booksGet<CustomerRow[]>('/customers'), [], 'Could not load the customers.')
-  const [sort, setSort] = useState<SortKey>('code')
-  const [search, setSearch] = useState('')
-  const [onlyOpen, setOnlyOpen] = useState(false)
-  const [editing, setEditing] = useState<CustomerRow | null>(null)
-  const [code, setCode] = useState('')
+  const list = useLoadData(() => booksGet<CustomerRow[]>('/customers', 'Could not load the customers.'), [], 'Could not load the customers.')
+  const [form, setForm] = useState(empty())
   const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState({ text: '', error: false })
+  const [typed, setTyped] = useState('')
+  const [search, setSearch] = useState('')
 
-  const rows = sortAndSearch((list.data ?? []).filter((row) => !onlyOpen || Number(row.to_pay) > 0), (row) => ({ name: `${row.name} ${row.projects}`, code: row.code, amount: Number(row.invoiced) }), sort, search)
-  const total = (read: (row: CustomerRow) => string) => rows.reduce((sum, row) => sum + Math.round(Number(read(row)) * 100), 0) / 100
+  const all = list.data ?? []
+  const set = (name: keyof ReturnType<typeof empty>) => (e: React.ChangeEvent<HTMLInputElement>) => setForm({ ...form, [name]: e.target.value })
 
-  async function save() {
-    if (!editing) return
+  async function save(event: React.FormEvent) {
+    event.preventDefault()
+    setMessage({ text: '', error: false })
+    const name = form.name.trim()
+    if (!name) return setMessage({ text: 'Type the name of the customer.', error: true })
+    if (all.some((row) => row.name.trim().toLowerCase() === name.toLowerCase())) return setMessage({ text: `${name} is already a customer.`, error: true })
     setBusy(true)
     try {
-      await booksPut(`/customers/${editing.id}/details`, { code: code.trim() || null }, 'Could not save the customer.')
-      toast.success('Customer code saved.')
-      setEditing(null)
-      await list.reload()
+      const created = await createClient({ name, contact_name: [form.first.trim(), form.last.trim()].filter(Boolean).join(' '), email: form.email.trim(), phone: form.phone.trim(), address: form.address.trim() })
+      // a new customer takes the next free customer account number
+      const code = nextCode(all.map((row) => row.code))
+      if (code) await booksPut(`/customers/${created.id}/details`, { code }, 'The customer was saved, but its code could not be given.')
+      setForm(empty())
+      setMessage({ text: `Customer saved: ${name}${code ? ` (${code})` : ''}.`, error: false })
     } catch (err) {
-      toast.error(getErrorMessage(err, 'Could not save the customer.'))
+      setMessage({ text: getErrorMessage(err, 'Could not save the customer.'), error: true })
     } finally {
       setBusy(false)
+      await list.reload()
     }
   }
 
+  const wanted = search.trim().toLowerCase()
+  // the office is Nextudio itself: the stand-in client of that project alone is no customer
+  const customers = all.filter((row) => row.code || !/^[^,]*office[^,]*$/i.test(row.projects))
+  const rows = [...customers].filter((row) => !wanted || row.name.toLowerCase().includes(wanted) || row.projects.toLowerCase().includes(wanted)).sort((a, b) => a.name.localeCompare(b.name))
+
   return (
-    <div className="card">
-      <h2>Customers</h2>
-      <div className={styles.toolbar}>
-        <label>Search<input value={search} placeholder="Name, code or project" onChange={(e) => setSearch(e.target.value)} /></label>
-        <label>Sort by<select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>{SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}</select></label>
-        <label><input type="checkbox" checked={onlyOpen} onChange={(e) => setOnlyOpen(e.target.checked)} /> Only with something still to pay</label>
+    <>
+      <h1>Customers</h1>
+      <p className={styles.sub}>Everyone Nextudio bills: your Wave customers plus clients added here. Customer accounts are numbered 411xxxxx. A client who also supplies Nextudio keeps a separate supplier card (401xxxxx) and is marked &ldquo;also a supplier&rdquo;.</p>
+
+      <div className="card">
+        <h2>New customer</h2>
+        <form className={styles.form} onSubmit={save} noValidate>
+          <label>Customer<input maxLength={200} placeholder="Business or person" value={form.name} onChange={set('name')} /></label>
+          <label>Email<input type="email" maxLength={200} value={form.email} onChange={set('email')} /></label>
+          <label>Phone / WhatsApp<input type="tel" maxLength={50} placeholder="e.g. 03 123 456" value={form.phone} onChange={set('phone')} /></label>
+          <label>Contact first name<input maxLength={100} value={form.first} onChange={set('first')} /></label>
+          <label>Contact last name<input maxLength={100} value={form.last} onChange={set('last')} /></label>
+          <label>Billing address<input maxLength={300} value={form.address} onChange={set('address')} /></label>
+          <button type="submit" className="btn-primary" disabled={busy}>{busy && <Spinner />} Save customer</button>
+          <p className={styles.msg + (message.error ? ' ' + styles.msgError : '')} role="status">{message.text}</p>
+        </form>
       </div>
-      <p className="empty-state">Customers are the clients of the app; add or change one on the Clients page. Here each one has its code. A customer who is also a supplier keeps a separate card on the Suppliers tab.</p>
-      {list.loading && !list.data ? <PageLoader label="Loading customers..." /> : list.error && !list.data ? <p className="error-message">{list.error}</p> : rows.length === 0 ? <EmptyState message="No customers to show." /> : (
-        <table className="data-table">
-          <thead><tr><th>Code</th><th>Customer</th><th>Projects</th><th className="num">Invoiced</th><th className="num">Paid</th><th className="num">Still to pay</th><th></th></tr></thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.id}>
-                <td data-label="Code">
-                  {editing?.id === row.id ? <input value={code} maxLength={40} aria-label="Code" onChange={(e) => setCode(e.target.value)} /> : row.code ?? '—'}
-                </td>
-                <td data-label="Customer">
-                  {row.name}
-                  {(row.contact_name || row.email || row.phone) && <div className="stat-note">{[row.contact_name, row.email, row.phone].filter(Boolean).join(' · ')}</div>}
-                  {row.also_supplier_id && <div className="stat-note">Also a supplier (separate card)</div>}
-                </td>
-                <td data-label="Projects">{row.projects || '—'}</td>
-                <td data-label="Invoiced" className="num">{money(row.invoiced)}</td>
-                <td data-label="Paid" className="num">{money(row.paid)}</td>
-                <td data-label="Still to pay" className="num">{money(row.to_pay)}</td>
-                <td data-label="Actions">
-                  {editing?.id === row.id ? (
-                    <>
-                      <button type="button" className="btn-sm btn-primary" disabled={busy} onClick={save}>{busy && <Spinner />} Save</button>
-                      <button type="button" className="btn-sm btn-ghost" disabled={busy} onClick={() => setEditing(null)}>Cancel</button>
-                    </>
-                  ) : (
-                    <button type="button" className="btn-sm btn-ghost" onClick={() => { setEditing(row); setCode(row.code ?? '') }}>Code</button>
-                  )}
-                </td>
-              </tr>
-            ))}
-            <tr className={styles.totalRow}><td></td><td><strong>Total ({rows.length})</strong></td><td></td><td className="num"><strong>{money(String(total((row) => row.invoiced)))}</strong></td><td className="num"><strong>{money(String(total((row) => row.paid)))}</strong></td><td className="num"><strong>{money(String(total((row) => row.to_pay)))}</strong></td><td></td></tr>
-          </tbody>
-        </table>
-      )}
-    </div>
+
+      <div className="card">
+        <form className={styles.form} onSubmit={(event) => { event.preventDefault(); setSearch(typed) }}>
+          <label>Search<input value={typed} placeholder="Customer or project" onChange={(e) => setTyped(e.target.value)} /></label>
+          <button type="submit" className="btn-primary btn-ghost">Search</button>
+        </form>
+        {list.loading && !list.data ? <PageLoader label="Loading customers..." /> : list.error && !list.data ? <p className="error-message">{list.error}</p> : (
+          <div className={styles.scroll}>
+            <table className={'data-table ' + styles.lines}>
+              <thead><tr><th>Code</th><th>Customer</th><th>Projects</th><th>Contact</th><th className="num">Invoiced</th><th className="num">Paid</th><th className="num">Still to pay</th></tr></thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.code ?? ''}</td>
+                    <td>
+                      <b>{row.name}</b>
+                      {row.also_supplier_id && <div className="stat-note">Also a supplier (401)</div>}
+                      {row.address && <div className="stat-note">{row.address}</div>}
+                    </td>
+                    <td className={styles.wrap}>{row.projects}</td>
+                    <td>{[row.contact_name, row.phone, row.email].filter(Boolean).join(' · ')}</td>
+                    <td className="num">{amount(row.invoiced)}</td>
+                    <td className="num">{amount(row.paid)}</td>
+                    <td className="num">{amount(row.to_pay)}</td>
+                  </tr>
+                ))}
+                {rows.length === 0 && <tr><td colSpan={7} className="empty-state">No customer matches.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </>
   )
 }
 

@@ -1,301 +1,178 @@
 import { useState } from 'react'
-import CancelWithReasonDialog from '../../../shared/components/CancelWithReasonDialog'
-import EmptyState from '../../../shared/components/EmptyState'
 import PageLoader from '../../../shared/components/PageLoader'
 import Spinner from '../../../shared/components/Spinner'
-import { useToast } from '../../../shared/components/Toast'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
-import { booksGet, booksPost, booksPut } from '../api'
+import { booksGet, booksPut } from '../api'
 import styles from '../Books.module.css'
-import { money } from '../format'
+import { isNegative, money } from '../format'
 import { PROJECT_TYPE_LABELS } from '../types'
-import type { BooksData, FeeInvoice, FeeSettings, ProjectFees, ProjectSetting, ProjectType } from '../types'
+import type { BooksData, ProjectFees, ProjectSetting, ProjectsReport, ProjectType } from '../types'
+import NewProjectCard from './NewProjectCard'
 
-// Fees on site costs. Every site cost is charged the project's rate when it is entered; the fee stays in the
-// project account until it is taken. Here: the rate, the running fee invoice (preview, make official, pay),
-// and the company's fee settings.
+// an amount, or nothing when it is zero
+const amount = (value: string | number) => (Number(value) !== 0 ? money(value) : '')
+const addUp = (values: (string | number)[]) => values.reduce<number>((sum, value) => sum + Math.round(Number(value) * 100), 0) / 100
+
+type Row = Pick<ProjectsReport['projects'][number], 'project_id' | 'project_name' | 'imported' | 'since_import' | 'project_account'>
+const NOTHING = { received: '0', design_fees: '0', contracting_fees: '0', other_fees: '0', paid_back: '0' }
+
+// Projects: a new project with its client, what Nextudio earned from each project this year (the locked history
+// and the new entries), the client money left in each project account, and the fee rate of every project account.
 function FeesTab({ data }: { data: BooksData }) {
-  const toast = useToast()
-  const [projectId, setProjectId] = useState('')
-  const [fees, setFees] = useState<ProjectFees | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [rate, setRate] = useState('')
-  const [countAs, setCountAs] = useState<'contracting' | 'design'>('contracting')
-  const [projectType, setProjectType] = useState<ProjectType | ''>('')
-  const [typeFilter, setTypeFilter] = useState<ProjectType | ''>('')
-  const types = useLoadData(() => booksGet<ProjectSetting[]>('/project-settings'), [], 'Could not load the project types.')
-  const typeOf = new Map((types.data ?? []).map((row) => [row.project_id, row.project_type]))
-  const [issuedOn, setIssuedOn] = useState(localDateString())
-  const [discountKind, setDiscountKind] = useState<'none' | 'amount' | 'round5'>('none')
-  const [discount, setDiscount] = useState('')
-  const [payDate, setPayDate] = useState(localDateString())
-  const [payFrom, setPayFrom] = useState('')
-  const [payTo, setPayTo] = useState('')
-  const [moveAmount, setMoveAmount] = useState('')
-  const [busy, setBusy] = useState('')
-  const [cancelling, setCancelling] = useState<FeeInvoice | null>(null)
-  const settings = useLoadData(() => booksGet<FeeSettings>('/settings'), [], 'Could not load the fee settings.')
+  const year = localDateString().slice(0, 4)
+  const [filter, setFilter] = useState<ProjectType | ''>('')
+  const [rates, setRates] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState({ text: '', error: false })
 
-  function show(result: ProjectFees) {
-    setFees(result)
-    setRate(String(Number(result.fee_percent)))
-    setCountAs(result.fees_count_as)
-    setProjectType(result.project_type ?? '')
-  }
+  const report = useLoadData(() => booksGet<ProjectsReport>(`/reports/projects?from=${year}-01-01&to=${year}-12-31`, 'Could not load the projects.'), [year], 'Could not load the projects.')
+  const types = useLoadData(() => booksGet<ProjectSetting[]>('/project-settings', 'Could not load the project types.'), [], 'Could not load the project types.')
+  // every project account with its project's fee rate and the fees still inside it
+  const accounts = data.accounts.filter((account) => account.kind === 'money' && account.project_id !== null && account.is_active).sort((a, b) => Number(a.id) - Number(b.id))
+  const accountKey = accounts.map((account) => account.project_id).join(',')
+  const fees = useLoadData(
+    async () => {
+      const ids = [...new Set(accounts.map((account) => String(account.project_id)))]
+      const loaded = await Promise.all(ids.map((id) => booksGet<ProjectFees>(`/projects/${id}/fees`, 'Could not load the fee rates.')))
+      return new Map(loaded.map((row) => [String(row.project_id), row]))
+    },
+    [accountKey],
+    'Could not load the fee rates.'
+  )
 
-  async function choose(id: string) {
-    setProjectId(id)
-    setFees(null)
-    setError('')
-    if (!id) return
-    setLoading(true)
+  const typeOf = new Map((types.data ?? []).map((row) => [String(row.project_id), row.project_type]))
+  // the projects the report has money for, and the ones given a type here that have none yet (a new project is
+  // listed at once). The project the books call the office is Nextudio itself, not a project: it has no row here
+  // (the total still counts it).
+  const reported = report.data?.projects ?? []
+  const all: Row[] = [
+    ...reported,
+    ...data.projects
+      .filter((project) => !reported.some((row) => String(row.project_id) === String(project.id)) && typeOf.get(String(project.id)))
+      .map((project) => ({ project_id: String(project.id), project_name: project.name, imported: NOTHING, since_import: '0', project_account: accounts.find((account) => String(account.project_id) === String(project.id))?.balance ?? null })),
+  ].filter((row) => !/office/i.test(row.project_name))
+  // the projects with an account of their own first, then the others; in each group the most received first
+  const rows = all
+    .filter((row) => !filter || typeOf.get(String(row.project_id)) === filter)
+    .sort((a, b) => Number(b.project_account !== null) - Number(a.project_account !== null) || Number(b.imported.received) - Number(a.imported.received) || a.project_name.localeCompare(b.project_name))
+  const shownRate = (projectId: string) => rates[projectId] ?? (fees.data?.get(projectId) && Number(fees.data.get(projectId)!.fee_percent) !== 0 ? String(Number(fees.data.get(projectId)!.fee_percent)) : '')
+
+  async function saveRates(event: React.FormEvent) {
+    event.preventDefault()
+    setMessage({ text: '', error: false })
+    const changed = Object.entries(rates).filter(([projectId, value]) => fees.data?.has(projectId) && (Number(value) || 0) !== Number(fees.data.get(projectId)!.fee_percent))
+    for (const [, value] of changed) {
+      const rate = value === '' ? 0 : Number(value)
+      if (!Number.isFinite(rate) || rate < 0 || rate > 100) return setMessage({ text: 'A fee rate must be between 0 and 100.', error: true })
+    }
+    if (changed.length === 0) return setMessage({ text: 'Nothing to save: no fee rate was changed.', error: false })
+    setBusy(true)
     try {
-      show(await booksGet<ProjectFees>(`/projects/${id}/fees`))
+      for (const [projectId, value] of changed) {
+        const current = fees.data!.get(projectId)!
+        await booksPut(`/projects/${projectId}/fee-settings`, { fee_percent: value === '' ? 0 : Number(value), fees_count_as: current.fees_count_as, project_type: current.project_type }, 'Could not save the fee rates.')
+      }
+      setRates({})
+      await Promise.all([fees.reload(), report.reload()])
+      setMessage({ text: 'Fee rates saved. They apply to site costs entered from now on.', error: false })
     } catch (err) {
-      setError(getErrorMessage(err, 'Could not load the fees.'))
+      setMessage({ text: getErrorMessage(err, 'Could not save the fee rates.'), error: true })
     } finally {
-      setLoading(false)
+      setBusy(false)
     }
   }
 
-  async function run(key: string, action: () => Promise<unknown>, done: string) {
-    setBusy(key)
-    try {
-      await action()
-      show(await booksGet<ProjectFees>(`/projects/${projectId}/fees`))
-      await data.reload()
-      toast.success(done)
-    } catch (err) {
-      toast.error(getErrorMessage(err, 'Could not save.'))
-    } finally {
-      setBusy('')
-    }
-  }
-
-  const saveRate = () => run('rate', () => booksPut(`/projects/${projectId}/fee-settings`, { fee_percent: Number(rate) || 0, fees_count_as: countAs, project_type: projectType || null }).then(() => types.reload()), 'Saved. The fee rate applies to site costs entered from now on.')
-  const makeOfficial = () =>
-    run('official', () => booksPost(`/projects/${projectId}/fee-invoices`, { issued_on: issuedOn, discount_kind: discountKind, discount_amount: discountKind === 'amount' ? Number(discount) : null }), 'Fee invoice made official.')
-  const pay = (invoice: FeeInvoice) =>
-    payFrom && payTo
-      ? run(`pay-${invoice.id}`, () => booksPost(`/fee-invoices/${invoice.id}/pay`, { entry_date: payDate, from_account_id: payFrom, to_account_id: payTo }), `Fee invoice ${invoice.invoice_number} paid: the earned fees were moved to the company.`)
-      : toast.error("Choose the project's account the fees are moved from, and the company account they go to.")
-  const moveFees = () =>
-    payFrom && payTo && Number(moveAmount) > 0
-      ? run('move', () => booksPost('/fee-moves', { entry_date: payDate, project_id: projectId, from_account_id: payFrom, to_account_id: payTo, amount: Number(moveAmount) }).then(() => setMoveAmount('')), 'Earned fees moved to the company.')
-      : toast.error('Choose the two accounts and enter the amount to move.')
-
-  async function saveSettings(next: FeeSettings) {
-    try {
-      settings.setData(await booksPut<FeeSettings>('/settings', next, 'Could not save the fee settings.'))
-      toast.success('Fee settings saved.')
-    } catch (err) {
-      toast.error(getErrorMessage(err, 'Could not save the fee settings.'))
-    }
-  }
-
-  const feeCategories = data.categories.filter((c) => c.direction === 'in' && c.is_active && c.account_kind === 'income')
-  const places = data.accounts.filter((a) => a.kind === 'money' && a.is_active)
-  const previewTotal = fees ? Number(fees.preview.total) : 0
-  const discountValue = discountKind === 'round5' && fees ? previewTotal - Number(fees.preview.rounded_down_to_5) : discountKind === 'amount' ? Number(discount) || 0 : 0
+  const total = report.data?.totals
+  const shownTotal = filter
+    ? { received: addUp(rows.map((row) => row.imported.received)), design_fees: addUp(rows.map((row) => row.imported.design_fees)), contracting_fees: addUp(rows.map((row) => row.imported.contracting_fees)), other_fees: addUp(rows.map((row) => row.imported.other_fees)), paid_back: addUp(rows.map((row) => row.imported.paid_back)), since_import: addUp(rows.map((row) => row.since_import)) }
+    : total ? { ...total.imported, since_import: total.since_import } : null
 
   return (
     <>
-      <div className="card">
-        <h2>Fees on site costs</h2>
-        <p className="empty-state">Every site cost is charged the project's fee rate when it is entered (rate x cost, rounded to cents). The fee is income from that moment. It is charged, not collected: the cash stays in the project's account until "Move earned fees" moves it to the company (paying a fee invoice does exactly that).</p>
-        <div className={styles.toolbar}>
-          <label>
-            Type
-            <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as ProjectType | '')}>
-              <option value="">All types</option>
-              {Object.entries(PROJECT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
-          <label>
-            Project
-            <select value={projectId} onChange={(e) => choose(e.target.value)}>
-              <option value="">Select a project</option>
-              {data.projects.filter((p) => !typeFilter || typeOf.get(String(p.id)) === typeFilter || String(p.id) === projectId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-          </label>
-        </div>
-        {error && <p className="error-message">{error}</p>}
-        {loading && <PageLoader label="Loading..." />}
-      </div>
+      <h1>Projects</h1>
+      <p className={styles.sub}>What Nextudio earned from each project in {year} (locked), what came in from new entries, and the client money left in each project account.</p>
 
-      {fees && (
-        <>
-          <div className="card">
-            <h2>{fees.project_name}</h2>
-            <div className="form-grid">
-              <label className="form-field">Fee rate (%)<input type="number" min="0" max="100" step="0.01" value={rate} onChange={(e) => setRate(e.target.value)} /></label>
-              <label className="form-field">
-                Type
-                <select value={projectType} onChange={(e) => setProjectType(e.target.value as ProjectType | '')}>
-                  <option value="">Not said</option>
-                  {Object.entries(PROJECT_TYPE_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
-              <label className="form-field">
-                Its fees count as
-                <select value={countAs} onChange={(e) => setCountAs(e.target.value as 'contracting' | 'design')}>
-                  <option value="contracting">Contracting fees</option>
-                  <option value="design">Design fees</option>
-                </select>
-              </label>
-            </div>
-            <div className="edit-actions"><button type="button" className="btn-sm btn-ghost" disabled={busy === 'rate'} onClick={saveRate}>{busy === 'rate' && <Spinner />} Save</button></div>
-            <table className="data-table">
-              <thead><tr><th className="num">Charged</th><th className="num">Discounts</th><th className="num">Moved to the company</th><th className="num">Fee due</th></tr></thead>
+      <NewProjectCard data={data} onCreated={() => { report.reload(); types.reload() }} />
+
+      <div className="card">
+        <div className={styles.chips}>
+          <button type="button" className={styles.chip + (filter === '' ? ' ' + styles.chipOn : '')} aria-pressed={filter === ''} onClick={() => setFilter('')}>All</button>
+          {Object.entries(PROJECT_TYPE_LABELS).map(([value, label]) => (
+            <button key={value} type="button" className={styles.chip + (filter === value ? ' ' + styles.chipOn : '')} aria-pressed={filter === value} onClick={() => setFilter(value as ProjectType)}>{label}</button>
+          ))}
+        </div>
+        {report.loading && !report.data ? <PageLoader label="Loading the projects..." /> : !report.data ? <p className="error-message">{report.error}</p> : (
+          <div className={styles.scroll}>
+            <table className={'data-table ' + styles.lines}>
+              <thead><tr><th>Project</th><th>Type</th><th className="num">Received {year}</th><th className="num">Design fees</th><th className="num">Contracting</th><th className="num">PM</th><th className="num">Paid back</th><th className="num">New entries</th><th className="num">Project account today</th></tr></thead>
               <tbody>
-                <tr>
-                  <td data-label="Charged" className="num">{money(fees.charged)}</td>
-                  <td data-label="Discounts" className="num">{money(fees.discounted)}</td>
-                  <td data-label="Moved to the company" className="num">{money(fees.collected)}</td>
-                  <td data-label="Fee due" className="num"><strong>{money(fees.outstanding)}</strong></td>
-                </tr>
+                {rows.map((row) => {
+                  const type = typeOf.get(String(row.project_id))
+                  return (
+                    <tr key={row.project_id}>
+                      <td>{row.project_name}</td>
+                      <td>{type ? PROJECT_TYPE_LABELS[type] : ''}</td>
+                      <td className="num">{row.imported === NOTHING ? '' : money(row.imported.received)}</td>
+                      <td className="num">{amount(row.imported.design_fees)}</td>
+                      <td className="num">{amount(row.imported.contracting_fees)}</td>
+                      <td className="num">{amount(row.imported.other_fees)}</td>
+                      <td className="num">{amount(row.imported.paid_back)}</td>
+                      <td className="num">{amount(row.since_import)}</td>
+                      <td className={'num' + (row.project_account !== null && isNegative(row.project_account) ? ' negative' : '')}>{row.project_account !== null ? money(row.project_account) : ''}</td>
+                    </tr>
+                  )
+                })}
+                {shownTotal && (
+                  <tr className={styles.totalRow}>
+                    <td>{filter ? `Total ${PROJECT_TYPE_LABELS[filter]} (${rows.length})` : 'Total'}</td>
+                    <td></td>
+                    <td className="num">{money(shownTotal.received)}</td>
+                    <td className="num">{money(shownTotal.design_fees)}</td>
+                    <td className="num">{money(shownTotal.contracting_fees)}</td>
+                    <td className="num">{money(shownTotal.other_fees)}</td>
+                    <td className="num">{money(shownTotal.paid_back)}</td>
+                    <td className="num">{money(shownTotal.since_import)}</td>
+                    <td></td>
+                  </tr>
+                )}
               </tbody>
             </table>
-            <p className="stat-note">Fee due = fees charged - discounts - earned fees already moved to the company.</p>
-            <div className={styles.toolbar}>
-              <label>Move earned fees: date<input type="date" value={payDate} max={localDateString()} onChange={(e) => setPayDate(e.target.value)} /></label>
-              <label>From (the project's account)<select value={payFrom} onChange={(e) => setPayFrom(e.target.value)}><option value="">Select an account</option>{places.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-              <label>To (a company account)<select value={payTo} onChange={(e) => setPayTo(e.target.value)}><option value="">Select an account</option>{places.filter((a) => a.project_id === null).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-              <label>Amount<input type="number" min="0" step="0.01" value={moveAmount} onChange={(e) => setMoveAmount(e.target.value)} /></label>
-              <button type="button" className="btn-sm btn-ghost" disabled={busy === 'move'} onClick={moveFees}>{busy === 'move' && <Spinner />} Move earned fees</button>
+          </div>
+        )}
+      </div>
+
+      <div className="card">
+        <h2>Nextudio fee % on site costs</h2>
+        <p className="stat-note">Each site cost paid from a project account charges this fee automatically. Leave it empty for no automatic fee.</p>
+        {fees.loading && !fees.data ? <PageLoader label="Loading the fee rates..." /> : !fees.data ? <p className="error-message">{fees.error}</p> : (
+          <form onSubmit={saveRates} noValidate>
+            <div className={styles.scroll}>
+              <table className={'data-table ' + styles.lines}>
+                <thead><tr><th>Project account</th><th>Fee %</th><th className="num">Fees waiting to move</th></tr></thead>
+                <tbody>
+                  {accounts.map((account) => {
+                    const projectId = String(account.project_id)
+                    const waiting = fees.data!.get(projectId)?.outstanding ?? '0'
+                    return (
+                      <tr key={account.id}>
+                        <td>{account.name}{account.note && <div className="stat-note">{account.note}</div>}</td>
+                        <td><input type="number" min="0" max="100" step="0.1" className={styles.rateInput} aria-label={`Fee % of ${account.name}`} value={shownRate(projectId)} onChange={(e) => setRates({ ...rates, [projectId]: e.target.value })} /></td>
+                        <td className="num">{amount(waiting)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
-          </div>
+            <div className={styles.actions}><button type="submit" className="btn-primary" disabled={busy}>{busy && <Spinner />} Save fee rates</button></div>
+            <p className={styles.msg + (message.error ? ' ' + styles.msgError : '')} role="status">{message.text}</p>
+          </form>
+        )}
+      </div>
 
-          <div className="card">
-            <h2>Fee invoice: live preview</h2>
-            {fees.preview.lines.length === 0 ? <EmptyState message="No charged site cost is waiting for a fee invoice." /> : (
-              <>
-                <table className="data-table">
-                  <thead><tr><th>Date</th><th>Site cost</th><th className="num">Amount</th><th className="num">Rate</th><th className="num">Fee</th></tr></thead>
-                  <tbody>
-                    {fees.preview.lines.map((line) => (
-                      <tr key={line.entry_id}>
-                        <td data-label="Date">{line.entry_date}</td>
-                        <td data-label="Site cost">{line.description}</td>
-                        <td data-label="Amount" className="num">{money(line.base_amount)}</td>
-                        <td data-label="Rate" className="num">{Number(line.fee_percent)}%</td>
-                        <td data-label="Fee" className="num">{money(line.fee_amount)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                <p className="stat-note">Fees charged: {money(previewTotal)}{discountValue > 0 && ` · discount ${money(discountValue)}`} · <strong>to invoice: {money(previewTotal - discountValue)}</strong></p>
-                <div className="form-grid">
-                  <label className="form-field">Date<input type="date" value={issuedOn} max={localDateString()} onChange={(e) => setIssuedOn(e.target.value)} /></label>
-                  <label className="form-field">
-                    Discount
-                    <select value={discountKind} onChange={(e) => setDiscountKind(e.target.value as 'none' | 'amount' | 'round5')}>
-                      <option value="none">No discount</option>
-                      <option value="round5">Round down to the nearest 5</option>
-                      <option value="amount">An amount</option>
-                    </select>
-                  </label>
-                  {discountKind === 'amount' && <label className="form-field">Discount amount<input type="number" min="0" step="0.01" value={discount} onChange={(e) => setDiscount(e.target.value)} /></label>}
-                </div>
-                <div className="edit-actions"><button type="button" className="btn-primary" disabled={busy === 'official'} onClick={makeOfficial}>{busy === 'official' && <Spinner />} Make it official</button></div>
-              </>
-            )}
-          </div>
-
-          <div className="card">
-            <h2>Fee invoices</h2>
-            {fees.invoices.length === 0 ? <EmptyState message="No fee invoice has been made official yet." /> : (
-              <>
-                <div className="form-grid">
-                  <label className="form-field">Paid on<input type="date" value={payDate} max={localDateString()} onChange={(e) => setPayDate(e.target.value)} /></label>
-                  <label className="form-field">
-                    Moved from (the project's account)
-                    <select value={payFrom} onChange={(e) => setPayFrom(e.target.value)}>
-                      <option value="">Select an account</option>
-                      {places.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </label>
-                  <label className="form-field">
-                    To (a company account)
-                    <select value={payTo} onChange={(e) => setPayTo(e.target.value)}>
-                      <option value="">Select an account</option>
-                      {places.filter((a) => a.project_id === null).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </label>
-                </div>
-                <table className="data-table">
-                  <thead><tr><th>Number</th><th>Date</th><th className="num">Charged</th><th className="num">Discount</th><th className="num">Total</th><th>Status</th><th></th></tr></thead>
-                  <tbody>
-                    {fees.invoices.map((invoice) => (
-                      <tr key={invoice.id} className={invoice.status === 'cancelled' ? 'row-cancelled' : undefined}>
-                        <td data-label="Number">{invoice.invoice_number}</td>
-                        <td data-label="Date">{invoice.issued_on}</td>
-                        <td data-label="Charged" className="num">{money(invoice.charged_total)}</td>
-                        <td data-label="Discount" className="num">{money(invoice.discount_amount)}</td>
-                        <td data-label="Total" className="num">{money(invoice.total)}</td>
-                        <td data-label="Status"><span className={`status-badge ${invoice.status === 'paid' ? 'status-paid' : invoice.status === 'cancelled' ? 'status-rejected' : 'status-draft'}`}>{invoice.status === 'paid' ? 'Paid' : invoice.status === 'cancelled' ? 'Cancelled' : 'Official, not paid'}</span></td>
-                        <td data-label="Actions">
-                          {invoice.status === 'official' && (
-                            <>
-                              <button type="button" className="btn-sm btn-ghost" disabled={busy === `pay-${invoice.id}`} onClick={() => pay(invoice)}>{busy === `pay-${invoice.id}` && <Spinner />} Pay it</button>
-                              <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setCancelling(invoice)}>Cancel</button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
-            )}
-          </div>
-        </>
-      )}
-
-      {settings.data && (
-        <div className="card">
-          <h2>Fee and voucher settings</h2>
-          <div className="form-grid">
-            <label className="form-field">
-              Contracting fees post to
-              <select value={settings.data.contracting_fee_category_id ?? ''} onChange={(e) => saveSettings({ ...settings.data!, contracting_fee_category_id: e.target.value || null })}>
-                <option value="">Choose a fee category</option>
-                {feeCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>
-            <label className="form-field">
-              Design fees post to
-              <select value={settings.data.design_fee_category_id ?? ''} onChange={(e) => saveSettings({ ...settings.data!, design_fee_category_id: e.target.value || null })}>
-                <option value="">Choose a fee category</option>
-                {feeCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>
-          </div>
-          <div className="form-grid">
-            <label className="form-field">Receipt voucher numbers start with<input key={settings.data.receipt_voucher_prefix} defaultValue={settings.data.receipt_voucher_prefix} maxLength={20} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== settings.data!.receipt_voucher_prefix && saveSettings({ ...settings.data!, receipt_voucher_prefix: e.target.value.trim() })} /></label>
-            <label className="form-field">Payment voucher numbers start with<input key={settings.data.payment_voucher_prefix} defaultValue={settings.data.payment_voucher_prefix} maxLength={20} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== settings.data!.payment_voucher_prefix && saveSettings({ ...settings.data!, payment_voucher_prefix: e.target.value.trim() })} /></label>
-          </div>
-          <p className="stat-note">A fee is income when it is charged. A design-type project's fees post to the design fee category, every other project's to the contracting fee category. Receipt vouchers and payment vouchers are numbered apart (PREFIX-0001).</p>
-        </div>
-      )}
-
-      {cancelling && (
-        <CancelWithReasonDialog
-          title={`Cancel fee invoice ${cancelling.invoice_number}`}
-          message="Its site costs go back to the live preview, to be invoiced again."
-          confirmLabel="Cancel the fee invoice"
-          onConfirm={async (reason) => {
-            await booksPost(`/fee-invoices/${cancelling.id}/cancel`, { reason }, 'Could not cancel the fee invoice.')
-            setCancelling(null)
-            show(await booksGet<ProjectFees>(`/projects/${projectId}/fees`))
-            toast.success('Fee invoice cancelled.')
-          }}
-          onClose={() => setCancelling(null)}
-        />
-      )}
+      <p className="stat-note">Clients, their contact details and what each one still owes are on the Customers page.</p>
     </>
   )
 }

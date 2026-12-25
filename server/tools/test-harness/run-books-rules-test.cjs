@@ -182,12 +182,9 @@ async function main() {
 
   // ---- the balance sheet: money in transit apart ----
   const sheet = (await a.get('/api/books/documents/balance-sheet?as_of=2024-12-31')).json
-  const section = (heading) => sheet.sections.find((row) => row.heading === heading)
-  const transit = section("Money in transit (not the company's money)")
-  const own = section("In the company's accounts")
-  const summary = sheet.sections[sheet.sections.length - 1]
-  record("the balance sheet lists money in transit in a section of its own, not in the company's accounts", transit && transit.rows.length === 1 && transit.rows[0][0] === CODES.transit && transit.rows[0][2] === '-300.00' && own.rows.every((row) => row[0] !== CODES.transit) && own.total[2] === '2,597.49', JSON.stringify([transit && transit.rows, own.total]))
-  record('the balance sheet still balances', summary.total[0] === 'Balanced' && summary.total[1] === '0.00' && summary.rows.some((row) => row[0] === "Money in transit (not the company's money)" && row[1] === '-300.00'), JSON.stringify(summary))
+  const sheetRow = (label) => sheet.sections[0].rows.find((row) => row[0].trim() === label) ?? []
+  record("the balance sheet shows clients' money still in the company's accounts as owed, not as money in transit of its own", sheetRow("Client money still in Nextudio's accounts, and money in transit")[1] === '$300.00' && sheetRow('Money in transit between accounts').length === 0, JSON.stringify(sheet.sections[0].rows))
+  record('the balance sheet still balances', sheet.sections[0].note === 'Assets equal liabilities plus equity.' && sheetRow('Total assets')[1] === sheetRow('Liabilities + equity')[1], JSON.stringify([sheetRow('Total assets'), sheetRow('Liabilities + equity'), sheet.sections[0].note]))
 
   // ---- per project: an imported fee line carries its project ----
   const report = (await a.get('/api/books/reports/projects?from=2024-01-01&to=2024-12-31')).json

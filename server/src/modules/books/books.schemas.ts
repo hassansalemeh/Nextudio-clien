@@ -129,6 +129,10 @@ export const entriesQuery = z.object({
 export const entriesPageQuery = entriesQuery.omit({ limit: true }).extend({
   limit: z.coerce.number().int().min(1).max(500).optional().default(100),
   offset: z.coerce.number().int().min(0).optional().default(0),
+  // asc: the oldest line first (the default is the newest first)
+  order: z.enum(['asc', 'desc']).optional().default('desc'),
+  // 1: leave out the lines that were reversed and their reversals (they stay in the books)
+  live_only: z.enum(['1']).nullable().optional().default(null),
 })
 
 export const lockMonthBody = z.object({ confirm_unmatched: z.boolean().optional().default(false) })
@@ -218,6 +222,8 @@ export const linkedProjectBody = z.object({
   fee_percent: z.number().finite().min(0, 'The fee rate must be between 0 and 100').max(100, 'The fee rate must be between 0 and 100').optional().default(0),
   fees_count_as: z.enum(['contracting', 'design']).optional().default('contracting'),
   project_type: z.enum(PROJECT_TYPES).nullable().optional().default(null),
+  // the fee agreed with the client for the whole project (optional)
+  total_fee: z.number().finite().min(0, 'The agreed fee cannot be negative').max(99999999.99, 'The agreed fee is too large').nullable().optional().default(null),
   site_account: z
     .object({ code: text('Code', { max: 40 }), name: text('Account name', { max: 200 }), money_type: z.enum(MONEY_TYPES).optional().default('cash') })
     .nullable()
@@ -366,6 +372,7 @@ export const supplierBody = z.object({
   name: text('Supplier name', { max: 150 }),
   trade: optionalText('What for', { max: 100 }),
   phone: optionalText('Phone', { max: 50 }),
+  notes: optionalText('Notes', { max: 500 }),
 })
 
 export const paySalaryBody = z.object({
@@ -399,6 +406,15 @@ export const partnerBody = z.object({
   is_active: z.boolean().optional().default(true),
 })
 
+const sentText = (label: string, max: number) =>
+  z
+    .string({ error: `${label} must be text` })
+    .trim()
+    .max(max, `${label} must be ${max} characters or fewer`)
+    .nullable()
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value || null))
+
 export const supplierDetailsBody = z.object({
   // must be sent (empty = no code), so a body that forgot everything never wipes what Books keeps about a supplier
   code: z.string({ error: 'Code is required (it can be empty)' }).trim().max(40, 'Code is too long').nullable().transform((value) => value || null),
@@ -406,6 +422,10 @@ export const supplierDetailsBody = z.object({
   is_monthly_provider: z.boolean().optional().default(false),
   monthly_amount: z.number().finite().min(0).nullable().optional().default(null),
   category_id: optionalIdString('Category'),
+  // the shared supplier record: each is changed only when it is sent (not sent stays undefined, empty clears it)
+  trade: sentText('Type of service', 100),
+  phone: sentText('Phone', 50),
+  notes: sentText('Notes', 500),
 })
 
 export const customerDetailsBody = z.object({

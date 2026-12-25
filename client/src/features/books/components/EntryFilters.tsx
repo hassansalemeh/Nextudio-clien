@@ -1,65 +1,79 @@
-import { useState } from 'react'
-import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { localDateString } from '../../../shared/lib/timeUtils'
-import { booksGet } from '../api'
 import styles from '../Books.module.css'
-import { dayAfter, NO_FILTERS, yearStart } from '../listTools'
-import type { Filters } from '../listTools'
-import type { BooksData, Locks } from '../types'
+import { dayName, dayShort, monthStart } from '../format'
+import { dayAfter, yearStart } from '../listTools'
+import type { BooksData } from '../types'
 
-type Props = { data: BooksData; filters: Filters; onChange: (filters: Filters) => void; direction?: 'in' | 'out' }
+// What a money list shows: its dates, then one account (or 'company': all of Nextudio's own accounts together),
+// one project, one type and a few words to look for
+export type Range = { from: string; to: string; account: string; project: string; type: string; q: string }
 
-// Filters above a list of entries: account (or all company accounts together), project, type, dates and search
-function EntryFilters({ data, filters, onChange, direction }: Props) {
-  const [text, setText] = useState(filters.q)
-  const set = (change: Partial<Filters>) => onChange({ ...filters, ...change })
-  const accounts = data.accounts.filter((a) => a.kind === 'money' || a.kind === 'project')
-  const categories = direction ? data.categories.filter((c) => c.direction === direction) : []
-  const active = Object.values(filters).some(Boolean)
-  // quick dates: this month, the open books (everything after the lock date), this year
+type Props = {
+  data: BooksData
+  range: Range
+  onChange: (range: Range) => void
+  // the projects and the types of the lines in these dates, to choose from
+  projects: { id: string; name: string }[]
+  types: string[]
+  // the last locked day (empty: nothing is locked)
+  lockedThrough: string | null
+}
+
+const shortDay = (day: string) => dayName(day).split(',')[0]
+
+// The card above a money list: dates, account, project, type and search, with the quick dates under them
+function EntryFilters({ data, range, onChange, projects, types, lockedThrough }: Props) {
+  const set = (change: Partial<Range>) => onChange({ ...range, ...change })
+  const accounts = data.accounts.filter((a) => a.kind === 'money')
+  const own = accounts.filter((a) => a.project_id === null)
   const today = localDateString()
-  const locks = useLoadData(() => booksGet<Locks>('/locks'), [], 'Could not load the locks.')
-  const openFrom = locks.data?.locked_through ? dayAfter(locks.data.locked_through) : null
+  const openFrom = lockedThrough ? dayAfter(lockedThrough) : null
+  const filtered = Boolean(range.account || range.project || range.type || range.q)
   const quick = [
-    { label: 'This month', from: `${today.slice(0, 7)}-01`, to: today },
-    ...(openFrom ? [{ label: `Open books (since ${openFrom})`, from: openFrom, to: '' }] : []),
-    { label: `All ${today.slice(0, 4)}`, from: yearStart(today), to: '' },
+    { label: 'This month', from: monthStart(today) },
+    ...(openFrom ? [{ label: `${shortDay(openFrom)} → today`, from: openFrom }] : []),
+    { label: `All ${today.slice(0, 4)}`, from: yearStart(today) },
   ]
   return (
-    <form className={styles.toolbar} onSubmit={(event) => { event.preventDefault(); set({ q: text.trim() }) }}>
-      <label>
-        Account
-        <select value={filters.account} onChange={(e) => set({ account: e.target.value })}>
-          <option value="">All accounts</option>
-          <option value="company">All company accounts together</option>
-          {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
-      </label>
-      <label>
-        Project
-        <select value={filters.project} onChange={(e) => set({ project: e.target.value })}>
-          <option value="">All projects</option>
-          {data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-      </label>
-      {direction && (
+    <div className="card">
+      <form className={styles.form} onSubmit={(event) => event.preventDefault()}>
+        <label>From<input type="date" value={range.from} onChange={(e) => set({ from: e.target.value })} /></label>
+        <label>To<input type="date" value={range.to} placeholder="today" onChange={(e) => set({ to: e.target.value })} /></label>
         <label>
-          Type
-          <select value={filters.category} onChange={(e) => set({ category: e.target.value })}>
-            <option value="">All types</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          Account
+          <select value={range.account} onChange={(e) => set({ account: e.target.value })}>
+            <option value="">All accounts</option>
+            <option value="company">All {own.length} Nextudio accounts (cash, Whish, banks, card)</option>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
         </label>
-      )}
-      <label>From<input type="date" value={filters.from} onChange={(e) => set({ from: e.target.value })} /></label>
-      <label>To<input type="date" value={filters.to} onChange={(e) => set({ to: e.target.value })} /></label>
-      <label>Search<input value={text} placeholder="Description, name, reference" onChange={(e) => setText(e.target.value)} onBlur={() => text.trim() !== filters.q && set({ q: text.trim() })} /></label>
-      <button type="submit" className="btn-sm btn-ghost">Search</button>
-      {quick.map((range) => (
-        <button key={range.label} type="button" className="btn-sm btn-ghost" data-quick-date aria-pressed={filters.from === range.from && filters.to === range.to} onClick={() => set({ from: range.from, to: range.to })}>{range.label}</button>
-      ))}
-      {active && <button type="button" className="btn-sm btn-ghost" onClick={() => { setText(''); onChange(NO_FILTERS) }}>Clear</button>}
-    </form>
+        <label>
+          Project
+          <select value={range.project} onChange={(e) => set({ project: e.target.value })}>
+            <option value="">All projects</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+        <label>
+          Type
+          <select value={range.type} onChange={(e) => set({ type: e.target.value })}>
+            <option value="">All types</option>
+            {types.map((type) => <option key={type} value={type}>{type}</option>)}
+          </select>
+        </label>
+        <label>Search<input type="search" value={range.q} placeholder="Name or description" onChange={(e) => set({ q: e.target.value })} /></label>
+        <div className={styles.quick}>
+          {quick.map((item) => (
+            <button key={item.label} type="button" className="btn-sm btn-ghost" data-quick-date onClick={() => set({ from: item.from, to: '' })}>{item.label}</button>
+          ))}
+          {filtered && <button type="button" className="btn-sm btn-ghost" onClick={() => set({ account: '', project: '', type: '', q: '' })}>Clear filters</button>}
+        </div>
+      </form>
+      <p className="stat-note">
+        Showing {range.from ? dayShort(range.from) : 'the first line'} → {range.to ? dayShort(range.to) : 'today'}.
+        {lockedThrough && ` Lines up to ${dayName(lockedThrough)} come from the locked ${lockedThrough.slice(0, 4)} books.`}
+      </p>
+    </div>
   )
 }
 

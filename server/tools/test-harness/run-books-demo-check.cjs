@@ -526,6 +526,64 @@ async function check(context) {
     }
   }
 
+  // -- reports: the five other reports, row by row --
+  // The page draws one report at a time, so the rows are asked from the page's own report functions, over the
+  // dates it opens on (the start of the year to today). A row of the demo is paired with Books' row of the same
+  // wording; when the wording differs, with a row that starts the same and has the same amounts.
+  {
+    const screen = 'rep'
+    const from = String(demo.ask('REPS.from'))
+    const ledgerAccount = accounts.find((account) => account.code === String(demo.ask('REPS.acc')))
+    const REPORTS = [
+      ['pl', 'profit-and-loss', `from=${from}&to=${today}`],
+      ['bs', 'balance-sheet', `as_of=${today}`],
+      ['cf', 'cash-flow', `from=${from}&to=${today}`],
+      ['ab', 'account-balances', `from=${from}&to=${today}`],
+      ['gl', 'general-ledger', `from=${from}&to=${today}${ledgerAccount ? `&account_id=${ledgerAccount.id}` : ''}`],
+    ]
+    // "$1,234.50" or "($1,234.50)" -> whole cents
+    const amountOf = (text) => {
+      const inBrackets = /^\((.*)\)$/.exec(String(text).trim())
+      const cents = centsOf(inBrackets ? inBrackets[1] : text)
+      return cents === null ? null : inBrackets ? -cents : cents
+    }
+    for (const [key, name, query] of REPORTS) {
+      const shownByDemo = JSON.parse(demo.ask(`(function(){const before=REPS.r;REPS.r=${JSON.stringify(key)};const R=REPF[REPS.r][1]();REPS.r=before;return JSON.stringify(R?{cols:R.cols,num:R.num,rows:R.rows.map(function(r){return r.c})}:null)})()`))
+      if (!shownByDemo) continue
+      const document = await api(`/api/books/documents/${name}?${query}`)
+      const numeric = new Set(shownByDemo.num)
+      const wording = (row) => row.filter((_, index) => !numeric.has(index)).map((cell) => String(cell).trim()).join(' | ')
+      const amounts = (row) => row.filter((_, index) => numeric.has(index)).map(amountOf).join(' ')
+      const left = (document.sections[0]?.rows ?? []).map((row) => ({ row, used: false }))
+      for (const row of shownByDemo.rows) {
+        const mine = left.find((candidate) => !candidate.used && wording(candidate.row) === wording(row)) ?? left.find((candidate) => !candidate.used && String(candidate.row[0]).trim() === String(row[0]).trim() && amounts(candidate.row) !== '' && amounts(candidate.row) === amounts(row))
+        if (mine) mine.used = true
+        row.forEach((text, index) => {
+          if (!numeric.has(index)) return
+          const where = `${name}: ${wording(row)}, column "${shownByDemo.cols[index] || index + 1}"`
+          const books = mine ? amountOf(mine.row[index]) : null
+          if (String(text).trim() === '') result.blank(screen, where, books === null ? null : books / 100)
+          else result.add(screen, where, text, books === null ? 'nothing' : shown(books), books !== null && books === amountOf(text), mine ? '' : 'Books has no row with this wording')
+        })
+      }
+      for (const { row, used } of left) if (!used && amounts(row).trim() !== '') result.add(screen, `${name}: ${wording(row)}, a row only Books has`, 'nothing', row.filter((_, index) => numeric.has(index)).join(' '), false, 'the demo has no row with this wording')
+    }
+  }
+
+  // -- settings: what each account held at the end of the imported books --
+  {
+    const screen = 'set'
+    const list = await api(`/api/books/reports/money-accounts?${yearRange}`)
+    for (const table of tablesOf(screens[screen] ?? [])) {
+      const closingAt = column(table, /closing/i)
+      if (closingAt < 0) continue
+      for (const row of table.rows.filter((line) => !line.span)) {
+        const account = list.accounts.find((candidate) => candidate.code === rowName(row))
+        result.cell(screen, `${rowName(row)} ${row.cells[1]?.text ?? ''}: closing of the imported books`, row.cells[closingAt], account?.imported_closing, account ? '' : 'Books has no money account with this code')
+      }
+    }
+  }
+
   // -- month close --
   {
     const screen = 'close'

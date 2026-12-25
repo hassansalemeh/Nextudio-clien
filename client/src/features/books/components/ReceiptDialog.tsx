@@ -11,7 +11,7 @@ import SignaturePad from './SignaturePad'
 type Props = { entries: Entry[]; onSaved: () => void; onClose: () => void }
 
 // A receipt (money in) or a payment voucher (money out) for lines that are already in the books. It records no
-// money. Several money-in lines of the same project and account make one combined receipt. The company's
+// money. Several money-in lines of the same project and account make one combined receipt. Nextudio's
 // signature is the one saved in Books settings; the other party signs here, or on the printed paper.
 function ReceiptDialog({ entries, onSaved, onClose }: Props) {
   const toast = useToast()
@@ -50,7 +50,7 @@ function ReceiptDialog({ entries, onSaved, onClose }: Props) {
         window.open(url, '_blank', 'noopener')
         setTimeout(() => URL.revokeObjectURL(url), 60_000)
       } catch {
-        // the paper is saved; it can be opened from the Vouchers tab
+        // the paper is saved; it can be opened from the Receipts page
       }
       onSaved()
     } catch (err) {
@@ -88,14 +88,14 @@ function ReceiptDialog({ entries, onSaved, onClose }: Props) {
           </table>
           <div className="form-grid">
             <label className="form-field">{payment ? 'Paid to' : 'Received from'}<input value={partyName} maxLength={200} onChange={(e) => setPartyName(e.target.value)} /></label>
-            <label className="form-field">Phone (for WhatsApp)<input value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} /></label>
+            <label className="form-field">WhatsApp number<input value={phone} maxLength={40} onChange={(e) => setPhone(e.target.value)} /></label>
           </div>
-          <label className="form-field">What it is for<input value={service} maxLength={300} onChange={(e) => setService(e.target.value)} /></label>
+          <label className="form-field">Type of service<input value={service} maxLength={300} onChange={(e) => setService(e.target.value)} /></label>
           <div className="form-field">
             {payment ? 'Signature of the one who was paid' : 'Signature of the one who paid'} (or leave empty and sign on the paper)
             <SignaturePad label="Sign here" onChange={setSignature} />
           </div>
-          <p className="stat-note">The company's signature is the one saved in Books settings.</p>
+          <p className="stat-note">Nextudio's signature is the one saved in Books settings.</p>
           {error && <p className="error-message">{error}</p>}
           <div className="modal-actions">
             <button type="button" className="btn-ghost" disabled={busy} onClick={onClose}>Cancel</button>

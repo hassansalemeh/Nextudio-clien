@@ -58,19 +58,15 @@ async function main() {
 
   // ---- report documents ----
   const doc = async (name, query = '') => (await a.get(`/api/books/documents/${name}${query}`)).json
+  const rowOf = (document, label) => document.sections[0].rows.find((r) => r[0].trim() === label || r[1] === label) ?? []
   const balances = await doc('account-balances')
-  const own = balances.sections.find((s) => s.heading === "The company's money accounts")
-  const client = balances.sections.find((s) => s.heading === 'Project accounts (client money)')
-  record('account balances: two sections with two totals (2,200 and 3,600), no section holds both', own.total[5] === '2,200.00' && client.total[5] === '3,600.00' && client.rows.length === 1 && own.rows.every((row) => row[0] !== '1100') && !balances.sections.some((s) => s.total && s.total.includes('5,800.00')), JSON.stringify([own.total, client.total]))
+  record('account balances: two parts with two totals (2,200 and 3,600), no row holds both', rowOf(balances, 'Total Nextudio')[5] === '$2,200.00' && rowOf(balances, 'Total project accounts')[5] === '$3,600.00' && !JSON.stringify(balances).includes('5,800.00'), JSON.stringify(balances.sections[0].rows))
   const cf = await doc('cash-flow')
-  const cfOwn = cf.sections.find((s) => s.heading === "The company's accounts")
-  const cfClient = cf.sections.find((s) => s.heading === 'Project accounts (client money)')
-  record('cash flow: the company ends on 2,200 and the project accounts on 3,600, each with its own money in and out', cfOwn.total[1] === '2,200.00' && cfClient.total[1] === '3,600.00' && cf.sections.find((s) => s.heading === 'Project accounts (client money): money in').total[1] === '5,100.00' && cf.sections.find((s) => s.heading === "The company's accounts: money in").total[1] === '2,300.00', JSON.stringify(cf.sections.map((s) => [s.heading, s.total])))
+  record("cash flow: the company's own accounts only, ending on 2,200", rowOf(cf, 'Nextudio money at the end')[1] === '$2,200.00' && !JSON.stringify(cf).includes('3,600.00'), JSON.stringify(cf.sections[0].rows))
   const bs = await doc('balance-sheet')
-  const bsOwn = bs.sections.find((s) => s.heading === "In the company's accounts")
-  const bsClient = bs.sections.find((s) => s.heading === 'In project accounts (client money)')
-  const last = bs.sections[bs.sections.length - 1]
-  record('balance sheet: the two kinds of money are two sections (2,200 and 3,600), and it still balances', bsOwn.total[2] === '2,200.00' && bsClient.total[2] === '3,600.00' && last.total[0] === 'Balanced' && last.rows.length === 4 && !JSON.stringify(bs).includes('5,800.00'), JSON.stringify([bsOwn.total, bsClient.total, last]))
+  const bsRows = bs.sections[0].rows
+  const clientPart = bsRows.slice(bsRows.findIndex((r) => r[0] === 'Project accounts (client money in hand)') + 1, bsRows.findIndex((r) => r[0] === 'Total assets'))
+  record('balance sheet: the project accounts are listed apart from the company money (3,600), and it balances', clientPart.length === 1 && clientPart[0][1] === '$3,600.00' && rowOf(bs, 'Total assets')[1] === '$5,800.00' && bs.sections[0].note === 'Assets equal liabilities plus equity.', JSON.stringify(bsRows))
 
   // ---- customers ----
   await a.post('/api/books/suppliers', { name: 'Example Client One', trade: 'Also supplies stone' })

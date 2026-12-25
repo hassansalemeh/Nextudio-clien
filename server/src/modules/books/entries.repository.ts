@@ -71,6 +71,10 @@ function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
     // how the imported books named the line and whether it is of their closed year or typed after (null: made in Books)
     source_label: row.source_label,
     source_part: row.source_part,
+    // the type the imported books gave the line itself (the import writes it after the rows it read)
+    source_type: row.source_part === null ? null : (row.import_source?.match(/^[^:]*: (.+)$/s)?.[1] ?? null),
+    // the imported books' own id of the line: several entries with one id are one line there
+    source_line: row.source_line,
     // a correction replaced the line first entered: this is the corrected version
     edited: row.correction !== null && row.correction.undone_at === null,
     correction_id: row.correction !== null && row.correction.undone_at === null ? row.correction.id.toString() : null,
@@ -143,11 +147,12 @@ export async function selectEntries(organizationId: string, filters: EntryFilter
 // One page of a money list, with the totals of EVERY line the filters keep (not of the page). A line the import
 // marked as shown on another account too (a mirror) is left out: the same money is in the list once, on its other
 // account. Reversed lines and their reversals are listed (struck through) and never counted.
-export async function selectEntriesPage(organizationId: string, filters: Omit<EntryFilters, 'limit'>, page: { offset: number; limit: number }) {
+export async function selectEntriesPage(organizationId: string, filters: Omit<EntryFilters, 'limit'>, page: { offset: number; limit: number; order?: 'asc' | 'desc'; liveOnly?: boolean }) {
   const every = entriesWhere(organizationId, filters)
-  const where: Prisma.books_entriesWhereInput = { ...every, is_mirror: false }
+  const where: Prisma.books_entriesWhereInput = { ...every, is_mirror: false, ...(page.liveOnly ? LIVE_ENTRY : {}) }
+  const order = page.order ?? 'desc'
   const [rows, count, live, mirrors] = await Promise.all([
-    prisma.books_entries.findMany({ where, include: ENTRY_INCLUDE, orderBy: [{ entry_date: 'desc' }, { id: 'desc' }], skip: page.offset, take: page.limit }),
+    prisma.books_entries.findMany({ where, include: ENTRY_INCLUDE, orderBy: [{ entry_date: order }, { id: order }], skip: page.offset, take: page.limit }),
     prisma.books_entries.count({ where }),
     prisma.books_entries.aggregate({ where: { ...where, ...LIVE_ENTRY }, _sum: { amount: true }, _count: { _all: true } }),
     prisma.books_entries.count({ where: { ...every, is_mirror: true, ...LIVE_ENTRY } }),

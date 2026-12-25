@@ -509,7 +509,7 @@ Notes:
 - The lock date is the day before the "open start date" the export's "DB month locks" sheet names; without one, the closing day its "Money accounts" sheet names (or `--locked-through <YYYY-MM-DD>`). See section 22.
 - A file `ledger-decisions.csv` in the files folder, when there is one, is applied before the import (section 22.3).
 - Employees are added in memory from the export so that salaries link to them. On the real system employees are added by hand before the import.
-- The port must be free: stop the normal dev server first, or give another port with `--port`. The client's dev server then needs to be pointed at that port.
+- The port must be free: stop the normal dev server first, or give another port with `--port`. The client's dev server is pointed at that port with the variable `BOOKS_API`, for example `BOOKS_API=http://localhost:4100 npx vite --port 5180` from `client/` (without the variable it goes to port 4000 as before).
 
 ## 17. Version 2 of the admin's files (23 Dec 2026)
 
@@ -661,7 +661,7 @@ The Books space is restyled to look like the admin's demo. Only the Books space 
 
 Addresses are unchanged; only the names shown changed. Two things did not fit the 17 names:
 
-- **Overview** has no section of its own. It is kept as a second view of the Dashboard: two pills under the title, "The year" (`/books/dashboard`) and "Today" (`/books/overview`: the balances today and what is waiting). The Dashboard stays the chosen section on both, and `/books` now opens "The year".
+- **Overview** is gone (section 24): the demo has one Dashboard and no "Today" view. `/books` and `/books/dashboard` open the Dashboard; `/books/overview` no longer exists.
 - **Estimates** had no Books tab, because estimates are written in Control (section 19). The section is a plain list of the open estimates, read from the existing estimates module; opening one, or "New estimate", goes to Control's own pages. Nothing of the estimate editor is duplicated.
 
 ### 20.3 Colours, type and components
@@ -819,6 +819,8 @@ It reads the admin's files where they are and writes nothing into the repository
 
 `run-books-source-test.cjs` tests the new import columns and the figures built on them with invented data only.
 
+Since section 24 the check also reads the demo's five other reports row by row (it asks the demo's own report code for each one: profit and loss, balance sheet, cash flow, account balances, and the general ledger of the account the demo opens on) and the closing balance of every account on the Settings screen. 17 screens are read.
+
 ### 23.5 What cannot be the same
 
 - **Two invoices with one number.** Invoice numbers are unique in the database. The second one is shown with "(2)" after its number; its amounts are the same. The admin decides which invoice keeps the number (17.2).
@@ -830,3 +832,87 @@ It reads the admin's files where they are and writes nothing into the repository
 77. **Stated client money is a fixed amount.** It is set by the import and does not move when new client money comes in or goes out; there is no screen to change it yet. To be confirmed: who keeps it up to date, or whether it goes back to being worked out from the lines once the admin settles the difference.
 78. **Account notes are free text.** Books does not check an amount written in a note against the lines.
 79. **The lock and reopen answers** do not carry the list of open months; the list is read again from `GET /api/books/locks`.
+
+## 24. The screens are copied from the admin's demo (25 Dec 2026)
+
+The admin's demo can be opened as a page (`serve-demo.cjs` in the admin's folder, port 4200). Every Books screen was put next to the same demo screen in a browser, and Books was changed until it reads the same: the same sections in the same order, the same titles and wording ("Nextudio", never "the company"), the same tiles, tables, columns, pickers and buttons, green for money in and red for money out. What the demo does not have was taken out. The figures are unchanged (23.4).
+
+### 24.1 The frame
+
+The sidebar shows the logo and "Accounting system", the 17 names, and "Back to Control" at the bottom. Each screen has its own title and one sentence under it; there is no shared heading, no year picker and no "Show" bar. `BooksPage` loads the accounts, the categories and the projects together and hands them to every screen.
+
+### 24.2 Screen by screen
+
+| Screen | What it is now | Taken out |
+|---|---|---|
+| Dashboard | Tiles, "Nextudio accounts" and "Project accounts" tables, the chart by month (green and red), what is still to collect, money by category | "The year / Today" pills, the year picker, "By category" buttons on month rows, the "By account" table |
+| Money in, Money out | The form on top (money in: "Pays invoice" fills it; money out: "Paid to" by group), the filter card with quick ranges, one table with a total line. A row has "Make receipt" or "Receipt", Edit and Delete | Posting buttons, badges, the reference field, the pager, "Correction entry", "Payments not in the books yet" |
+| Transfers | One form for the four kinds of move, one table. A move of the imported year's closed books shows "Locked" | The three separate lists, the separate fee-from-site form |
+| Receipts | The demo's form with a live preview, then the list | |
+| Statements | Upload, then the lines to match | The title row, the date-format and sign pickers, the preview grid |
+| Projects | New project form, type pills, one table (the projects the books have money for, and new ones that have a type), fee invoices | The per-project panel, "Fee and voucher settings" |
+| Customers | Form, search, one table: code, name, projects, contact, invoiced, paid, still to pay | Sort, "only still to pay", the total row |
+| Estimates, Invoices | The lists, as the demo lays them out. Writing one still opens Control's own editor (section 19) | Search, "Open invoices from before Books" card, the retention tick box |
+| Suppliers, Employees | Form, table, statement. Monthly providers under Employees | Date range, payment counts, the salary month picker |
+| Partners | Sort and project pickers, one table with a total, a statement per partner | Date range, search, the combined statement, add/edit partner |
+| Accounts | "Nextudio accounts" and "Project accounts" with balances, then every account's statement | Balances of accounts that hold no money |
+| Reports | Six pills in the demo's order, the dates, the account picker (general ledger), one "Save as PDF" button, and the report as a sheet of paper | "Account statement" and "Per project" as reports |
+| Month close | The months with their totals, lock and reopen | The "Start date" card |
+| Settings | Company details, the accounts with their closing balance, the projects, the money-in types and money-out categories with the account each posts to, where entries are saved | Numbering, add/edit account, chart of accounts, add/edit category |
+
+The files are in `client/src/features/books/components/`; `entryRows.ts` turns entries into the rows of the three money lists (a move the imported books hold as one line is one row, also when Books keeps it as two entries). `OverviewTab`, `NumberingCard`, `PostingLines`, `CorrectionEntryDialog` and `FeeFromSiteForm` are deleted.
+
+### 24.3 The six reports
+
+`reportdocs.layout.ts` builds the six reports in the demo's layout; `reportdocs.service.ts` keeps the statements and turns any document into a PDF. A document's section can now mark its rows (`kinds`: `h` a heading across the table, `t` a total, `s` a quieter row), and the screen (`ReportPaper`) and the PDF draw the same rows.
+
+- **Trial balance**: one row per account with debit and credit, and the totals.
+- **Profit and loss**: income (largest first), staff, running costs (largest first), sub-consultants, the result, then what the partners took and put in, and the costs paid for clients.
+- **Balance sheet**: what Nextudio has, what it owes, and the difference.
+- **Cash flow**: money in and out of Nextudio's own accounts by group: fees received, client costs, running the office, partners, client money passing through, moves between Nextudio's accounts. Reversed lines are left out.
+- **Account balances**: opening, in, out and closing of every money account.
+- **General ledger**: the lines of one account with the other account of each line.
+
+Three rules come from the demo's own code: a project whose name says "office" is Nextudio itself and is not shown as a project; a line typed into the imported books is named by its type without the words in brackets at its end; an imported line without a description of its own does not repeat its type as a description.
+
+### 24.4 New in the API
+
+- `GET /api/books/reports/money-accounts`: Nextudio's accounts, then the projects' accounts, in the order they were added, with money in and out of the lines made in Books, the closing balance of the imported books (`imported_closing`) and their last day.
+- The dashboard also returns `company_accounts` and `project_accounts`.
+- `GET /api/books/entries/page` takes `order` and `live_only`; an entry also carries `source_line` and `source_type` (the type the imported books gave the line itself: the money lists show it, the statements show `source_label`).
+- Statement lines carry the project, who, the type, the fee charged, the other account of the entry and the imported columns.
+- Partners take `project_id` and return the number of lines; suppliers return their projects and notes; customers their address.
+- The import puts an expense whose name says "sub-consultant" in its own report group.
+
+### 24.5 What could not be copied
+
+- **The demo's inline editors** for estimates and invoices, and its row buttons there (PDF, JPEG, WhatsApp, Delete, the status picker). Estimates and invoices are written in Control.
+- **"Make receipt" on a transfer**, and Edit and Delete on a line that has a receipt (the server refuses to change a line with a signed receipt: the receipt is cancelled first).
+- **Dates typed into the demo's wording** ("Since ..." quick range and the day its closed books end). Books uses its own lock date.
+- **Data the demo holds and Books does not**: the old invoice number shown under an invoice number, invoice notes, year-only dates on the oldest invoices, what a receipt was called when it was made, a monthly provider's service text, an employee's start date, phone and social security number.
+- **A project on two customers' cards.** In Control a project has one client (15, 22.9).
+- **Sentences that name real people, projects or amounts** are written without them.
+
+### 24.6 Taken out, and needed again later
+
+These are not on the demo's screens, so they are no longer on Books' screens. Their server side is still there; only the screen is gone. To be decided with the admin before Books is used for a new year:
+
+- **Settings**: add or rename an account or a category, the numbering of vouchers, the chart of accounts.
+- **Fees**: the fee categories ("Fee and voucher settings") and the retention tick box on an invoice.
+- **Partners**: add or edit a partner.
+- **Month close**: the start date of the books.
+- **Money lists**: "Correction entry", and "Payments not in the books yet".
+- **Dashboard and Month close**: they show the current year. From 1 January of the next year they show the new year, and the year before can only be read in Reports and Accounts (which take dates). A year picker is needed to look back; the "Today" view is gone too.
+- **Reports**: "Per project".
+
+### 24.7 Decisions made without the admin
+
+80. **Kept though the demo does not have it**: the picker of Nextudio's signature on receipts (Settings), because a receipt cannot be made without it; "Saved statements" and the buttons to set a statement line aside or undo a match; the account a salary is paid from.
+81. **A move of the imported year's closed books shows "Locked"**, as in the demo, even after Books' own lock date. The server would still let it be reversed.
+82. **The Projects screen lists** the projects the books have money for and the ones given a type in Books. A project that has neither is not listed there (it is still a project everywhere else).
+83. **The stand-in client of the office project** is not listed as a customer.
+
+### 24.8 Test
+
+`run-books-ui-test.cjs` opens every screen in a browser on invented data. Before and after pictures of the 17 screens, next to the demo's, were saved outside the repository.
+

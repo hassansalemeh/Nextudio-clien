@@ -4,7 +4,7 @@ import { validate } from '../../middleware/validate'
 import { Role } from '../../shared'
 import { sendBooksError } from './books.errors'
 import { booksEnabled } from './books.gate'
-import { customerDetailsBody, dashboardQuery, documentParams, documentQuery, idParams, partnerBody, payProviderBody, rangeQuery, supplierDetailsBody } from './books.schemas'
+import { customerDetailsBody, dashboardQuery, documentParams, documentQuery, idParams, partnerBody, payProviderBody, supplierDetailsBody, suppliersQuery } from './books.schemas'
 import { createPartner, listPartners, updatePartner } from './partners.service'
 import { customers, dashboard, type DashboardQuery, payProvider, saveCustomerDetails, saveSupplierDetails } from './people.service'
 import { type DocumentName, type DocumentQuery, reportDocument, reportPdf } from './reportdocs.service'
@@ -29,9 +29,9 @@ export function registerBooksPeopleRoutes(app: Express) {
     }
   })
 
-  app.get('/api/books/partners', allow(Role.Admin), booksEnabled, validate({ query: rangeQuery }), async (req, res) => {
+  app.get('/api/books/partners', allow(Role.Admin), booksEnabled, validate({ query: suppliersQuery }), async (req, res) => {
     try {
-      res.json(await listPartners(organizationIdOf(req), req.query as unknown as { from: string | null; to: string | null }))
+      res.json(await listPartners(organizationIdOf(req), req.query as unknown as { from: string | null; to: string | null; project_id: string | null }))
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the partners')
     }

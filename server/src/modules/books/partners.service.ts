@@ -66,9 +66,10 @@ export type PartnerStatement = {
 
 // The statement of every partner over the dates (amounts in whole cents; a positive balance is money the partner
 // put in and has not taken back)
-export async function partnerStatements(organizationId: string, range: Range, db: Db = prisma): Promise<PartnerStatement[]> {
+// projectId: only the lines of that project (null: every line)
+export async function partnerStatements(organizationId: string, range: Range, db: Db = prisma, projectId: string | null = null): Promise<PartnerStatement[]> {
   const partners = await selectPartners(organizationId, db)
-  const lines = await selectPartnerLines(organizationId, range.to, db)
+  const lines = (await selectPartnerLines(organizationId, range.to, db)).filter((line) => projectId === null || line.project_id === projectId)
   const statements: PartnerStatement[] = partners.map((partner) => ({ partner: { id: partner.id, name: partner.name, code: partner.code }, opening: 0, put_in: 0, paid: 0, closing: 0, lines: [] }))
   for (const line of lines) {
     const own = statements.findIndex((statement) => statement.partner.id === line.partner_id)
@@ -89,9 +90,9 @@ export async function partnerStatements(organizationId: string, range: Range, db
   return statements
 }
 
-export async function listPartners(organizationId: string, range: Range) {
+export async function listPartners(organizationId: string, range: Range & { project_id?: string | null }) {
   const partners = await selectPartners(organizationId)
-  const statements = await partnerStatements(organizationId, range)
+  const statements = await partnerStatements(organizationId, range, prisma, range.project_id ?? null)
   const sum = (read: (statement: PartnerStatement) => number) => fromCents(statements.reduce((total, statement) => total + read(statement), 0))
   return {
     from: range.from,
@@ -105,6 +106,8 @@ export async function listPartners(organizationId: string, range: Range) {
       put_in: fromCents(statement.put_in),
       paid: fromCents(statement.paid),
       balance: fromCents(statement.closing),
+      // how many lines the statement has in these dates
+      lines: statement.lines.length,
     })),
     totals: { put_in: sum((s) => s.put_in), paid: sum((s) => s.paid), balance: sum((s) => s.closing) },
   }

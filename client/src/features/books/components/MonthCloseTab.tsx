@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import CancelWithReasonDialog from '../../../shared/components/CancelWithReasonDialog'
 import PageLoader from '../../../shared/components/PageLoader'
 import { useConfirm } from '../../../shared/components/ConfirmDialog'
 import { useToast } from '../../../shared/components/Toast'
@@ -7,31 +6,27 @@ import { useLoadData } from '../../../shared/hooks/useLoadData'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
 import { apiPost } from '../../../shared/api/client'
-import { booksGet, booksPost, booksPut } from '../api'
+import { booksGet, booksPost } from '../api'
 import styles from '../Books.module.css'
-import { money } from '../format'
+import { dayName, money, monthName } from '../format'
 import type { Correction, Locks } from '../types'
 
-const CHANGE_LABELS: Record<string, string> = { entry_date: 'date', category_id: 'type', amount: 'amount', project_id: 'project', description: 'description', client_id: 'who', supplier_id: 'who', employee_id: 'who', counterparty_name: 'who' }
-
-// The twelve months before this one, newest first
-function recentMonths(): string[] {
-  const now = new Date()
-  return Array.from({ length: 12 }, (_, i) => {
-    const d = new Date(now.getFullYear(), now.getMonth() - 1 - i, 1)
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-  })
-}
+const nextMonth = (month: string) => (month.endsWith('-12') ? `${Number(month.slice(0, 4)) + 1}-01` : `${month.slice(0, 5)}${String(Number(month.slice(5, 7)) + 1).padStart(2, '0')}`)
+const shortMonth = (month: string) => `${monthName(month).slice(0, 3)} ${month.slice(0, 4)}`
+const lastDayOf = (month: string) => `${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, '0')}`
 
 // Month close: once a month's statements are matched, lock it; nothing dated in a locked month can change.
-// Everything before the start date is locked too. Every correction made to a line is listed here, with Undo.
+// Reopening a month needs a written reason, kept in the lock log.
 function MonthCloseTab() {
   const toast = useToast()
   const confirm = useConfirm()
+  const today = localDateString()
   const locks = useLoadData(() => booksGet<Locks>('/locks'), [], 'Could not load the locks.')
-  const [startDate, setStartDate] = useState('')
-  const [reopening, setReopening] = useState('')
   const corrections = useLoadData(() => booksGet<Correction[]>('/corrections'), [], 'Could not load the corrections.')
+  // the month being reopened, and the reason typed for it
+  const [reopening, setReopening] = useState('')
+  const [reason, setReason] = useState('')
+  const [reopenError, setReopenError] = useState('')
 
   async function lock(month: string, confirmUnmatched = false) {
     try {
@@ -43,7 +38,7 @@ function MonthCloseTab() {
         return
       }
       if (!response.ok) throw new Error(body?.error || 'Could not lock the month.')
-      locks.setData(body)
+      await locks.reload()
       toast.success(`${month} is locked.`)
     } catch (err) {
       toast.error(getErrorMessage(err, 'Could not lock the month.'))
@@ -51,144 +46,153 @@ function MonthCloseTab() {
   }
 
   // Reopening needs a written reason; it is kept in the lock log, which nobody can change or delete
-  async function reopen(reason: string) {
-    if (!reopening) return
-    locks.setData(await booksPost<Locks>(`/locks/${reopening}/reopen`, { reason }, 'Could not reopen the month.'))
-    toast.success(`${reopening} is open again.`)
-    setReopening('')
-  }
-
-  async function setStart(date: string | null) {
-    const done = await confirm({
-      title: date ? `Lock everything before ${date}?` : 'Remove the start date?',
-      message: date ? 'Nothing dated before this day can be added, corrected or reversed.' : 'Nothing will be locked except the months locked one by one.',
-      confirmLabel: date ? 'Set the start date' : 'Remove it',
-      tone: 'danger',
-      onConfirm: async () => locks.setData(await booksPut<Locks>('/locked-through', { locked_before: date }, 'Could not move the start date.')),
-    })
-    if (done) toast.success(date ? 'Start date set.' : 'Start date removed.')
+  async function reopen() {
+    if (!reason.trim()) return setReopenError('Write why the month needs to be reopened.')
+    try {
+      await booksPost<Locks>(`/locks/${reopening}/reopen`, { reason }, 'Could not reopen the month.')
+      await locks.reload()
+      toast.success(`${reopening} is open again.`)
+      setReopening('')
+      setReason('')
+      setReopenError('')
+    } catch (err) {
+      setReopenError(getErrorMessage(err, 'Could not reopen the month.'))
+    }
   }
 
   async function undo(correction: Correction) {
     const done = await confirm({
-      title: 'Undo this correction?',
+      title: 'Undo this change?',
       message: `The line goes back to ${correction.before.entry_date} · ${correction.before.description} · ${money(correction.before.amount)}.`,
       confirmLabel: 'Undo',
       onConfirm: async () => {
-        await booksPost(`/corrections/${correction.id}/undo`, {}, 'Could not undo the correction.')
+        await booksPost(`/corrections/${correction.id}/undo`, {}, 'Could not undo the change.')
         await corrections.reload()
       },
     })
-    if (done) toast.success('Correction undone.')
+    if (done) toast.success('Change undone.')
   }
 
-  if (locks.loading && !locks.data) return <PageLoader label="Loading..." />
-  if (!locks.data) return <p className="error-message">{locks.error}</p>
+  if (locks.loading && !locks.data) return <><h1>Month close</h1><PageLoader label="Loading..." /></>
+  if (!locks.data) return <><h1>Month close</h1><p className="error-message">{locks.error}</p></>
   const lockedMonths = new Set(locks.data.months.map((m) => m.month))
   const through = locks.data.locked_through
+  const isLocked = (month: string) => lockedMonths.has(month) || (through !== null && lastDayOf(month) <= through)
+  const thisMonth = today.slice(0, 7)
+  const year = today.slice(0, 4)
+  // the months of this year so far
+  const yearMonths = Array.from({ length: Number(thisMonth.slice(5, 7)) }, (_, index) => `${year}-${String(index + 1).padStart(2, '0')}`)
+  // the first month after the locked history, and from there to three months on (or to this month, if later).
+  // Without locked history: from the start of the year, so that the months that are over can be locked.
+  const firstOpen = through ? nextMonth(through.slice(0, 7)) : yearMonths[0]
+  let end = firstOpen
+  for (let i = 0; i < 3; i++) end = nextMonth(end)
+  if (thisMonth > end) end = thisMonth
+  const months: string[] = []
+  for (let month = firstOpen; month <= end; month = nextMonth(month)) months.push(month)
+  const openMonth = yearMonths.find((month) => !isLocked(month)) ?? firstOpen
+  const openName = monthName(openMonth).split(' ')[0]
+  const made = (corrections.data ?? []).filter((correction) => !correction.undone)
 
   return (
     <>
+      <h1>Month close</h1>
+      <p className={styles.sub}>Each month: match the bank and Whish statements to the accounts, then lock it. A locked month can't be changed.</p>
+
       <div className="card">
-        <h2>Months</h2>
-        <p className="empty-state">Lock a month after its bank and Whish statements are matched. A locked month refuses every change.</p>
-        <table className="data-table">
-          <thead><tr><th>Month</th><th className="num">Lines</th><th className="num">Money in (company)</th><th className="num">Money out (company)</th><th>Status</th><th></th></tr></thead>
-          <tbody>
-            {recentMonths().map((month) => {
-              const [year, number] = month.split('-').map(Number)
-              const lastDay = `${month}-${String(new Date(year, number, 0).getDate()).padStart(2, '0')}`
-              const history = through !== null && lastDay <= through
-              const locked = lockedMonths.has(month)
-              // an open month: its number of lines and the company's money, as the dashboard counts them
-              const open = locks.data?.open_months?.find((row) => row.month === month)
-              return (
-                <tr key={month} className={history || locked ? styles.lockedRow : undefined}>
-                  <td data-label="Month">{month}</td>
-                  <td data-label="Lines" className="num">{open ? open.lines : ''}</td>
-                  <td data-label="Money in (company)" className="num">{open ? money(open.money_in) : ''}</td>
-                  <td data-label="Money out (company)" className="num">{open ? money(open.money_out) : ''}</td>
-                  <td data-label="Status">
-                    {history ? <span className="status-badge">Locked history</span> : locked ? <span className="status-badge status-paid">Locked</span> : <span className="status-badge status-draft">Open</span>}
-                  </td>
-                  <td data-label="Actions">
-                    {!history && (locked
-                      ? <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setReopening(month)}>Reopen…</button>
-                      : <button type="button" className="btn-sm btn-ghost" onClick={() => lock(month)}>Lock</button>)}
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-        <p className="stat-note">A mistake in a locked month is fixed with a correction entry in the open month (the "Correction entry" button on the locked line), never by changing the locked line.</p>
+        <h2>{year}</h2>
+        <p className={styles.pills}>{yearMonths.map((month) => <span key={month} className={styles.pill + (isLocked(month) ? ' ' + styles.pillLocked : '')}>{shortMonth(month)} · {isLocked(month) ? 'locked' : 'open'}</span>)}</p>
+        <p className="stat-note">{through ? `${dayName(`${through.slice(0, 4)}-01-01`).replace(`, ${through.slice(0, 4)}`, '')} to ${dayName(through)} are reconciled and locked. ` : ''}{openName} is open: you can add, edit or delete any {openName} line until you lock the month below.</p>
+      </div>
+
+      {made.length > 0 && (
+        <div className="card">
+          <h2>Changes to {openName} lines</h2>
+          <div className={styles.scroll}>
+            <table className="data-table">
+              <thead><tr><th>Line</th><th>Change</th><th></th></tr></thead>
+              <tbody>
+                {made.map((correction) => (
+                  <tr key={correction.id}>
+                    <td>{correction.before.entry_date} · {correction.before.description} · {money(correction.before.amount)}</td>
+                    <td>Edited to {correction.after.entry_date} · {correction.after.description} · {money(correction.after.amount)}</td>
+                    <td>{correction.can_undo ? <button type="button" className="btn-sm btn-ghost" onClick={() => undo(correction)}>Undo</button> : <span className="stat-note">Edited again since</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      <div className="card">
+        <h2>Open months</h2>
+        <div className={styles.scroll}>
+          <table className="data-table">
+            <thead><tr><th>Month</th><th className="num">Lines</th><th className="num">Money in (Nextudio)</th><th className="num">Money out (Nextudio)</th><th>Status</th><th></th></tr></thead>
+            <tbody>
+              {months.map((month) => {
+                const locked = isLocked(month)
+                const figures = locks.data?.open_months?.find((row) => row.month === month)
+                return [
+                  <tr key={month}>
+                    <td>{month}</td>
+                    <td className="num">{figures?.lines ?? 0}</td>
+                    <td className="num">{money(figures?.money_in ?? 0)}</td>
+                    <td className="num">{money(figures?.money_out ?? 0)}</td>
+                    <td><span className={styles.pill + (locked ? ' ' + styles.pillLocked : '')}>{locked ? 'Locked' : 'Open'}</span></td>
+                    <td>
+                      {locked
+                        ? <button type="button" className="btn-sm btn-ghost" onClick={() => { setReopening(reopening === month ? '' : month); setReason(''); setReopenError('') }}>Reopen…</button>
+                        : <button type="button" className="btn-sm btn-primary" onClick={() => lock(month)}>Lock month</button>}
+                    </td>
+                  </tr>,
+                  reopening === month && (
+                    <tr key={month + '-reopen'}>
+                      <td colSpan={6} className={styles.wrap}>
+                        <div className={styles.form + ' ' + styles.reopenForm}>
+                          <label>Why does {month} need to be reopened? This reason is saved permanently in the log below.<input value={reason} maxLength={500} placeholder="e.g. Bank statement shows a missing line on the 12th" onChange={(e) => setReason(e.target.value)} /></label>
+                          <span className={styles.inlineActions}>
+                            <button type="button" className="btn-primary" onClick={reopen}>Reopen {month}</button>
+                            <button type="button" className="btn-primary btn-ghost" onClick={() => setReopening('')}>Cancel</button>
+                          </span>
+                        </div>
+                        <p className={styles.msg + ' ' + styles.msgError}>{reopenError}</p>
+                      </td>
+                    </tr>
+                  ),
+                ]
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="stat-note">Good practice: a locked month stays locked. To fix a mistake in a locked month, record a correction in the open month (for example "Correction of Nov 12 receipt") instead of reopening it.</p>
+        <h3>Before you lock a month</h3>
+        <ol>
+          <li>Get the bank, Whish and card statements for the month.</li>
+          <li>Open Accounts and check that each balance matches its statement on the last day.</li>
+          <li>Fix any missing line, then press Lock month.</li>
+        </ol>
       </div>
 
       <div className="card">
         <h2>Lock log</h2>
-        <p className="empty-state">Every lock, reopening and change of the start date, with its date, time and reason. This log can only grow: nothing in it can be changed or deleted.</p>
-        {locks.data.log.length === 0 ? <p className="stat-note">Nothing has been locked yet.</p> : (
-          <table className="data-table" data-lock-log>
-            <thead><tr><th>When</th><th>What</th><th>Reason</th><th>By</th></tr></thead>
-            <tbody>
-              {locks.data.log.map((row) => (
-                <tr key={row.id}>
-                  <td data-label="When">{new Date(row.at).toLocaleString()}</td>
-                  <td data-label="What">{row.action === 'lock' ? `Locked ${row.month}` : row.action === 'reopen' ? `Reopened ${row.month}` : row.locked_through ? `Start date: everything up to ${row.locked_through} is locked` : 'Start date removed'}</td>
-                  <td data-label="Reason">{row.reason ?? '—'}</td>
-                  <td data-label="By">{row.by ?? '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-      {reopening && (
-        <CancelWithReasonDialog
-          title={`Reopen ${reopening}`}
-          message="Entries in this month can then be reversed and added again. The reopening is kept in the lock log with your reason."
-          confirmLabel="Reopen the month"
-          onConfirm={reopen}
-          onClose={() => setReopening('')}
-        />
-      )}
-
-      <div className="card">
-        <h2>Start date</h2>
-        <p className="empty-state">
-          {through ? `Everything dated on or before ${through} is locked.` : 'No start date is set: nothing is locked except the months locked above.'}
-        </p>
-        <div className={styles.toolbar}>
-          <label>Lock everything before<input type="date" value={startDate} max={localDateString()} onChange={(e) => setStartDate(e.target.value)} /></label>
-          <button type="button" className="btn-sm btn-outline-danger" disabled={!startDate} onClick={() => setStart(startDate)}>Set the start date</button>
-          <button type="button" className="btn-sm btn-ghost" onClick={() => setStart(`${localDateString().slice(0, 7)}-01`)}>The 1st of this month</button>
-          {through && <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setStart(null)}>Remove</button>}
-        </div>
-        <p className="stat-note">Once history has been imported, the start date can only move forward.</p>
-        {locks.data.site_accounts_archived && <p className="stat-note">Site Accounts is archived: it can be read, not changed.</p>}
-      </div>
-
-      <div className="card">
-        <h2>Corrections</h2>
-        <p className="empty-state">Every line that was corrected. The line as first entered is kept in the books, reversed; Undo brings it back.</p>
-        {corrections.error && <p className="error-message">{corrections.error}</p>}
-        {(corrections.data ?? []).length === 0 ? <p className="stat-note">No line has been corrected.</p> : (
-          <table className="data-table">
-            <thead><tr><th>Corrected on</th><th>First entered</th><th>Corrected to</th><th>What changed</th><th></th></tr></thead>
-            <tbody>
-              {(corrections.data ?? []).map((correction) => (
-                <tr key={correction.id} className={correction.undone ? 'row-cancelled' : undefined}>
-                  <td data-label="Corrected on">{String(correction.corrected_at).slice(0, 10)}</td>
-                  <td data-label="First entered">{correction.before.entry_date} · {correction.before.description} · {money(correction.before.amount)}</td>
-                  <td data-label="Corrected to">{correction.after.entry_date} · {correction.after.description} · {money(correction.after.amount)}</td>
-                  <td data-label="What changed">{Object.keys(correction.changes).map((field) => CHANGE_LABELS[field] ?? field).join(', ')}</td>
-                  <td data-label="Actions">
-                    {correction.undone ? <span className="status-badge">Undone</span> : correction.can_undo ? <button type="button" className="btn-sm btn-ghost" onClick={() => undo(correction)}>Undo</button> : <span className="stat-note">Corrected again since</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {locks.data.log.length === 0 ? <p className="stat-note">No lock or reopen yet. Every lock and every reopen (with its reason) is kept here and can't be deleted from the page.</p> : (
+          <div className={styles.scroll}>
+            <table className="data-table" data-lock-log>
+              <thead><tr><th>When</th><th>Month</th><th>Action</th><th>Reason</th></tr></thead>
+              <tbody>
+                {locks.data.log.map((row) => (
+                  <tr key={row.id}>
+                    <td>{String(row.at).slice(0, 16).replace('T', ' ')}</td>
+                    <td>{row.month ?? ''}</td>
+                    <td>{row.action === 'lock' ? 'Locked' : row.action === 'reopen' ? 'Reopened' : row.locked_through ? `Everything up to ${row.locked_through} locked` : 'Start date removed'}{row.by ? ` by ${row.by}` : ''}</td>
+                    <td className={styles.wrap}>{row.reason ?? ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </>

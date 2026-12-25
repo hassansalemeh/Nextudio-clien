@@ -22,7 +22,7 @@ export async function createLinkedProject(organizationId: string, input: z.infer
   const clientId = input.new_client
     ? String((await createClient(organizationId, clientBody.parse({ name: input.new_client.name, contact_name: null, email: input.new_client.email, phone: input.new_client.phone, address: null }))).id)
     : (input.client_id as string)
-  const project = await createProject(organizationId, { client_id: clientId, name: input.name, description: null, start_date: input.start_date, status: 'in_progress', fee_status: 'pending', total_fee: null })
+  const project = await createProject(organizationId, { client_id: clientId, name: input.name, description: null, start_date: input.start_date, status: 'in_progress', fee_status: 'pending', total_fee: input.total_fee })
   const projectId = String(project.id)
   await saveProjectFeeSettings(organizationId, projectId, { fee_percent: input.fee_percent, fees_count_as: input.fees_count_as, project_type: input.project_type })
   const account = input.site_account

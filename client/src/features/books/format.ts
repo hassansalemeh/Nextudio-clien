@@ -1,6 +1,33 @@
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const usdWhole = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 0 })
 
-export const money = (value: string | number) => usd.format(Number(value))
+// "$1,234.50", and "$1,234" when there are no cents
+export const money = (value: string | number) => {
+  const cents = Math.round(Number(value) * 100)
+  return cents % 100 === 0 ? usdWhole.format(cents / 100) : usd.format(cents / 100)
+}
+// an amount that is taken away, always with its minus sign: "-$1,234"
+export const minus = (value: string | number) => money(-Math.abs(Number(value)))
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+// "2026-12" or "2026-12-24" -> "December 2026"
+export const monthName = (month: string) => `${MONTHS[Number(month.slice(5, 7)) - 1]} ${month.slice(0, 4)}`
+// "2026-12-24" -> "Dec 24, 2026"
+export const dayName = (day: string) => `${MONTHS[Number(day.slice(5, 7)) - 1].slice(0, 3)} ${Number(day.slice(8, 10))}, ${day.slice(0, 4)}`
+// "2026-12-24" -> "24 Dec 2026"
+export const dayShort = (day: string) => `${Number(day.slice(8, 10))} ${MONTHS[Number(day.slice(5, 7)) - 1].slice(0, 3)} ${day.slice(0, 4)}`
+
+// Which months are locked and which month is open, in one sentence. lockedThrough: the last locked day, or null.
+export function lockSentence(lockedThrough: string | null, today: string) {
+  if (!lockedThrough) return 'No month is locked yet: add, edit or delete any line until you lock its month on Month close.'
+  const year = lockedThrough.slice(0, 4)
+  const last = Number(lockedThrough.slice(5, 7))
+  const next = last === 12 ? `${Number(year) + 1}-01` : `${year}-${String(last + 1).padStart(2, '0')}`
+  const open = MONTHS[Number(next.slice(5, 7)) - 1]
+  const locked = last === 1 ? `Jan ${year} is` : `Jan to ${MONTHS[last - 1].slice(0, 3)} ${year} are`
+  const sameYear = today.slice(0, 4) === next.slice(0, 4)
+  return `${locked} reconciled and locked. ${open}${sameYear ? '' : ' ' + next.slice(0, 4)} is open: add, edit or delete any ${open} line until you lock the month on Month close.`
+}
 export const isNegative = (value: string | number) => Number(value) < 0
 
 export const KIND_LABELS: Record<string, string> = {

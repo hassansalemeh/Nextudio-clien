@@ -12,6 +12,7 @@ import {
   createSupplier,
   listEmployees,
   listSuppliers,
+  moneyAccounts,
   overview,
   paySalary,
   profitAndLoss,
@@ -37,6 +38,14 @@ export function registerBooksReportRoutes(app: Express) {
       res.json(await accountStatement(organizationIdOf(req), account_id, { from, to }))
     } catch (err) {
       sendBooksError(res, err, 'Failed to load the account statement')
+    }
+  })
+
+  app.get('/api/books/reports/money-accounts', allow(Role.Admin), booksEnabled, validate({ query: rangeQuery }), async (req, res) => {
+    try {
+      res.json(await moneyAccounts(organizationIdOf(req), req.query as unknown as Range))
+    } catch (err) {
+      sendBooksError(res, err, 'Failed to load the accounts')
     }
   })
 

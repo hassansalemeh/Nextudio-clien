@@ -37,6 +37,9 @@ export async function saveSupplierDetails(organizationId: string, supplierId: st
     category_id: input.category_id ? BigInt(input.category_id) : null,
   }
   await prisma.books_supplier_details.upsert({ where: { supplier_id: BigInt(supplierId) }, create: { supplier_id: BigInt(supplierId), organization_id: org, ...data }, update: data })
+  // the type of service, the phone and the notes are on the shared supplier record: changed only when sent
+  const shared = { ...(input.trade !== undefined ? { trade: input.trade } : {}), ...(input.phone !== undefined ? { phone: input.phone } : {}), ...(input.notes !== undefined ? { notes: input.notes } : {}) }
+  if (Object.keys(shared).length > 0) await prisma.suppliers.update({ where: { id: BigInt(supplierId) }, data: shared })
   return { id: supplierId, ...input }
 }
 
@@ -44,9 +47,9 @@ export async function saveSupplierDetails(organizationId: string, supplierId: st
 // A customer who is also a supplier has a card of each: the two are only pointed at each other, never merged. ----
 export async function customers(organizationId: string) {
   const org = BigInt(organizationId)
-  const rows = await prisma.$queryRaw<{ id: bigint; name: string; contact_name: string | null; email: string | null; phone: string | null; code: string | null; projects: string | null; invoiced: Prisma.Decimal; paid: Prisma.Decimal; written_off: Prisma.Decimal; open: Prisma.Decimal; supplier_id: bigint | null }[]>`
-    SELECT c.id, c.name, c.contact_name, c.email, c.phone, d.code,
-           (SELECT string_agg(p.name, ', ' ORDER BY p.name) FROM projects p WHERE p.client_id = c.id AND p.organization_id = c.organization_id) AS projects,
+  const rows = await prisma.$queryRaw<{ id: bigint; name: string; contact_name: string | null; email: string | null; phone: string | null; address: string | null; code: string | null; projects: string | null; invoiced: Prisma.Decimal; paid: Prisma.Decimal; written_off: Prisma.Decimal; open: Prisma.Decimal; supplier_id: bigint | null }[]>`
+    SELECT c.id, c.name, c.contact_name, c.email, c.phone, c.address, d.code,
+           (SELECT string_agg(p.name, ', ' ORDER BY p.id) FROM projects p WHERE p.client_id = c.id AND p.organization_id = c.organization_id) AS projects,
            coalesce(sum(i.total), 0) AS invoiced,
            coalesce(sum(i.paid_before + i.paid), 0) AS paid,
            coalesce(sum(i.written_off), 0) AS written_off,
@@ -60,7 +63,7 @@ export async function customers(organizationId: string) {
       FROM invoices v WHERE v.organization_id = ${org}
     ) i ON i.client_id = c.id
     WHERE c.organization_id = ${org}
-    GROUP BY c.id, c.name, c.contact_name, c.email, c.phone, d.code
+    GROUP BY c.id, c.name, c.contact_name, c.email, c.phone, c.address, d.code
     ORDER BY d.code NULLS LAST, c.name`
   return rows.map((row) => ({
     id: row.id.toString(),
@@ -69,6 +72,7 @@ export async function customers(organizationId: string) {
     contact_name: row.contact_name,
     email: row.email,
     phone: row.phone,
+    address: row.address,
     projects: row.projects ?? '',
     invoiced: moneyText(row.invoiced),
     paid: moneyText(row.paid),
@@ -281,10 +285,25 @@ export async function dashboard(organizationId: string, query: DashboardQuery) {
       clients: clients.map((row) => ({ project_id: row.project_id, project_name: row.project_name, amount: fromCents(row.cents) })),
     }
   }
+  // The company's own accounts, every one of them, and each project's own account with the fees charged on its site
+  // costs whose cash is still inside it (what is left is the client's money). In the order they were added.
+  const byAdded = (x: { id: string }, y: { id: string }) => Number(x.id) - Number(y.id)
+  const companyAccounts = query.scope === 'company' ? balances.slice().sort(byAdded).map((row) => ({ account_id: row.id, code: row.code, name: row.name, note: row.note, now: fromCents(row.closing), clients_money_kept: row.clients_money_kept === null ? null : fromCents(row.clients_money_kept) })) : []
+  const projectAccounts = []
+  if (query.scope === 'company') {
+    const held = (await accountBalances(organizationId, { from, to })).filter((row) => row.kind === 'money' && row.project_id !== null).sort(byAdded)
+    for (const row of held) {
+      const due = await feesRepository.selectFeeTotals(organizationId, row.project_id)
+      const inside = due.charged - due.discounted - due.moved
+      projectAccounts.push({ account_id: row.id, project_id: row.project_id, code: row.code, name: row.name, note: row.note, cash: fromCents(row.closing), fees_inside: fromCents(inside), clients_money: fromCents(row.closing - inside) })
+    }
+  }
   return {
     year,
     scope: query.scope,
     project_id: projectId,
+    company_accounts: companyAccounts,
+    project_accounts: projectAccounts,
     from,
     to,
     // the money from the opening of the year to today

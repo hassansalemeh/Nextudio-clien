@@ -44,7 +44,6 @@ function SignaturePad({ label, onChange }: Props) {
     <div>
       <canvas ref={canvasRef} className={styles.pad} aria-label={label} />
       <div className={styles.padRow}>
-        <span>{label}</span>
         <button type="button" className="btn-sm btn-ghost" onClick={clear}>Clear</button>
       </div>
     </div>

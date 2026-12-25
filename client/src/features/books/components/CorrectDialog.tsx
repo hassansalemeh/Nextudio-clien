@@ -51,7 +51,7 @@ function CorrectDialog({ entry, data, onSaved, onClose }: Props) {
     setBusy(true)
     try {
       await booksPost(`/entries/${entry.id}/correct`, changes, 'Could not correct the line.')
-      toast.success('Line corrected.')
+      toast.success('Line saved. It shows as Edited.')
       onSaved()
     } catch (err) {
       setError(getErrorMessage(err, 'Could not correct the line.'))
@@ -63,14 +63,14 @@ function CorrectDialog({ entry, data, onSaved, onClose }: Props) {
     <div className="modal-overlay" onMouseDown={(event) => event.target === event.currentTarget && !busy && onClose()}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="correct-line-title">
         <div className="modal-header">
-          <h2 id="correct-line-title">Correct this line</h2>
+          <h2 id="correct-line-title">Edit this line</h2>
           <button type="button" className="doc-icon" aria-label="Close" disabled={busy} onClick={onClose}><CloseIcon /></button>
         </div>
         <form onSubmit={submit} noValidate>
-          <p className="modal-message">The account cannot be changed. The line as first entered is kept, and the correction can be undone on Month close.</p>
+          <p className="modal-message">The account cannot be changed. The line as first entered is kept, and the edit can be undone on Month close.</p>
           <div className="form-grid">
             <label className="form-field">Date<input type="date" value={date} max={localDateString()} onChange={(e) => setDate(e.target.value)} /></label>
-            <label className="form-field">Amount<input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+            <label className="form-field">Amount (USD)<input type="number" min="0" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
             <label className="form-field">
               Type
               <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
@@ -90,7 +90,7 @@ function CorrectDialog({ entry, data, onSaved, onClose }: Props) {
           {error && <p className="error-message">{error}</p>}
           <div className="modal-actions">
             <button type="button" className="btn-sm btn-ghost" disabled={busy} onClick={onClose}>Keep as it is</button>
-            <button type="submit" className="btn-primary" disabled={busy}>{busy && <Spinner />} Save the correction</button>
+            <button type="submit" className="btn-primary" disabled={busy}>{busy && <Spinner />} Save</button>
           </div>
         </form>
       </div>

@@ -6,13 +6,16 @@ import { renderHtmlPdf } from '../documents/documents.pdf'
 import * as accountsRepository from './accounts.repository'
 import { balanceCents, cents, dateInput, dateOnly, DEBIT_KINDS } from './books.shared'
 import { partnerStatements } from './partners.service'
+import { accountBalancesDoc, balanceSheetDoc, cashFlowDoc, generalLedgerDoc, profitAndLossDoc, trialBalanceDoc } from './reportdocs.layout'
 import * as reportsRepository from './reports.repository'
-import { accountStatement, profitAndLoss, trialBalance } from './reports.service'
+import { accountStatement } from './reports.service'
 
 // Every printable Books report is built as one plain document: a title, and sections of rows. The page shows
 // that document as tables and the PDF prints the very same rows, so the two can never disagree.
 
-export type ReportSection = { heading?: string; columns: { label: string; right?: boolean }[]; rows: string[][]; total?: string[]; note?: string }
+// kinds: for a table with rows of several kinds, one per row: 'h' a heading across the table, 't' a total,
+// 's' a quieter row, '' a plain one
+export type ReportSection = { heading?: string; columns: { label: string; right?: boolean }[]; rows: string[][]; kinds?: string[]; total?: string[]; note?: string }
 export type ReportDocument = { name: string; title: string; subtitle: string; sections: ReportSection[] }
 export type DocumentQuery = { from: string | null; to: string | null; as_of: string | null; account_id: string | null; partner_id?: string | null; supplier_id: string | null; employee_id: string | null; project_id: string | null }
 
@@ -24,17 +27,6 @@ const sumOf = (values: number[]) => values.reduce((total, value) => total + valu
 const dayBefore = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
 const period = (range: { from: string | null; to: string | null }) => (range.from && range.to ? `${range.from} to ${range.to}` : range.from ? `From ${range.from}` : range.to ? `Up to ${range.to}` : 'All dates')
 const R = true
-
-const KIND_HEADINGS: [string, string][] = [
-  ['money', 'Money accounts'],
-  ['project', 'Client money held'],
-  ['pass_through', 'Money passed on for others'],
-  ['income', 'Income'],
-  ['expense', 'Costs'],
-  ['partners', 'Partners'],
-  ['equity', 'Opening balances'],
-  ['clearing', 'Clearing'],
-]
 
 // Opening, in, out and closing of every account over a period. "In" is what makes the account's own balance go up.
 export async function accountBalances(organizationId: string, range: { from: string | null; to: string | null }) {
@@ -51,112 +43,6 @@ export async function accountBalances(organizationId: string, range: { from: str
     const moneyOut = debitSide ? moved.credit : moved.debit
     return { ...account, opening: openingCents, in: moneyIn, out: moneyOut, closing: openingCents + moneyIn - moneyOut }
   })
-}
-
-async function accountBalancesDoc(organizationId: string, query: DocumentQuery): Promise<ReportDocument> {
-  const rows = (await accountBalances(organizationId, query)).filter((row) => row.opening !== 0 || row.in !== 0 || row.out !== 0)
-  const columns = [{ label: 'Code' }, { label: 'Account' }, { label: 'Opening', right: R }, { label: 'In', right: R }, { label: 'Out', right: R }, { label: 'Closing', right: R }]
-  // the company's own money accounts and the projects' accounts (client money) are two sections with two totals
-  const groups: [string, (row: (typeof rows)[number]) => boolean][] = KIND_HEADINGS.flatMap(([kind, heading]): [string, (row: (typeof rows)[number]) => boolean][] =>
-    kind === 'money'
-      ? [
-          ["The company's money accounts", (row) => row.kind === 'money' && row.project_id === null],
-          ['Project accounts (client money)', (row) => row.kind === 'money' && row.project_id !== null],
-        ]
-      : [[heading, (row) => row.kind === kind]]
-  )
-  const sections = groups.map(([heading, belongs]) => {
-    const mine = rows.filter(belongs)
-    return {
-      heading,
-      columns,
-      rows: mine.map((row) => [row.code, row.note ? `${row.name} (${row.note})` : row.name, money(row.opening), money(row.in), money(row.out), money(row.closing)]),
-      total: ['', 'Total', money(sumOf(mine.map((row) => row.opening))), money(sumOf(mine.map((row) => row.in))), money(sumOf(mine.map((row) => row.out))), money(sumOf(mine.map((row) => row.closing)))],
-    }
-  }).filter((section) => section.rows.length > 0)
-  return { name: 'account-balances', title: 'Account balances', subtitle: period(query), sections }
-}
-
-async function trialBalanceDoc(organizationId: string, query: DocumentQuery): Promise<ReportDocument> {
-  const report = await trialBalance(organizationId, query.as_of ?? query.to)
-  return {
-    name: 'trial-balance',
-    title: 'Trial balance',
-    subtitle: report.as_of ? `As of ${report.as_of}` : 'All dates',
-    sections: [
-      {
-        columns: [{ label: 'Code' }, { label: 'Account' }, { label: 'Debit', right: R }, { label: 'Credit', right: R }],
-        rows: report.accounts.map((account) => [account.code, account.name, Number(account.debit) ? text(account.debit) : '', Number(account.credit) ? text(account.credit) : '']),
-        total: ['', report.balanced ? 'Total (balanced)' : 'Total (NOT balanced)', text(report.total_debit), text(report.total_credit)],
-      },
-    ],
-  }
-}
-
-async function profitAndLossDoc(organizationId: string, query: DocumentQuery): Promise<ReportDocument> {
-  const report = await profitAndLoss(organizationId, query)
-  const columns = [{ label: 'Code' }, { label: 'Account' }, { label: 'Amount', right: R }]
-  const group = (heading: string, groups: typeof report.income) =>
-    groups.filter((item) => item.accounts.length > 0).map((item) => ({ heading: `${heading}: ${item.label}`, columns, rows: item.accounts.map((account) => [account.code, account.name, text(account.amount)]), total: ['', item.label, text(item.total)] }))
-  return {
-    name: 'profit-and-loss',
-    title: 'Profit and loss',
-    subtitle: `${period(query)} (cash basis)`,
-    sections: [
-      ...group('Income', report.income),
-      ...group('Costs', report.costs),
-      {
-        heading: 'Result',
-        columns: [{ label: '' }, { label: 'Amount', right: R }],
-        rows: [
-          ['Income', text(report.income_total)],
-          ['Costs', text(report.costs_total)],
-          ['Result before partners', text(report.result_before_partners)],
-          ['Paid to partners', text(report.partners.paid)],
-        ],
-        total: ['Result after partners', text(report.result_after_partners)],
-        note: `Money put in by partners in the period: ${text(report.partners.received)} (not income).`,
-      },
-    ],
-  }
-}
-
-// What the company has, what it owes, and what is left for the partners, on one day
-async function balanceSheetDoc(organizationId: string, query: DocumentQuery): Promise<ReportDocument> {
-  const asOf = query.as_of ?? query.to
-  const rows = await accountBalances(organizationId, { from: null, to: asOf })
-  const columns = [{ label: 'Code' }, { label: 'Account' }, { label: 'Amount', right: R }]
-  const list = (kinds: string[]) => rows.filter((row) => kinds.includes(row.kind) && row.closing !== 0)
-  const section = (heading: string, mine: typeof rows, extra: string[][] = [], extraCents = 0) => ({
-    heading,
-    columns,
-    rows: [...mine.map((row) => [row.code, row.name, money(row.closing)]), ...extra],
-    total: ['', `Total ${heading.toLowerCase()}`, money(sumOf(mine.map((row) => row.closing)) + extraCents)],
-  })
-  const assets = list(['money', 'clearing'])
-  const ownMoney = assets.filter((row) => row.kind === 'money' && row.project_id === null)
-  const clientMoney = assets.filter((row) => row.kind === 'money' && row.project_id !== null)
-  // money in transit is not the company's money: it has its own section and is never added to the company's accounts
-  const transit = assets.filter((row) => row.kind === 'clearing')
-  const transitSection = { ...section('Money in transit (not the company\'s money)', transit), note: "Money on its way between a company account and a project's own account. A minus amount is clients' money that is still inside the company's accounts." }
-  const owed = list(['project', 'pass_through'])
-  const own = list(['equity', 'partners'])
-  const result = sumOf(rows.filter((row) => row.kind === 'income').map((row) => row.closing)) - sumOf(rows.filter((row) => row.kind === 'expense').map((row) => row.closing))
-  const totalAssets = sumOf(assets.map((row) => row.closing))
-  const totalOther = sumOf(owed.map((row) => row.closing)) + sumOf(own.map((row) => row.closing)) + result
-  return {
-    name: 'balance-sheet',
-    title: 'Balance sheet',
-    subtitle: asOf ? `As of ${asOf}` : 'To date',
-    sections: [
-      section("In the company's accounts", ownMoney),
-      ...(clientMoney.length > 0 ? [section('In project accounts (client money)', clientMoney)] : []),
-      ...(transit.length > 0 ? [transitSection] : []),
-      section('Held for others', owed),
-      section('Partners and results', own, [['', 'Result to date (income less costs)', money(result)]], result),
-      { columns: [{ label: '' }, { label: 'Amount', right: R }], rows: [["In the company's accounts", money(sumOf(ownMoney.map((row) => row.closing)))], ...(clientMoney.length > 0 ? [['In project accounts (client money)', money(sumOf(clientMoney.map((row) => row.closing)))]] : []), ...(transit.length > 0 ? [['Money in transit (not the company\'s money)', money(sumOf(transit.map((row) => row.closing)))]] : []), ['Held for others', money(sumOf(owed.map((row) => row.closing)))], ['Partners and results', money(sumOf(own.map((row) => row.closing)) + result)]], total: [totalAssets === totalOther ? 'Balanced' : 'NOT balanced', money(totalAssets - totalOther)] },
-    ],
-  }
 }
 
 type Scope = { kind: 'money'; companyOnly: boolean; projectId?: string | null } | { kind: 'project'; projectId: string | null }
@@ -201,40 +87,6 @@ export async function selectFlows(organizationId: string, range: { from: string 
 
 export const FLOW_LABELS: Record<string, string> = { money_in: 'Money in', money_out: 'Money out', transfer: 'Transfers', fee_from_site: 'Fees taken from site money', fee_adjust: 'Fees charged and discounts', fee_move: 'Earned fees moved', correction: 'Correction entries', opening: 'Opening balances' }
 
-async function cashFlowDoc(organizationId: string, query: DocumentQuery): Promise<ReportDocument> {
-  const everyBalance = (await accountBalances(organizationId, query)).filter((row) => row.kind === 'money')
-  const columns = [{ label: '' }, { label: 'Amount', right: R }]
-  // The company's own money and the client money in project accounts are two cash flows: never one total.
-  const part = async (name: string, scope: Scope, mine: (row: (typeof everyBalance)[number]) => boolean): Promise<ReportSection[]> => {
-    const balances = everyBalance.filter(mine)
-    const flows = await selectFlows(organizationId, query, scope)
-    const byLabel = new Map<string, { in: number; out: number }>()
-    for (const flow of flows) {
-      const label = flow.category ?? FLOW_LABELS[flow.kind] ?? flow.kind
-      const sum = byLabel.get(label) ?? { in: 0, out: 0 }
-      byLabel.set(label, { in: sum.in + flow.in, out: sum.out + flow.out })
-    }
-    const rowsOf = (side: 'in' | 'out') => [...byLabel.entries()].filter(([, sum]) => sum[side] !== 0).map(([label, sum]) => [label, money(sum[side])])
-    const totalIn = sumOf(flows.map((flow) => flow.in))
-    const totalOut = sumOf(flows.map((flow) => flow.out))
-    return [
-      { heading: `${name}: money in`, columns, rows: rowsOf('in'), total: ['Total money in', money(totalIn)] },
-      { heading: `${name}: money out`, columns, rows: rowsOf('out'), total: ['Total money out', money(totalOut)] },
-      {
-        heading: name,
-        columns,
-        rows: [['At the start', money(sumOf(balances.map((row) => row.opening)))], ['Money in', money(totalIn)], ['Money out', money(-totalOut)]],
-        total: ['At the end', money(sumOf(balances.map((row) => row.closing)))],
-        note: 'Money moved between two of these accounts is neither in nor out. Reversed entries are left out.',
-      },
-    ]
-  }
-  const company = await part("The company's accounts", { kind: 'money', companyOnly: true }, (row) => row.project_id === null)
-  const hasClientMoney = everyBalance.some((row) => row.project_id !== null && (row.opening !== 0 || row.in !== 0 || row.out !== 0))
-  const clients = hasClientMoney ? await part('Project accounts (client money)', { kind: 'project', projectId: null }, (row) => row.project_id !== null) : []
-  return { name: 'cash-flow', title: 'Cash flow', subtitle: period(query), sections: [...company, ...clients] }
-}
-
 const LEDGER_COLUMNS = [{ label: 'Date' }, { label: 'Description' }, { label: 'Reference' }, { label: 'In', right: R }, { label: 'Out', right: R }, { label: 'Balance', right: R }]
 
 async function statementSection(organizationId: string, accountId: string, range: { from: string | null; to: string | null }, heading?: string): Promise<{ section: ReportSection; moved: boolean }> {
@@ -255,16 +107,6 @@ async function accountStatementDoc(organizationId: string, query: DocumentQuery)
   if (!query.account_id) throw new HttpError(400, 'Choose the account')
   const { section } = await statementSection(organizationId, query.account_id, query)
   return { name: 'account-statement', title: 'Account statement', subtitle: `${section.heading} · ${period(query)}`, sections: [{ ...section, heading: undefined }] }
-}
-
-async function generalLedgerDoc(organizationId: string, query: DocumentQuery): Promise<ReportDocument> {
-  const accounts = (await reportsRepository.selectAccountList(organizationId)).filter((account) => !query.account_id || account.id === query.account_id)
-  const sections: ReportSection[] = []
-  for (const account of accounts) {
-    const { moved, section } = await statementSection(organizationId, account.id, query)
-    if (moved) sections.push(section)
-  }
-  return { name: 'general-ledger', title: 'General ledger', subtitle: period(query), sections }
 }
 
 // One statement per partner, and all of them together. The split of shared lines is in partners.service.
@@ -366,7 +208,7 @@ export function reportHtml(document: ReportDocument, companyName: string): strin
     ${section.heading ? `<h2>${escapeHtml(section.heading)}</h2>` : ''}
     <table>
       <thead><tr>${section.columns.map((column) => `<th class="${column.right ? 'num' : ''}">${escapeHtml(column.label)}</th>`).join('')}</tr></thead>
-      <tbody>${section.rows.map((row) => `<tr>${row.map((cell, index) => `<td class="${section.columns[index]?.right ? 'num' : ''}">${escapeHtml(cell)}</td>`).join('')}</tr>`).join('')}</tbody>
+      <tbody>${section.rows.map((row, r) => (section.kinds?.[r] === 'h' ? `<tr class="h"><td colspan="${section.columns.length}">${escapeHtml(row[0])}</td></tr>` : `<tr class="${section.kinds?.[r] ?? ''}">${row.map((cell, index) => `<td class="${section.columns[index]?.right ? 'num' : ''}">${escapeHtml(cell)}</td>`).join('')}</tr>`)).join('')}</tbody>
       ${section.total ? `<tfoot><tr>${section.total.map((cell, index) => `<td class="${section.columns[index]?.right ? 'num' : ''}">${escapeHtml(cell)}</td>`).join('')}</tr></tfoot>` : ''}
     </table>
     ${section.note ? `<p class="note">${escapeHtml(section.note)}</p>` : ''}`
@@ -384,6 +226,10 @@ export function reportHtml(document: ReportDocument, companyName: string): strin
   td { border-bottom: 1px solid #e2e2e2; padding: 4px; vertical-align: top; }
   .num { text-align: right; white-space: nowrap; }
   tfoot td { font-weight: bold; border-top: 1px solid #222; border-bottom: none; }
+  tr.h td { font-weight: bold; padding-top: 10px; }
+  tr.t td { font-weight: bold; border-top: 1px solid #222; }
+  tr.s td { color: #666; }
+  td { white-space: pre-wrap; }
   .note { color: #777; margin: 4px 0 0; }
 </style></head><body>
   <div class="top">

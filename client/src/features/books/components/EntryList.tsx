@@ -1,78 +1,107 @@
 import { useState } from 'react'
 import PageLoader from '../../../shared/components/PageLoader'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
-import { booksGet } from '../api'
+import { localDateString } from '../../../shared/lib/timeUtils'
+import { booksGet, query } from '../api'
 import styles from '../Books.module.css'
-import { money } from '../format'
-import { filterQuery, PAGE_SIZE } from '../listTools'
-import type { Filters } from '../listTools'
-import type { BooksData, EntriesPage } from '../types'
+import { ENTRY_KINDS, toRows, whoAndText } from '../entryRows'
+import type { ListKind } from '../entryRows'
+import { money, monthStart } from '../format'
+import { dayAfter } from '../listTools'
+import type { BooksData, EntriesPage, Entry, FeeSummary, Locks } from '../types'
 import EntriesTable from './EntriesTable'
+import EntryFilters from './EntryFilters'
+import type { Range } from './EntryFilters'
 
 type Props = {
-  kind: string
-  filters: Filters
+  kind: ListKind
+  title: string
+  data: BooksData
   // changes when something was saved elsewhere on the page, so that the list loads again
   version: number
   onChanged: () => void
-  data?: BooksData
-  emptyMessage?: string
-  // under the money-out list: the fees on these payments
-  feeSummary?: boolean
 }
 
-// One money list, a page at a time. The total and the number of lines are of EVERY line the filters keep, worked
-// out by the server, never of the page on screen.
-function EntryList({ kind, filters, version, onChanged, data, emptyMessage, feeSummary = false }: Props) {
-  const base = filterQuery(kind, filters)
-  const [at, setAt] = useState({ base, page: 0 })
-  // a change of filters starts again from the first page
-  const page = at.base === base ? at.page : 0
-  const path = `/entries/page${base}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`
-  const list = useLoadData(() => booksGet<EntriesPage>(path), [path, version], 'Could not load the entries.')
-  const d = list.data
-  if (list.error) return <p className="error-message">{list.error}</p>
-  if (!d) return <PageLoader label="Loading..." />
-  const pages = Math.max(1, Math.ceil(d.count / PAGE_SIZE))
-  const first = d.count === 0 ? 0 : d.offset + 1
-  const last = d.offset + d.entries.length
-  const go = (to: number) => setAt({ base, page: to })
-  const fees = feeSummary ? d.fee_summary : null
+// as many lines as the server gives at a time
+const STEP = 500
+
+// every live line of one kind in the dates, oldest first
+async function loadLines(kind: string, from: string, to: string) {
+  const entries: Entry[] = []
+  let fees: FeeSummary | null = null
+  for (;;) {
+    const page = await booksGet<EntriesPage>(`/entries/page${query({ kind, from, to })}&order=asc&live_only=1&limit=${STEP}&offset=${entries.length}`, 'Could not load the lines.')
+    entries.push(...page.entries)
+    fees = fees ?? page.fee_summary
+    if (page.entries.length < STEP || entries.length >= page.count) return { entries, fees }
+  }
+}
+
+const cents = (value: number | string) => Math.round(Number(value) * 100)
+
+// One money list: the card that chooses the dates and what to show, then the lines with their total. Every line
+// of the dates is loaded, so the total is always of all of them.
+function EntryList({ kind, title, data, version, onChanged }: Props) {
+  const locks = useLoadData(() => booksGet<Locks>('/locks'), [version], 'Could not load the locks.')
+  const lockedThrough = locks.data?.locked_through ?? null
+  // until the dates are chosen: from the first open day (this month when nothing is locked) to today
+  const [chosen, setChosen] = useState<Range | null>(null)
+  const range: Range = chosen ?? { from: lockedThrough ? dayAfter(lockedThrough) : monthStart(localDateString()), to: '', account: '', project: '', type: '', q: '' }
+  const ready = locks.data !== null && locks.data !== undefined
+  const list = useLoadData(
+    async () => (ready ? { lines: await Promise.all(ENTRY_KINDS[kind].map((entryKind) => loadLines(entryKind, range.from, range.to))) } : null),
+    [kind, range.from, range.to, version, ready],
+    'Could not load the lines.'
+  )
+  const isLocked = (date: string) => (lockedThrough !== null && date <= lockedThrough) || (locks.data?.months ?? []).some((m) => m.month === date.slice(0, 7))
+
+  const all = toRows(kind, (list.data?.lines ?? []).flatMap((part) => part.entries), data.accounts)
+  const projects = [...new Map(all.filter((row) => row.projectId && row.project).map((row) => [row.projectId as string, row.project])).entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))
+  const types = [...new Set(all.map((row) => row.type).filter(Boolean))].sort()
+  const own = new Set(data.accounts.filter((a) => a.kind === 'money' && a.project_id === null).map((a) => a.id))
+  const words = range.q.trim().toLowerCase()
+  const rows = all.filter(
+    (row) =>
+      (!range.account || row.accountIds.some((id) => (range.account === 'company' ? own.has(id) : id === range.account))) &&
+      (!range.project || row.projectId === range.project) &&
+      (!range.type || row.type === range.type) &&
+      (!words || whoAndText(row).toLowerCase().includes(words))
+  )
+
+  // the fees on the payments listed: charged on these lines; collected as the books say for these dates
+  const summary = kind === 'out' ? (list.data?.lines[0]?.fees ?? null) : null
+  const payments = rows.reduce((sum, row) => sum + cents(row.amount), 0)
+  const charged = rows.reduce((sum, row) => sum + cents(row.fee), 0)
+  const taken = summary ? cents(summary.taken_from_site) : 0
+  const moved = summary ? Math.min(charged, cents(summary.collected) - taken) : 0
 
   return (
     <>
-      <p data-total>
-        <strong>Total: {money(d.total)}</strong>{' '}
-        <span className="stat-note">
-          {d.lines} line{d.lines === 1 ? '' : 's'} (imported book lines and new entries together)
-          {d.mirrors_hidden > 0 && `. ${d.mirrors_hidden} line${d.mirrors_hidden === 1 ? '' : 's'} shown on another account too ${d.mirrors_hidden === 1 ? 'is' : 'are'} left out, so that the money counts once`}
-        </span>
-      </p>
-      <EntriesTable entries={d.entries} onChanged={onChanged} data={data} emptyMessage={emptyMessage} />
-      {pages > 1 && (
-        <div className={styles.toolbar} data-pager>
-          <button type="button" className="btn-sm btn-ghost" disabled={page === 0 || list.loading} onClick={() => go(page - 1)}>Previous</button>
-          <span className="stat-note">Lines {first} to {last} of {d.count} · page {page + 1} of {pages}</span>
-          <button type="button" className="btn-sm btn-ghost" disabled={page + 1 >= pages || list.loading} onClick={() => go(page + 1)}>Next</button>
-        </div>
-      )}
-      {fees && (
-        <div data-fee-summary>
-          <h3>Fees on these payments</h3>
-          <table className="data-table">
-            <tbody>
-              <tr><td>Money out (payments)</td><td className="num">{money(fees.payments)}</td></tr>
-              <tr><td>Fees charged on these payments</td><td className="num">{money(fees.fees_on_payments)}</td></tr>
-              <tr><td>Payments + fees</td><td className="num">{money(fees.payments_and_fees)}</td></tr>
-              {Number(fees.taken_from_site) !== 0 && <tr><td>Fees taken directly from site money</td><td className="num">{money(fees.taken_from_site)}</td></tr>}
-              {Number(fees.taken_from_site) !== 0 && <tr><td>Total fees charged</td><td className="num">{money(fees.fees_charged)}</td></tr>}
-              <tr><td>Collected (moved or taken to the company)</td><td className="num">{money(fees.collected)}</td></tr>
-              <tr className={styles.totalRow}><td><strong>Charged, not collected yet</strong></td><td className="num"><strong>{money(fees.not_collected)}</strong></td></tr>
-            </tbody>
-          </table>
-          <p className="stat-note">For the dates and the project chosen above. Each site cost paid from a project account is charged its fee right away. The fee is collected only when someone moves it to a company account: nothing moves by itself.</p>
-        </div>
-      )}
+      <EntryFilters data={data} range={range} onChange={setChosen} projects={projects} types={types} lockedThrough={lockedThrough} />
+      <div className="card">
+        <h2>{title}</h2>
+        {list.error || locks.error ? <p className="error-message">{list.error || locks.error}</p> : !list.data ? <PageLoader label="Loading the lines..." /> : rows.length === 0 ? <p className="stat-note">Nothing in these dates.</p> : (
+          <>
+            <EntriesTable kind={kind} rows={rows} data={data} isLocked={isLocked} onChanged={onChanged} />
+            {kind === 'out' && charged !== 0 && (
+              <div className={`card ${styles.feeBox}`} data-fee-summary>
+                <table className="data-table">
+                  <tbody>
+                    <tr><td>Money out (payments)</td><td className="num">{money(payments / 100)}</td></tr>
+                    <tr><td>Nextudio contracting fees on these payments</td><td className="num">{money(charged / 100)}</td></tr>
+                    <tr><td>Payments + fees</td><td className="num">{money((payments + charged) / 100)}</td></tr>
+                    {taken !== 0 && <tr><td>Fees taken directly from site money</td><td className="num">{money(taken / 100)}</td></tr>}
+                    {taken !== 0 && <tr><td>Total fees charged</td><td className="num">{money((charged + taken) / 100)}</td></tr>}
+                    <tr><td>Collected (moved or taken to Nextudio)</td><td className="num">{money((moved + taken) / 100)}</td></tr>
+                    <tr className={styles.totalRow}><td>Charged, not collected yet</td><td className="num">{money((charged - moved) / 100)}</td></tr>
+                  </tbody>
+                </table>
+                <p className="stat-note">Each site cost paid from a project account is charged its fee right away. The fee is not collected until you move it to Nextudio with the fee invoice (Invoices page).</p>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </>
   )
 }

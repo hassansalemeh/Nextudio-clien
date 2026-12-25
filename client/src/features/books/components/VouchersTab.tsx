@@ -1,7 +1,5 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import CancelWithReasonDialog from '../../../shared/components/CancelWithReasonDialog'
-import EmptyState from '../../../shared/components/EmptyState'
-import { CloseIcon, PlusIcon } from '../../../shared/components/icons'
 import PageLoader from '../../../shared/components/PageLoader'
 import { useToast } from '../../../shared/components/Toast'
 import { useLoadData } from '../../../shared/hooks/useLoadData'
@@ -12,11 +10,12 @@ import { money } from '../format'
 import type { BooksData, Voucher } from '../types'
 import VoucherForm from './VoucherForm'
 
-// Payment and receipt vouchers: numbered, signed by both parties, printable, and sent on WhatsApp
+// Receipts: the form with the receipt as it will read beside it, then every receipt saved. A payment voucher
+// (money out) and a receipt voucher (money in) are numbered, signed by both, printable, and sent on WhatsApp.
 function VouchersTab({ data }: { data: BooksData }) {
   const toast = useToast()
-  const vouchers = useLoadData(() => booksGet<Voucher[]>('/vouchers'), [], 'Could not load the vouchers.')
-  const [formOpen, setFormOpen] = useState(false)
+  const vouchers = useLoadData(() => booksGet<Voucher[]>('/vouchers'), [], 'Could not load the receipts.')
+  const [open, setOpen] = useState('')
   const [cancelling, setCancelling] = useState<Voucher | null>(null)
 
   async function refresh() {
@@ -34,7 +33,7 @@ function VouchersTab({ data }: { data: BooksData }) {
   }
 
   // On a phone the PDF itself goes to WhatsApp through the share sheet; elsewhere WhatsApp opens with the
-  // voucher's details typed in, and the PDF can be attached from the Open PDF button.
+  // receipt's details typed in, and the PDF can be attached from the Open PDF button.
   async function share(voucher: Voucher) {
     try {
       const { message, url } = await booksGet<{ message: string; url: string }>(`/vouchers/${voucher.id}/share`)
@@ -46,68 +45,70 @@ function VouchersTab({ data }: { data: BooksData }) {
       window.open(url, '_blank', 'noopener')
     } catch (err) {
       if ((err as { name?: string }).name === 'AbortError') return
-      toast.error(getErrorMessage(err, 'Could not share the voucher.'))
+      toast.error(getErrorMessage(err, 'Could not share the receipt.'))
     }
   }
 
   async function cancel(reason: string) {
     if (!cancelling) return
     const recorded = cancelling.recorded_money
-    await booksPost(`/vouchers/${cancelling.id}/cancel`, { reason }, 'Could not cancel the voucher.')
+    await booksPost(`/vouchers/${cancelling.id}/cancel`, { reason }, 'Could not cancel the receipt.')
     setCancelling(null)
-    toast.success(recorded ? 'Voucher cancelled and its entry reversed.' : 'Receipt cancelled. The money stays in the books.')
+    toast.success(recorded ? 'Receipt cancelled and its line reversed.' : 'Receipt cancelled. The money stays in the books.')
     await refresh()
   }
 
+  const list = vouchers.data ?? []
+
   return (
     <>
-      <div className={styles.toolbar}>
-        <button type="button" className="btn-primary" aria-expanded={formOpen} onClick={() => setFormOpen((open) => !open)}>
-          {formOpen ? <CloseIcon /> : <PlusIcon />} {formOpen ? 'Close form' : 'New voucher'}
-        </button>
-      </div>
-      {formOpen && (
-        <div className="card entry-panel">
-          <h2>New voucher</h2>
-          <VoucherForm data={data} onSaved={() => { setFormOpen(false); refresh() }} />
-        </div>
-      )}
+      <h1>Receipts</h1>
+      <p className={styles.sub}>Make a signed digital receipt for every payment out (payment voucher) and every payment in (receipt voucher). Saving it also records the money in the books.</p>
+      <VoucherForm data={data} onSaved={refresh} />
       <div className="card">
-        <h2>Vouchers</h2>
+        <h2>Saved receipts</h2>
         {vouchers.error && <p className="error-message">{vouchers.error}</p>}
-        {vouchers.loading && !vouchers.data ? <PageLoader label="Loading vouchers..." /> : (vouchers.data ?? []).length === 0 ? <EmptyState message="No vouchers yet." /> : (
-          <table className="data-table">
-            <thead><tr><th>Number</th><th>Date</th><th>Party</th><th>For</th><th className="num">Amount</th><th></th></tr></thead>
-            <tbody>
-              {(vouchers.data ?? []).map((voucher) => (
-                <tr key={voucher.id} className={voucher.cancelled ? 'row-cancelled' : undefined}>
-                  <td data-label="Number">
-                    {voucher.voucher_number}
-                    <div className="stat-note">{voucher.voucher_type === 'payment' ? 'Payment' : 'Receipt'}</div>
-                    {voucher.cancelled && <span className="status-badge status-rejected" title={voucher.cancel_reason ?? ''}>Cancelled</span>}
-                  </td>
-                  <td data-label="Date">{voucher.entry_date}</td>
-                  <td data-label="Party">{voucher.party_name}<div className="stat-note">{voucher.money_account_name}</div></td>
-                  <td data-label="For">{voucher.service ?? voucher.items.map((item) => item.description).join(', ')}<div className="stat-note">{[voucher.category_name, voucher.project_name].filter(Boolean).join(' · ')}</div></td>
-                  <td data-label="Amount" className="num">{money(voucher.amount)}</td>
-                  <td data-label="Actions">
-                    <div className={styles.inlineActions}>
-                      <button type="button" className="btn-sm btn-ghost" onClick={() => openFile(`/vouchers/${voucher.id}/pdf`)}>Open PDF</button>
-                      <button type="button" className="btn-sm btn-ghost" onClick={() => share(voucher)}>WhatsApp</button>
-                      {voucher.has_photo && <button type="button" className="btn-sm btn-ghost" onClick={() => openFile(`/vouchers/${voucher.id}/photo`)}>Photo</button>}
-                      {!voucher.cancelled && <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setCancelling(voucher)}>Cancel</button>}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {vouchers.loading && !vouchers.data ? <PageLoader label="Loading receipts..." /> : list.length === 0 ? <p className="stat-note">No receipts yet.</p> : (
+          <div className={styles.scroll}>
+            <table className={`data-table ${styles.lines}`}>
+              <thead><tr><th>No.</th><th>Date</th><th>Kind</th><th>Party</th><th>Project</th><th>Service</th><th className="num">Total</th><th>Signed</th><th></th></tr></thead>
+              <tbody>
+                {list.map((voucher) => (
+                  <Fragment key={voucher.id}>
+                    <tr className={voucher.cancelled ? 'row-cancelled' : undefined}>
+                      <td data-label="No.">{voucher.voucher_number}{voucher.cancelled && <> <span className={styles.pill} title={voucher.cancel_reason ?? ''}>Cancelled</span></>}</td>
+                      <td data-label="Date">{voucher.entry_date}</td>
+                      <td data-label="Kind">{voucher.voucher_type === 'payment' ? 'Money out' : 'Money in'}</td>
+                      <td data-label="Party">{voucher.party_name}</td>
+                      <td data-label="Project">{voucher.project_name ?? ''}</td>
+                      <td data-label="Service">{voucher.service ?? voucher.items.map((item) => item.description).join(', ')}</td>
+                      <td data-label="Total" className="num">{money(voucher.amount)}</td>
+                      <td data-label="Signed">{voucher.other_party_signed_by ? 'Yes' : 'No'}</td>
+                      <td data-label="Actions"><button type="button" className="btn-sm btn-ghost" aria-expanded={open === voucher.id} onClick={() => setOpen(open === voucher.id ? '' : voucher.id)}>Open</button></td>
+                    </tr>
+                    {open === voucher.id && (
+                      <tr>
+                        <td colSpan={9}>
+                          <div className={styles.inlineActions}>
+                            <button type="button" className="btn-sm btn-ghost" onClick={() => openFile(`/vouchers/${voucher.id}/pdf`)}>Open PDF</button>
+                            <button type="button" className="btn-sm btn-ghost" onClick={() => share(voucher)}>WhatsApp</button>
+                            {voucher.has_photo && <button type="button" className="btn-sm btn-ghost" onClick={() => openFile(`/vouchers/${voucher.id}/photo`)}>Photo</button>}
+                            {!voucher.cancelled && <button type="button" className="btn-sm btn-ghost-danger" onClick={() => setCancelling(voucher)}>Cancel</button>}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
       {cancelling && (
         <CancelWithReasonDialog
           title={`Cancel ${cancelling.voucher_number}`}
-          message={`${cancelling.party_name} · ${money(cancelling.amount)}. ${cancelling.recorded_money ? 'Cancelling the voucher also reverses its entry in the books.' : 'This one was made for money already in the books: only the paper is cancelled, the money stays.'}`}
+          message={`${cancelling.party_name} · ${money(cancelling.amount)}. ${cancelling.recorded_money ? 'Cancelling the receipt also reverses its line in the books.' : 'This one was made for money already in the books: only the paper is cancelled, the money stays.'}`}
           onConfirm={cancel}
           onClose={() => setCancelling(null)}
         />

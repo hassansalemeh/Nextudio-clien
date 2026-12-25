@@ -46,3 +46,11 @@ export const filterQuery = (kind: string, filters: Filters) =>
   })
 
 export const dayAfter = (date: string) => new Date(Date.parse(`${date}T00:00:00Z`) + 86400000).toISOString().slice(0, 10)
+
+// The next free number after the highest numeric code of a list (customers, suppliers); '' when none is a number
+export function nextCode(codes: (string | null)[]) {
+  const numbers = codes.filter((code): code is string => code !== null && /^\d+$/.test(code))
+  if (numbers.length === 0) return ''
+  const longest = Math.max(...numbers.map((code) => code.length))
+  return String(Math.max(...numbers.map(Number)) + 1).padStart(longest, '0')
+}

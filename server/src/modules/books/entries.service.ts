@@ -95,8 +95,8 @@ export async function listEntries(organizationId: string, filters: EntryFilters)
 // Site costs are paid from a project's own account, so the summary is left out when the list is narrowed to the
 // company's accounts, to a type, to one supplier or employee, or by a search.
 export async function listEntriesPage(organizationId: string, query: z.infer<typeof entriesPageQuery>) {
-  const { limit, offset, ...filters } = query
-  const page = await entriesRepository.selectEntriesPage(organizationId, filters, { offset, limit })
+  const { limit, offset, order, live_only: liveOnly, ...filters } = query
+  const page = await entriesRepository.selectEntriesPage(organizationId, filters, { offset, limit, order, liveOnly: liveOnly === '1' })
   let feeSummary: Record<'payments' | 'fees_on_payments' | 'payments_and_fees' | 'taken_from_site' | 'fees_charged' | 'collected' | 'not_collected', string> | null = null
   if (filters.kind === 'money_out' && !filters.category_id && !filters.q && !filters.supplier_id && !filters.employee_id && filters.scope !== 'company') {
     let projectId = filters.project_id
