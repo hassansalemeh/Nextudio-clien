@@ -184,7 +184,7 @@ function App() {
             <span>Books</span>
             <span aria-hidden="true">→</span>
           </button>}
-          {hasSiteAccounts && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/site-accounts')}>
+          {hasSiteAccounts && !siteAccountsArchived && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/site-accounts')}>
             <span>{siteAccountsArchived ? 'Site Accounts (archived)' : 'Site Accounts'}</span>
             <span aria-hidden="true">→</span>
           </button>}
