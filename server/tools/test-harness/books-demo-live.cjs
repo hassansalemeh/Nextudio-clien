@@ -692,63 +692,15 @@ function numberPattern(example) {
 // the demo's own next numbers for a new invoice and a new estimate
 const nextNumbersFromDemo = (demo) => ({ invoice: String(demo.ask('typeof nextInvNo === "function" ? nextInvNo() : ""')), estimate: String(demo.ask('typeof nextEstNo === "function" ? nextEstNo() : ""')) })
 
-// a 1x1 PNG: the demo's own signatures (pictures) are never read out of the page
-const BLANK_SIGNATURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
-
 // The receipts and payment vouchers saved in the demo, saved in Books for the same lines with the numbers they have
-// in the demo (as "Make receipt" does: nothing is posted). A receipt whose line is no longer in the demo cannot be
-// saved: Books keeps no receipt without a line. Those are handed back in `skipped`.
+// in the demo (as "Make receipt" does: nothing is posted), with the series of their numbers and the demo's saved
+// signature. The real import does the same inside its own transaction (import/extras.ts): this is that code.
+// A receipt whose line is no longer in the demo cannot be saved: Books keeps no receipt without a line. Those are
+// handed back in `skipped`.
 async function loadReceipts(h, company, receipts) {
   const { prisma } = require(path.join(SERVER_DIR, 'dist', 'db'))
-  const { insertVoucher } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'vouchers.repository.js'))
-  const signature = Buffer.from(BLANK_SIGNATURE.split(',')[1], 'base64')
-  const made = []
-  const skipped = []
-  for (const receipt of [...receipts].sort((a, b) => String(a.number).localeCompare(String(b.number)))) {
-    const wanted = receipt.kind === 'in' ? 'money_in' : 'money_out'
-    const lines = receipt.entry
-      ? (await h.db.query('select id, entry_date::text as entry_date, description, amount from books_entries where organization_id = $1 and source_line = $2 and kind = $3 and reversed_at is null and reversal_of_id is null and not is_mirror order by id', [company.orgId, receipt.entry, wanted])).rows
-      : []
-    if (lines.length === 0) {
-      skipped.push({ number: receipt.number, total: receipt.total, reason: 'the line it was made for is no longer in the demo' })
-      continue
-    }
-    const party = receipt.party || 'Not named'
-    // helper B: the receipt keeps its own service, phone, lines and signatures, as the demo shows and prints them
-    const png = (dataUrl) => (/^data:image\/png;base64,/.test(dataUrl || '') ? Buffer.from(dataUrl.split(',')[1], 'base64') : null)
-    const own = (receipt.items || []).filter((item) => item.amount > 0).map((item) => ({ description: (item.description || receipt.service || 'Payment').slice(0, 300), amount: item.amount }))
-    const cents = (list) => list.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0)
-    const ownItems = own.length > 0 && cents(own) === cents(lines) ? own : null
-    const project = receipt.project ? (await h.db.query('select id from projects where organization_id = $1 and name = $2 order by id limit 1', [company.orgId, receipt.project])).rows[0] : null
-    const lineProject = (await h.db.query('select project_id from books_entries where id = $1', [lines[0].id])).rows[0].project_id
-    const id = await prisma.$transaction((tx) =>
-      insertVoucher(
-        tx,
-        String(company.orgId),
-        { voucher_type: receipt.kind === 'in' ? 'receipt' : 'payment', voucher_number: receipt.number, entry_id: null, for_entry_ids: lines.map((line) => String(line.id)), party_name: party, party_phone: receipt.phone || null, service: receipt.service || receipt.category || null, project_id: project && String(project.id) !== String(lineProject) ? String(project.id) : null, company_signer_id: null, created_by: String(company.adminUserId) },
-        ownItems ?? lines.map((line) => ({ description: `${line.entry_date}  ${line.description}`.slice(0, 300), amount: Number(line.amount) })),
-        [
-          // "Signed" in the list says whether the other party signed: a receipt the demo holds unsigned stays unsigned
-          ...(receipt.signature ? [{ party: 'other_party', signer_name: receipt.signedBy || party, image: png(receipt.signature) ?? signature, mime_type: 'image/png' }] : []),
-          ...(receipt.companySignature ? [{ party: 'company', signer_name: 'Nextudio', image: png(receipt.companySignature) ?? signature, mime_type: 'image/png' }] : []),
-        ],
-      ),
-    )
-    made.push({ number: receipt.number, id: String(id) })
-  }
-  // new receipts go on in the series of the loaded ones: the prefix their numbers share
-  const prefixOf = (kind) => {
-    const numbers = receipts.filter((receipt) => (receipt.kind === 'in') === (kind === 'in')).map((receipt) => /^(.+)-\d+$/.exec(String(receipt.number))).filter(Boolean)
-    return numbers.length > 0 && numbers.every((match) => match[1] === numbers[0][1]) && /^[A-Za-z0-9][A-Za-z0-9_-]{0,19}$/.test(numbers[0][1]) ? numbers[0][1] : null
-  }
-  for (const [column, prefix] of [['receipt_voucher_prefix', prefixOf('in')], ['payment_voucher_prefix', prefixOf('out')]]) {
-    if (prefix) await h.db.query(`insert into books_settings (organization_id, ${column}) values ($1, $2) on conflict (organization_id) do update set ${column} = excluded.${column}`, [company.orgId, prefix])
-  }
-  // helper A: the demo's saved e-signature becomes Books' saved signature (in memory only)
-  if (/^data:image\/png;base64,/.test(receipts.savedSignature || '')) {
-    await h.db.query('insert into books_settings (organization_id, saved_signature) values ($1, $2) on conflict (organization_id) do update set saved_signature = excluded.saved_signature', [company.orgId, Buffer.from(receipts.savedSignature.split(',')[1], 'base64')])
-  }
-  return { loaded: made.length, made, skipped }
+  const { loadDemoReceipts } = require(path.join(SERVER_DIR, 'dist', 'modules', 'books', 'import', 'extras.js'))
+  return prisma.$transaction((tx) => loadDemoReceipts(tx, String(company.orgId), receipts, { savedSignature: receipts.savedSignature, createdBy: String(company.adminUserId) }))
 }
 
 module.exports = { SCREENS, UNMAPPED, openDemo, sheetsFromDemo, receiptsFromDemo, showScreen, readScreen, screensFromDemo, siteCostChoice, typeMoneyOut, changeMoneyOutAmount, deleteMoneyOut, refuseRealDatabase, lockDate, loadCompany, loadReceipts, nextNumbersFromDemo, inside, REPO_ROOT, SERVER_DIR }

@@ -23,8 +23,9 @@ function listCheck(check: string, required: boolean, wanted: { name: string; cen
   return { check, workbook: `${wanted.length} agree`, books: `${wanted.length - differences.length} agree`, ok: differences.length === 0, required, differences }
 }
 
-// employeeNames: the map file's names, for employees the app calls otherwise than the export does
-export async function computeChecks(db: Db, organizationId: string, plan: Plan, data: ExportData, batchId: bigint, employeeNames: Record<string, string> = {}): Promise<CheckRow[]> {
+// employeeNames, supplierNames: the map file's names, for employees and suppliers the app calls otherwise than the
+// export does
+export async function computeChecks(db: Db, organizationId: string, plan: Plan, data: ExportData, batchId: bigint, employeeNames: Record<string, string> = {}, supplierNames: Record<string, string> = {}): Promise<CheckRow[]> {
   const org = BigInt(organizationId)
   const rows: CheckRow[] = []
 
@@ -54,7 +55,7 @@ export async function computeChecks(db: Db, organizationId: string, plan: Plan, 
       WHERE e.organization_id = ${org} AND e.kind = 'money_out' AND NOT e.is_mirror AND ${live} GROUP BY p.${Prisma.raw(name)}`
     return new Map(totals.map((row) => [key(row.name), cents(row.paid)]))
   }
-  rows.push(listCheck('paid to each supplier', true, data.suppliers.map((supplier) => ({ name: supplier.name, cents: supplier.paid })), await paid('supplier_id', 'suppliers', 'name')))
+  rows.push(listCheck('paid to each supplier', true, data.suppliers.map((supplier) => ({ name: supplierNames[supplier.name] ?? supplier.name, cents: supplier.paid })), await paid('supplier_id', 'suppliers', 'name')))
   rows.push(listCheck('paid to each employee', false, data.employees.map((employee) => ({ name: employeeNames[employee.name] ?? employee.name, cents: employee.paid })), await paid('employee_id', 'employees', 'full_name')))
 
   const statements = await partnerStatements(organizationId, { from: null, to: null }, db)
@@ -89,11 +90,12 @@ export async function computeChecks(db: Db, organizationId: string, plan: Plan, 
 // The customers of the export: each one is a client of the app with its code. A customer is found by its code (the
 // app may spell the client's name differently), else by its name. The amounts per customer are shown to look at:
 // the export works them out from its own invoices list, by the name each invoice was billed to.
-export async function customerChecks(db: Db, organizationId: string, data: ExportData, invoiceNumbers: string[]): Promise<CheckRow[]> {
+export async function customerChecks(db: Db, organizationId: string, data: ExportData, invoiceNumbers: string[], importedAt: Date): Promise<CheckRow[]> {
   if (!data.customers) return []
   const org = BigInt(organizationId)
   const rows = await db.$queryRaw<{ name: string; code: string | null; invoiced: Prisma.Decimal | null; open: Prisma.Decimal | null }[]>`
-    SELECT c.name, d.code, sum(i.total) AS invoiced, sum(greatest(i.total - i.paid_before - i.written_off, 0)) AS open
+    SELECT c.name, d.code, sum(i.total) AS invoiced,
+           sum(greatest(i.total - i.paid_before - i.written_off - coalesce((SELECT sum(p.amount) FROM payments p WHERE p.invoice_id = i.id AND p.cancelled_at IS NULL AND p.created_at < ${importedAt}), 0), 0)) AS open
     FROM clients c
     LEFT JOIN books_customer_details d ON d.client_id = c.id
     LEFT JOIN invoices i ON i.client_id = c.id AND i.organization_id = c.organization_id AND i.invoice_number IN (${invoiceNumbers.length > 0 ? Prisma.join(invoiceNumbers) : Prisma.sql`NULL`})

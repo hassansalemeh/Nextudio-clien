@@ -1,5 +1,9 @@
 import { Prisma } from '../../../generated/prisma/client'
-import { dateInput } from '../books.shared'
+import { HttpError } from '../../../shared'
+import { updatePaymentCancelled } from '../../payments/payments.repository'
+import { updateReceiptCancelled } from '../../receipts/receipts.repository'
+import { dateInput, dateOnly } from '../books.shared'
+import { reverseBooksEntryForPayment } from '../payment-hook'
 import type { CheckRow } from './checks'
 import { csvRecords } from './projectMap'
 import { type ExportData, key, usd } from './workbook'
@@ -14,6 +18,13 @@ import { type ExportData, key, usd } from './workbook'
 // Two invoices of the export under one number: the import never chooses by itself which one keeps it. The admin's
 // decision comes from the invoice numbers file (see parseInvoiceNumbers); the invoice that does not keep the number
 // gets the next free number of the same series, worked out when the import runs, and keeps its previous number.
+//
+// An invoice of the export that the app already has under another number: the admin says so in the same file
+// (its app_invoice column). The two are then ONE invoice, the app's own row, and the export's version wins: it takes
+// the export's number, date, lines, total and what was paid, and keeps its own number as its previous number. Its
+// links in the app (the estimate it came from, its project, its payments and receipts) stay. The app's payments on
+// it stay too when together they are not more than what the export says was paid. When the export says nothing was
+// paid, they are cancelled, never deleted, each with its receipt, and every one is listed before anything is loaded.
 
 type Tx = Prisma.TransactionClient
 type ExportInvoice = ExportData['invoices'][number]
@@ -26,7 +37,8 @@ const round2 = (value: number) => (Math.sign(value) * Math.round(Math.abs(value)
 // - invoice_no and wave_no name one invoice of the export's "Invoices" sheet (its "no" and "Wave no" columns).
 // - action: keep (this invoice keeps the number) or renumber (it gets the next free number of the series).
 // - previous_number: what a renumbered invoice keeps as its previous number (the shared number when left empty).
-export type InvoiceNumberRow = { line: number; number: string; waveNo: string; action: string; previous: string; note: string }
+// - app_invoice (optional column): the number of the app's own invoice that is this same invoice.
+export type InvoiceNumberRow = { line: number; number: string; waveNo: string; action: string; previous: string; appInvoice: string; note: string }
 export type InvoiceNumberDecisions = { rows: InvoiceNumberRow[]; problems: string[] }
 
 const NUMBER_COLUMNS = ['invoice_no', 'wave_no', 'action', 'previous_number', 'note']
@@ -37,9 +49,10 @@ export function parseInvoiceNumbers(text: string): InvoiceNumberDecisions {
   const missing = NUMBER_COLUMNS.filter((column) => !head.includes(column))
   if (missing.length > 0) return { rows: [], problems: [`the invoice numbers file needs the columns ${NUMBER_COLUMNS.join(', ')} (missing: ${missing.join(', ')})`] }
   const cell = (cells: string[], column: string) => (cells[head.indexOf(column)] ?? '').trim()
-  const rows = records.slice(1).map((cells, index) => ({ line: index + 2, number: cell(cells, 'invoice_no'), waveNo: cell(cells, 'wave_no'), action: cell(cells, 'action').toLowerCase(), previous: cell(cells, 'previous_number'), note: cell(cells, 'note') }))
+  const rows = records.slice(1).map((cells, index) => ({ line: index + 2, number: cell(cells, 'invoice_no'), waveNo: cell(cells, 'wave_no'), action: cell(cells, 'action').toLowerCase(), previous: cell(cells, 'previous_number'), appInvoice: head.includes('app_invoice') ? cell(cells, 'app_invoice') : '', note: cell(cells, 'note') }))
   const problems: string[] = []
   const seen = new Set<string>()
+  const apps = new Set<string>()
   for (const row of rows) {
     const label = `invoice numbers line ${row.line} ("${row.number}")`
     const waiting = /\b(ASK|PENDING)\b/.exec(row.note)?.[1]
@@ -48,6 +61,8 @@ export function parseInvoiceNumbers(text: string): InvoiceNumberDecisions {
     else if (row.action !== 'keep' && row.action !== 'renumber') problems.push(`${label}: the action must be keep or renumber`)
     if (seen.has(`${key(row.number)}|${key(row.waveNo)}`)) problems.push(`${label}: this invoice is on two lines`)
     seen.add(`${key(row.number)}|${key(row.waveNo)}`)
+    if (row.appInvoice !== '' && apps.has(key(row.appInvoice))) problems.push(`${label}: the app's invoice ${row.appInvoice} is named on two lines`)
+    if (row.appInvoice !== '') apps.add(key(row.appInvoice))
   }
   return { rows, problems }
 }
@@ -114,6 +129,15 @@ function waveOf(data: ExportData, invoice: ExportInvoice) {
   return { wave, lines: lines.sort((a, b) => a.line - b.line) }
 }
 
+// why the import cancels a payment of the app: the admin's own words
+export const REPLACED_REASON = "Replaced by the admin's books"
+
+// An invoice the app already had, now the one invoice of both
+export type MergedInvoice = { appNumber: string; number: string; client: string; appTotal: number; total: number; paid: number; paymentsKept: number; paymentsKeptCents: number }
+// A payment of the app that the import cancels (never deletes), with the receipt that goes with it
+export type CancelledPayment = { id: string; date: string; amount: number; reason: string; method: string | null; invoice: string; appInvoice: string; client: string; receipt: string | null }
+export type LoadedInvoices = { loaded: number; merged: MergedInvoice[]; cancelled: CancelledPayment[] }
+
 export async function loadInvoices(
   tx: Tx,
   organizationId: string,
@@ -127,12 +151,16 @@ export async function loadInvoices(
     // with a client map: the app's client of a name of the export, and no other way to find or add a client
     clientIdOf?: (name: string) => bigint | undefined
     strictClients?: boolean
+    // the app's user who cancels the app's payments that the export replaces (a cancelled payment names who did it)
+    cancelledBy?: string | null
   },
   projectIds: Map<string, string | null>,
   problems: string[],
   notes: string[]
-) {
-  if (data.invoices.length === 0) return 0
+): Promise<LoadedInvoices> {
+  const merged: MergedInvoice[] = []
+  const cancelled: CancelledPayment[] = []
+  if (data.invoices.length === 0) return { loaded: 0, merged, cancelled }
   const org = BigInt(organizationId)
   const numbers = invoiceNumbers(data.invoices)
   // Two different invoices under one number: which of them gets a new number is the admin's decision (the invoice
@@ -140,6 +168,7 @@ export async function loadInvoices(
   // throw-away database loads them, with "(2)".
   if (options.decisions && !options.allowPending) problems.push(...options.decisions.problems)
   const renumbered = new Map<number, string>()
+  const unnamedPrevious = new Set<number>()
   const undecided: string[] = []
   for (const indexes of sharedNumbers(data.invoices)) {
     const number = data.invoices[indexes[0]].number
@@ -151,13 +180,41 @@ export async function loadInvoices(
     }
     indexes.forEach((index, at) => {
       if (told[at][0].action === 'keep') numbers[index] = number
-      else renumbered.set(index, told[at][0].previous || number)
+      else {
+        renumbered.set(index, told[at][0].previous || number)
+        if (!told[at][0].previous) unnamedPrevious.add(index)
+      }
     })
   }
   if (undecided.length > 0 && !options.allowPending) problems.push(`${undecided.length} invoice number(s) are used by two different invoices in the export (${undecided.join(', ')}): PENDING the admin's decision on which one gets a new number (the invoice numbers file has no complete answer). The import does not renumber either by itself`)
   else if (undecided.length > 0) notes.push(`PENDING: ${undecided.length} invoice number(s) are shared by two invoices of the export (${undecided.join(', ')}): here the second is loaded with "(2)" after the number; the real import waits for the admin's decision`)
 
-  const existing = new Set((await tx.invoices.findMany({ where: { organization_id: org, invoice_number: { in: numbers } }, select: { invoice_number: true } })).map((row) => row.invoice_number))
+  // The invoices of the export that the app already has under another number (the admin's answer, in the invoice
+  // numbers file): index of the export's invoice -> the app's own invoice
+  const sameAs = new Map<number, { id: bigint; number: string; total: Prisma.Decimal; clientId: bigint; projectId: bigint | null }>()
+  for (const row of (options.decisions?.rows ?? []).filter((row) => row.appInvoice !== '' && !/\b(ASK|PENDING)\b/.test(row.note))) {
+    const label = `invoice numbers line ${row.line}`
+    const named = [...data.invoices.keys()].filter((index) => key(data.invoices[index].number) === key(row.number) && (row.waveNo === '' || key(data.invoices[index].waveNo) === key(row.waveNo)))
+    if (named.length !== 1) {
+      problems.push(`${label}: ${named.length === 0 ? `the books have no invoice ${row.number}${row.waveNo === '' ? '' : ` with Wave number "${row.waveNo}"`}` : `the books have ${named.length} invoices ${row.number}: give the Wave number of the one meant`}`)
+      continue
+    }
+    const app = await tx.invoices.findFirst({ where: { organization_id: org, invoice_number: { equals: row.appInvoice, mode: 'insensitive' } }, select: { id: true, invoice_number: true, total: true, client_id: true, project_id: true } })
+    if (!app) {
+      problems.push(`${label}: the app has no invoice ${row.appInvoice}`)
+      continue
+    }
+    if (row.action === 'renumber' && data.invoices.some((invoice, index) => index !== named[0] && key(invoice.number) === key(app.invoice_number))) {
+      problems.push(`${label}: the app's invoice ${app.invoice_number} gets a new number, but another invoice of the books has that number`)
+      continue
+    }
+    sameAs.set(named[0], { id: app.id, number: app.invoice_number, total: app.total, clientId: app.client_id, projectId: app.project_id })
+  }
+  const mergedIds = [...sameAs.values()].map((app) => app.id)
+  // the previous number of an app invoice that gets a new number is its own, unless the file names another
+  for (const [index, app] of sameAs) if (unnamedPrevious.has(index)) renumbered.set(index, app.number)
+
+  const existing = new Set((await tx.invoices.findMany({ where: { organization_id: org, invoice_number: { in: numbers }, id: { notIn: mergedIds } }, select: { invoice_number: true } })).map((row) => row.invoice_number))
   const clients = await tx.clients.findMany({ where: { organization_id: org }, select: { id: true, name: true } })
   const projects = await tx.projects.findMany({ where: { organization_id: org }, select: { id: true, client_id: true, location: true } })
 
@@ -166,7 +223,9 @@ export async function loadInvoices(
   let differing = 0
   let datesGuessed = 0
   const missingClients = new Set<string>()
-  const create = async (index: number, number: string, previous: string | null) => {
+  // What the export says about one invoice, as the app keeps an invoice. null when it cannot be loaded (the reason
+  // is then among the problems).
+  const build = async (index: number) => {
     const invoice = data.invoices[index]
     const { wave, lines } = waveOf(data, invoice)
 
@@ -174,7 +233,7 @@ export async function loadInvoices(
     const project = projectId === null ? undefined : projects.find((row) => row.id.toString() === projectId)
     if (invoice.kind === 'site_works' && !project) {
       problems.push(`Invoices row ${invoice.row}: a site-works invoice needs a project of the app`)
-      return
+      return null
     }
     // the client: through the client map when there is one; else by name, else the project's own client, else
     // added only when asked
@@ -187,7 +246,7 @@ export async function loadInvoices(
     }
     if (clientId === undefined) {
       missingClients.add(invoice.client)
-      return
+      return null
     }
 
     // the date: the invoice's own, else its Wave row's, else the first day of the year it names, else the lock date
@@ -215,11 +274,10 @@ export async function loadInvoices(
     else if (!linesAgree) differing++
     const header = hasPaper ? { subtotal: wave.subtotal, discount: wave.discount, vat: wave.vat } : { subtotal: invoice.total, discount: 0, vat: 0 }
 
-    const created = await tx.invoices.create({
-      data: {
-        organization_id: org,
-        invoice_number: number,
-        previous_number: previous,
+    return {
+      invoice,
+      clientId,
+      fields: {
         client_id: clientId,
         project_id: projectId === null ? null : BigInt(projectId),
         invoice_type: invoice.kind === 'site_works' ? 'client_funds' : 'professional_services',
@@ -243,17 +301,9 @@ export async function loadInvoices(
         client_email: wave?.email || null,
         project_location: project?.location ?? null,
       },
-      select: { id: true },
-    })
-    const rows = hasPaper ? items : [{ name: wave?.subject || 'Invoice', description: null, quantity: 1, unit_price: invoice.total / 100, vat: false }]
-    await tx.invoice_items.createMany({
-      data: rows.map((item, position) => ({ invoice_id: created.id, position, name: item.name, description: item.description, quantity: item.quantity, unit: 'ls', unit_price: item.unit_price, vat: item.vat })),
-    })
-    // how the imported books show the invoice in their own list and on its paper, kept beside the invoice
-    await tx.books_paper_details.create({
-      data: {
-        organization_id: org,
-        invoice_id: created.id,
+      rows: hasPaper ? items : [{ name: wave?.subject || 'Invoice', description: null, quantity: 1, unit_price: invoice.total / 100, vat: false }],
+      // how the imported books show the invoice in their own list and on its paper, kept beside the invoice
+      paper: {
         imported: true,
         wave_ref: invoice.waveNo || null,
         list_note: invoice.note || null,
@@ -265,10 +315,82 @@ export async function loadInvoices(
         memo: wave?.notes || null,
         discount_name: hasPaper && wave.discount > 0 ? wave.discountName || null : null,
       },
+    }
+  }
+  type Built = NonNullable<Awaited<ReturnType<typeof build>>>
+  const saveLines = async (invoiceId: bigint, built: Built) => {
+    await tx.invoice_items.createMany({
+      data: built.rows.map((item, position) => ({ invoice_id: invoiceId, position, name: item.name, description: item.description, quantity: item.quantity, unit: 'ls', unit_price: item.unit_price, vat: item.vat })),
     })
+  }
+  const create = async (index: number, number: string, previous: string | null) => {
+    const built = await build(index)
+    if (!built) return
+    const created = await tx.invoices.create({ data: { organization_id: org, invoice_number: number, previous_number: previous, ...built.fields }, select: { id: true } })
+    await saveLines(created.id, built)
+    await tx.books_paper_details.create({ data: { organization_id: org, invoice_id: created.id, ...built.paper } })
     loaded++
   }
-  for (const index of data.invoices.keys()) if (!renumbered.has(index) && !existing.has(numbers[index])) await create(index, numbers[index], null)
+
+  // The app's own invoice becomes the export's version of it: one invoice, not two. Nothing of the app is deleted
+  // but its lines, which the export's lines replace.
+  const merge = async (index: number, number: string, previous: string | null) => {
+    const app = sameAs.get(index)!
+    const built = await build(index)
+    if (!built) return
+    const { invoice } = built
+    const clientName = clients.find((row) => row.id === built.clientId)?.name ?? invoice.client
+    const payments = await tx.payments.findMany({
+      where: { organization_id: org, invoice_id: app.id, cancelled_at: null },
+      select: { id: true, payment_date: true, amount: true, reason: true, method: true, receipts: { select: { id: true, receipt_number: true, cancelled_at: true } } },
+      orderBy: [{ payment_date: 'asc' }, { id: 'asc' }],
+    })
+    const inApp = payments.reduce((sum, payment) => sum + Math.round(Number(payment.amount) * 100), 0)
+    const label = `the app's invoice ${app.number} (${invoice.number} in the books)`
+    let kept = payments
+    if (inApp > invoice.paid && invoice.paid > 0) {
+      problems.push(`${label}: the app has ${usd(inApp)} of payments on it and the books say ${usd(invoice.paid)} was paid. Which payment is cancelled is the admin's decision: cancel it in the app first`)
+      return
+    }
+    if (inApp > invoice.paid) {
+      // the books say nothing was paid: every payment of the app on it is cancelled, with its receipt, as the app
+      // itself cancels a payment (the receipt first, then the payment's entry in Books if it has one, then the payment)
+      kept = []
+      for (const payment of payments) {
+        const receipt = payment.receipts && payment.receipts.cancelled_at === null ? payment.receipts : null
+        cancelled.push({ id: payment.id.toString(), date: dateOnly(payment.payment_date), amount: Number(payment.amount), reason: payment.reason, method: payment.method, invoice: number, appInvoice: app.number, client: clientName, receipt: receipt?.receipt_number ?? null })
+        if (!options.cancelledBy) continue
+        try {
+          if (receipt) await updateReceiptCancelled(tx, receipt.id.toString(), options.cancelledBy, REPLACED_REASON)
+          await reverseBooksEntryForPayment(tx, organizationId, payment.id.toString(), options.cancelledBy, REPLACED_REASON)
+          await updatePaymentCancelled(tx, payment.id.toString(), options.cancelledBy, REPLACED_REASON)
+        } catch (error) {
+          if (!(error instanceof HttpError)) throw error
+          problems.push(`${label}: its payment of ${usd(Math.round(Number(payment.amount) * 100))} on ${dateOnly(payment.payment_date)} cannot be cancelled: ${error.message}`)
+        }
+      }
+    }
+    const keptCents = kept.reduce((sum, payment) => sum + Math.round(Number(payment.amount) * 100), 0)
+    await tx.invoices.update({
+      where: { id: app.id },
+      // what was paid: the app's own payments that stay, and the rest as "paid before the app"
+      data: { invoice_number: number, previous_number: previous ?? app.number, ...built.fields, paid_before: (invoice.paid - keptCents) / 100 },
+    })
+    await tx.invoice_items.deleteMany({ where: { invoice_id: app.id } })
+    await saveLines(app.id, built)
+    await tx.books_paper_details.upsert({ where: { invoice_id: app.id }, create: { organization_id: org, invoice_id: app.id, ...built.paper }, update: built.paper })
+    merged.push({ appNumber: app.number, number, client: clientName, appTotal: Math.round(Number(app.total) * 100), total: invoice.total, paid: invoice.paid, paymentsKept: kept.length, paymentsKeptCents: keptCents })
+    if (app.clientId !== built.clientId) notes.push(`${label}: its client becomes "${clientName}", as the books say`)
+    loaded++
+  }
+
+  // first the invoices the app already has under another number: each takes the number the books give it
+  for (const index of sameAs.keys()) {
+    if (renumbered.has(index)) continue
+    if (existing.has(numbers[index])) problems.push(`Invoices row ${data.invoices[index].row}: the app's invoice ${sameAs.get(index)!.number} is this invoice, but the app has another invoice numbered ${numbers[index]}`)
+    else await merge(index, numbers[index], null)
+  }
+  for (const index of data.invoices.keys()) if (!renumbered.has(index) && !sameAs.has(index) && !existing.has(numbers[index])) await create(index, numbers[index], null)
 
   // the invoices that do not keep their number, last: the next free number is worked out from every number the
   // company has by now, and from every number of the export
@@ -287,7 +409,8 @@ export async function loadInvoices(
         continue
       }
       taken.add(key(next))
-      await create(index, next, previous)
+      if (sameAs.has(index)) await merge(index, next, previous)
+      else await create(index, next, previous)
       notes.push(`by the admin's decision the invoice ${previous} (Invoices row ${invoice.row}) is loaded as ${next}, the next free number; its previous number is kept on it`)
     }
   }
@@ -302,20 +425,25 @@ export async function loadInvoices(
   if (summarized > 0) notes.push(`${summarized} invoice(s) have no lines in the export: each was loaded with one line for its total`)
   if (differing > 0) notes.push(`${differing} invoice(s) have lines that do not add up to the total the books count: the paper keeps its lines, the books their total`)
   if (datesGuessed > 0) notes.push(`${datesGuessed} invoice(s) have no full date in the export: the first day of the year they name, or the lock date, was used`)
-  return loaded
+  for (const row of merged) {
+    notes.push(`the app's invoice ${row.appNumber} and the books' ${row.number} are one invoice: it keeps its place in the app and takes the books' number, date, lines and total (${usd(row.total)}${row.appTotal === row.total ? '' : `, the app said ${usd(row.appTotal)}`}); paid ${usd(row.paid)}${row.paymentsKept > 0 ? `, of which ${row.paymentsKept} payment(s) of the app (${usd(row.paymentsKeptCents)}) stay` : ''}`)
+  }
+  if (cancelled.length > 0 && !options.cancelledBy) problems.push(`${cancelled.length} payment(s) of the app are to be cancelled (listed below): name the app's user who cancels them with --cancelled-by <login email>`)
+  return { loaded, merged, cancelled }
 }
 
 // What the export says is still open on each invoice, against what the app's invoices say from the imported
-// facts alone (total - paid before - written off), so a payment recorded later never makes this differ.
-export async function invoiceChecks(db: Tx, organizationId: string, data: ExportData): Promise<CheckRow[]> {
+// facts alone (total - paid before - written off - the app's own payments that were already there at the import,
+// on an invoice the app had before), so a payment recorded later never makes this differ.
+export async function invoiceChecks(db: Tx, organizationId: string, data: ExportData, importedAt: Date): Promise<CheckRow[]> {
   if (data.invoices.length === 0) return []
   const numbers = await loadedInvoiceNumbers(db, organizationId, data)
   const rows = await db.invoices.findMany({
     where: { organization_id: BigInt(organizationId), invoice_number: { in: numbers } },
-    select: { invoice_number: true, total: true, paid_before: true, written_off: true },
+    select: { invoice_number: true, total: true, paid_before: true, written_off: true, payments: { where: { cancelled_at: null, created_at: { lt: importedAt } }, select: { amount: true } } },
   })
   const cents = (value: Prisma.Decimal) => Math.round(Number(value) * 100)
-  const open = new Map(rows.map((row) => [key(row.invoice_number), Math.max(cents(row.total) - cents(row.paid_before) - cents(row.written_off), 0)]))
+  const open = new Map(rows.map((row) => [key(row.invoice_number), Math.max(cents(row.total) - cents(row.paid_before) - cents(row.written_off) - row.payments.reduce((sum, payment) => sum + cents(payment.amount), 0), 0)]))
   const total = new Map(rows.map((row) => [key(row.invoice_number), cents(row.total)]))
   const differences = (label: string, books: Map<string, number>, wanted: (invoice: ExportInvoice) => number) =>
     data.invoices
