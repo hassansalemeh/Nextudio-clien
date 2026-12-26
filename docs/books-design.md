@@ -1134,6 +1134,8 @@ Run on the backup of 25 December with the maps of 27.6:
 - **All 18 steps pass.** The dry run changes no row of any table. `--apply` loads the books; a second one is refused. `--check` says the books equal their source and changes no row. No row of the app is gone and no row of Site Accounts is changed. The undo gives back every table exactly as it was.
 - **2,887 of 2,913 figures match the demo.** The 26 that do not are all explained by what the app already holds (27.5).
 
+Run again after the admin's answers of 26 December (section 28): all 23 steps pass and 2,898 of 2,909 figures match.
+
 ### 27.5 Why the live Books cannot equal the demo in every figure yet
 
 The demo starts from an empty company. The live company already has data of its own, and some of it is the same thing as something in the demo:
@@ -1149,6 +1151,8 @@ The demo starts from an empty company. The live company already has data of its 
 
 The first row is the one that changes money figures. It needs the admin's decision (which of the two copies stays, and under which number) before the live import; the script does not choose.
 
+The admin has since decided it (section 28): the first row is gone, and 11 figures remain.
+
 ### 27.6 The maps for the demo's data
 
 The client map and the project map of section 18 were built on the export, whose customer cards were spelled differently. Both were rebuilt for the demo's customer list (the old ones are kept beside them). They stay outside the repository.
@@ -1157,6 +1161,7 @@ The client map and the project map of section 18 were built on the export, whose
 - **A project on two cards** has its `project_client` line with the admin's answer. The import never changes the client of a project the app already has, so for such a project the answer only settles the question; the project stays with the client the app gives it, which is also the one the demo shows.
 - **Project map:** the lines the demo's data still uses, the two official projects the files never name, and a project added to the app since. The one line that waited for the admin named a spelling only the export used; it is gone.
 - **Names file:** empty until the admin confirms which employees and suppliers the app spells otherwise.
+- **Since the admin's answers of 26 December** (section 28) the client map has no open line, the names file names the one employee the app spells otherwise, and no supplier is merged.
 
 ### 27.7 Runbook: STAGE 2, on the live database
 
@@ -1169,7 +1174,7 @@ $files = "$env:USERPROFILE\OneDrive\Desktop\books-import"        # the admin's f
 
 **Before the day**
 
-1. Every open question is answered: the client map has no ASK line, the names file names the employees and suppliers the app spells otherwise, and the three invoices of 27.5 are decided.
+1. Every open question is answered (section 28): the client map has no ASK line, the names file names the employee the app spells otherwise, and the invoice numbers file names, in its `app_invoice` column, the app's invoice of each invoice both have.
 2. `$files\demo-live` is the demo as it is now. If anything was typed into the demo after the folder was pulled, pull it again (its README says how) and run `npm i jsdom@24` inside it. From the pull on, nobody types into the demo.
 3. Nobody enters anything in Control or Site Accounts from step 4 until step 9 is done. The undo of step 10 brings back the backup of step 4: anything entered after it would be lost.
 
@@ -1210,10 +1215,10 @@ In a new terminal that has no `DATABASE_URL` set. It runs in memory and reaches 
 cd $main\server
 npm run backup -- "$files\rehearsal-backup.json"     # outside the repository: the rehearsal refuses a backup inside it
 cd $main
-node server/tools/test-harness/run-books-live-copy-test.cjs --backup "$files\rehearsal-backup.json" --map "$files\names.json" --rename-projects --out "$files\rehearsal-figures.json"
+node server/tools/test-harness/run-books-live-copy-test.cjs --backup "$files\rehearsal-backup.json" --add-missing-employees --rename-projects --cancelled-by "<your login email>" --out "$files\rehearsal-figures.json"
 ```
 
-The backup reads the live database; the rehearsal itself never does. Add `--add-missing-employees` if that is the decision. It must end with "All 18 checks passed", and its list of figures that differ is the list to expect in step 7.
+The backup reads the live database; the rehearsal itself never does. It must end with "All 23 checks passed", and its list of figures that differ is the list to expect in step 7. Its dry run also prints the payments of the app that the import will cancel (28.2): that is the list to expect in step 5.
 
 **Step 4. The backup**
 
@@ -1229,17 +1234,19 @@ Write the file name down: it is the undo.
 
 ```powershell
 cd $main\server
-$import = @('--org', 'Nextudio', '--demo-live', "$files\demo-live", '--project-map', "$files\project-map.csv", '--client-map', "$files\client-map.csv", '--invoice-numbers', "$files\invoice-numbers.csv", '--workbook', "$files\nextudio-2026-final.xlsx", '--map', "$files\names.json", '--rename-projects')
+$import = @('--org', 'Nextudio', '--demo-live', "$files\demo-live", '--project-map', "$files\project-map.csv", '--client-map', "$files\client-map.csv", '--invoice-numbers', "$files\invoice-numbers.csv", '--workbook', "$files\nextudio-2026-final.xlsx", '--map', "$files\names.json", '--rename-projects', '--add-missing-employees', '--cancelled-by', '<your login email>')
 node dist/scripts/import-books.js @import
 ```
 
-Add `'--add-missing-employees'` to the list if the employees the app lacks are to be added by the import; otherwise add them on the Employees page first. The dry run takes minutes: it loads everything, checks it, and rolls it back.
+`--add-missing-employees` adds the employees the app lacks, by name only (the admin's answer). `--cancelled-by` is the login email of the admin in whose name the app's replaced payments are cancelled (28.2): put your own in place of `<your login email>`. The dry run takes minutes: it loads everything, checks it, and rolls it back.
 
 **Safe to apply** looks like this, all of it:
 
 - the first lines say "Trying (nothing will be changed)", the company, the demo folder and the lock date (the last day of the last month the demo has locked);
 - every line under "Checks (source / books)" starts with `OK`; there is no `FAIL`;
 - there is no "problem(s)" block and no "is not ready";
+- "Invoices the app already has" lists each invoice both have, with the number it takes, its total, what was paid and how many of the app's payments stay;
+- "Payments of the app that --apply will CANCEL" lists every payment that will be cancelled, each with its date, amount, invoice, client and receipt. **Read this list line by line: it must be exactly the list the admin agreed to.** A payment on it that should stay, or one missing from it, is a reason to stop;
 - "Receipts of the demo" says how many were made and how many were not, as in the rehearsal;
 - the last line is "Everything checks out. Nothing was changed; run again with --apply to load it."
 
@@ -1253,7 +1260,7 @@ Read the notes too. Each says something the import decided from the files (a pro
 node dist/scripts/import-books.js @import --apply
 ```
 
-It ends with "Loaded. ... The history is locked and Site Accounts is archived." If it stops for any reason, nothing was kept. Do not run it a second time after it loaded: it would be refused.
+It prints the same two lists, now saying "Payments of the app CANCELLED", and ends with "Loaded. ... The history is locked and Site Accounts is archived." If it stops for any reason, nothing was kept and no payment was cancelled. Do not run it a second time after it loaded: it would be refused.
 
 **Step 7. The check**
 
@@ -1261,7 +1268,7 @@ It ends with "Loaded. ... The history is locked and Site Accounts is archived." 
 node dist/scripts/import-books.js @import --check --figures-out "$files\live-figures.json"
 ```
 
-It must say "The books equal their source." Then it prints, screen by screen, how many figures match the demo, and lists those that do not. That list must be the list of the rehearsal (27.5, less whatever was decided since). A figure that differs and is not on that list is a reason to undo (step 10).
+It must say "The books equal their source." Then it prints, screen by screen, how many figures match the demo, and lists those that do not. That list must be the list of the rehearsal (28.4). A figure that differs and is not on that list is a reason to undo (step 10).
 
 **Step 8. The new version on the live site, and Books switched on**
 
@@ -1285,7 +1292,8 @@ Open the demo viewer beside it (`node "$files\demo-live\serve-demo.cjs"`, port 4
 - Accounts: the six accounts and the project accounts have the demo's balances.
 - Month close: locked through the month the import said.
 - Receipts: the demo's receipts, with their numbers.
-- Invoices: the next invoice number, and the invoices of 27.5 as decided.
+- Invoices: the next invoice number; each invoice both had is there once, under the number the dry run gave it, with the demo's total and paid amount.
+- Control, Payments and Receipts: the payments the import cancelled, and their receipts, show as cancelled with the reason "Replaced by the admin's books". The other payments and receipts are as before.
 - Reports: open each of the six.
 - Site Accounts: its pages are gone from the menu; nothing can be saved there.
 - Log in as an employee: no Books button, and `/books` does not open.
@@ -1313,7 +1321,7 @@ npm run restore -- "backups\<the file of step 4>" --wipe --confirm=YES
 npm run check
 ```
 
-It deletes everything and loads the backup: the imported books, and the clients, projects, suppliers and employees the import added, are gone, and so is anything entered since step 4. Everyone is logged out. Only do it the same day, and only if nothing that must be kept was entered since. It was rehearsed on the copy (27.4): every table came back exactly as it was. Supabase keeps its own daily backups as a second net.
+It deletes everything and loads the backup: the imported books, and the clients, projects, suppliers and employees the import added, are gone, and so is anything entered since step 4. The invoices both had are the app's own again, with their old numbers, lines and totals, and the cancelled payments and receipts are active again. Everyone is logged out. Only do it the same day, and only if nothing that must be kept was entered since. It was rehearsed on the copy (27.4): every table came back exactly as it was. Supabase keeps its own daily backups as a second net.
 
 The migration is not undone by either: its tables stay, empty, and do no harm with Books off.
 
@@ -1329,6 +1337,64 @@ The migration is not undone by either: its tables stay, empty, and do no harm wi
 
 ### 27.9 Tests
 
-- `run-books-live-import-test.cjs` (new, invented data, 38 checks): the script itself, run as the runbook runs it. What it refuses before anything is read; a missing employee with and without `--add-missing-employees`; a supplier under another spelling; the demo's receipts, series, signature and numbering in the same transaction; Books left off; the read-only server; and the backup and restore scripts giving back the database exactly as it was.
+- `run-books-live-import-test.cjs` (new, invented data, 38 checks; 49 since section 28): the script itself, run as the runbook runs it. What it refuses before anything is read; a missing employee with and without `--add-missing-employees`; a supplier under another spelling; the demo's receipts, series, signature and numbering in the same transaction; Books left off; the read-only server; and the backup and restore scripts giving back the database exactly as it was.
 - `run-books-live-copy-test.cjs` (new): the rehearsal of 27.4. It needs a backup file and the admin's files, all outside the repository, so it is run by hand.
 - `books-figure-check.cjs` (new): the comparison core, shared by `run-books-demo-check.cjs` and the script.
+
+## 28. The admin's answers of 26 December: one invoice where both have it, and the payments the books replace
+
+The rehearsal of 27.4 left five questions. The admin answered them, and the import now carries the answers. The files that hold them stay outside the repository.
+
+### 28.1 The answers
+
+| Question | Answer | Where it is kept |
+|---|---|---|
+| A client added to the app since the old map | The same client as the customer card | client map: the line is now `map` |
+| An employee the app spells otherwise | The same employee | names file, under "employees" |
+| Two employees the app does not have | The import adds them, by name only | `--add-missing-employees` |
+| Three invoices that are in the app and in the demo | One invoice each; the demo's version wins | invoice numbers file, column `app_invoice` |
+| Suppliers of the app the demo does not list | They stay separate suppliers; nothing is merged | names file: "suppliers" stays empty |
+
+### 28.2 An invoice both have (`import/invoices.ts`)
+
+The invoice numbers file has a new, optional column `app_invoice`: on the line of an invoice of the books, the number of the app's own invoice that is the same invoice. The import never pairs two invoices by itself.
+
+- **One invoice, the app's own row.** The app's invoice is not deleted and no second invoice is made. It takes the books' number, date, client, project, lines, discount, VAT, total and notes, and its own number becomes its previous number. Its lines are replaced by the books' lines. Its links in the app stay: the estimate it came from, the project made from it, its payments and its receipts. It gets the same details row beside it as every imported invoice, so Books lists and prints it like the demo.
+- **With the shared-number rule.** When the invoice is also the one that does not keep a shared number, it gets the next free number of the series, as the admin decided on 23 December, on the same row.
+- **What was paid** is what the books say. The app's payments on the invoice:
+  - *add up to no more than the books say was paid:* they stay, with their receipts. They count as that much of what was paid, and only the rest is kept as "paid before the app", so nothing is counted twice.
+  - *the books say nothing was paid:* every payment of the app on it is cancelled, never deleted, with the reason "Replaced by the admin's books". A payment with a receipt is cancelled the way the app does it: the receipt first, with the same reason, then the payment. If the payment had an entry in Books, that entry would be reversed in the same step.
+  - *add up to more than the books say, and the books do say something was paid:* the import stops. Which payment goes is the admin's decision, made in the app first.
+- **Who cancels.** The database does not accept a cancelled payment without the user who cancelled it. `--cancelled-by <login email>` names that user, who must belong to the company. Without it, an import that has a payment to cancel stops, after listing the payments.
+- **Listed before anything changes.** The dry run prints "Invoices the app already has", one line each, and "Payments of the app that --apply will CANCEL", one line per payment: its id, date, amount, reason, invoice, client and receipt. `--apply` prints the same list as done.
+- **Refused:** an `app_invoice` the app does not have; one invoice of the app named on two lines; a line that names no invoice of the books, or more than one; the number the invoice is to take already used by another invoice of the app.
+- **The checks** ("still to collect on each invoice", "still to pay per customer") now count, on such an invoice, the app's payments that were already there at the import. A payment recorded after the import still never makes them differ; cancelling one of the kept payments later does, and should.
+
+### 28.3 What the import still does not touch
+
+- The app's suppliers that the demo does not list: untouched, as the admin answered.
+- The app's estimates, and the monthly salary the app knows of an employee: untouched. The import erases nothing of the app.
+- The app's payments on an invoice both have, when they agree with the books: untouched.
+
+### 28.4 The rehearsal after the answers
+
+Run on the backup of 25 December, with the admin's files as they are after the answers:
+
+- **All 23 steps pass.** New steps: without `--cancelled-by` the dry run lists the payments, stops and changes nothing; the dry run lists every payment `--apply` will cancel; each invoice both have is one invoice, on the app's own row; `--apply` cancels exactly the listed payments, each with its receipt, with the admin's reason, and deletes none; no other payment or receipt changes. The undo still gives back every table exactly as it was, the cancelled payments and receipts included.
+- **2,898 of 2,909 figures match the demo.** The 11 that do not:
+
+| What differs | Figures | Why |
+|---|---|---|
+| The shared invoice number | 3 | Safety rule: the invoice that does not keep the number has the next free number, and the next invoice number is one higher than the demo's. |
+| One receipt | 1 | Safety rule: the demo keeps a receipt whose line was deleted; Books makes no receipt without a line. |
+| Number of suppliers | 1 | The admin's answer: the app's own suppliers stay, so Books counts them with the demo's. |
+| Monthly salaries | 4 | The app knows the salary of three employees; the demo's cards are empty. The import erases nothing of the app. |
+| The app's own estimates | 2 | The demo has no estimates. The app's are listed and counted. |
+
+The last two rows are not safety rules. They could only be made equal by erasing the salaries or the estimates the app holds, which the import does not do; that is the owner's decision.
+
+### 28.5 Tests
+
+- `run-books-live-import-test.cjs` (invented data, 49 checks): an invoice both have with payments that agree, and one with a payment the books do not have and its receipt; the refusals of 28.2; the lists the dry run and `--apply` print.
+- `run-books-live-copy-test.cjs`: the five new steps of 28.4. Without `--cancelled-by` it names the first owner of the company in the copy; the real import never picks a user by itself.
+

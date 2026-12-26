@@ -12,7 +12,7 @@
 //   node dist/scripts/import-books.js --org <organization> --demo-live <folder>
 //        --project-map <project-map.csv> --client-map <client-map.csv> [--invoice-numbers <invoice-numbers.csv>]
 //        [--workbook <workbook.xlsx>] [--rename-projects] [--map <names.json>] [--add-missing-employees]
-//        [--locked-through <YYYY-MM-DD>] [--label <name>] [--apply]
+//        [--cancelled-by <login email>] [--locked-through <YYYY-MM-DD>] [--label <name>] [--apply]
 //   node dist/scripts/import-books.js --org <organization> --export <export.xlsx> --locked-through <YYYY-MM-DD> ...
 //   node dist/scripts/import-books.js ... --check      compare the books with their source again, reading only.
 //        With --demo-live it then compares every figure on every screen of the demo with Books' own figure
@@ -31,6 +31,10 @@
 //   cards of two customers name.
 // - Two invoices that share a number stop it too, unless the invoice numbers file gives the admin's decision: the
 //   one that does not keep the number gets the next free number of its series, and keeps its previous number.
+// - An invoice of the books that the app already has under another number (the app_invoice column of the invoice
+//   numbers file) is loaded once: the app's own invoice becomes the books' version of it. A payment of the app that
+//   the books do not have on it is cancelled, never deleted, with the reason "Replaced by the admin's books", by the
+//   user --cancelled-by names. Every such payment is listed by the dry run, before anything is changed.
 // - An employee the books name and the app does not have stops it, unless --map names the app's employee or
 //   --add-missing-employees asks for the employee to be added.
 // - With --workbook the project types are read from the "Projects overview" sheet of the admin's workbook.
@@ -41,17 +45,17 @@ import path from 'path'
 import { pool } from '../db'
 import { parseClientMap } from '../modules/books/import/clientMap'
 import type { DemoReceipt, ImportExtras } from '../modules/books/import/extras'
-import { parseInvoiceNumbers } from '../modules/books/import/invoices'
+import { parseInvoiceNumbers, REPLACED_REASON } from '../modules/books/import/invoices'
 import { parseLedgerDecisions } from '../modules/books/import/ledgerDecisions'
 import { parseProjectMap } from '../modules/books/import/projectMap'
 import { startReadOnlyBooks } from '../modules/books/import/readOnlyServer'
 import { type ImportResult, type NameMap, runCheck, runImport } from '../modules/books/import/run'
 import { readWorkbook, type Sheets } from '../modules/books/import/workbook'
 
-const VALUE_FLAGS = ['--org', '--export', '--demo-live', '--map', '--project-map', '--client-map', '--invoice-numbers', '--ledger-decisions', '--workbook', '--locked-through', '--label', '--figures-out']
+const VALUE_FLAGS = ['--org', '--export', '--demo-live', '--map', '--project-map', '--client-map', '--invoice-numbers', '--ledger-decisions', '--workbook', '--locked-through', '--label', '--figures-out', '--cancelled-by']
 const SWITCHES = ['--apply', '--check', '--create-missing-projects', '--rename-projects', '--add-missing-employees', '--all-figures']
 const USAGE =
-  'Usage: import-books.js --org <organization> (--demo-live <folder> | --export <export.xlsx> --locked-through <YYYY-MM-DD>) --project-map <project-map.csv> --client-map <client-map.csv> [--invoice-numbers <invoice-numbers.csv>] [--ledger-decisions <ledger-decisions.csv>] [--workbook <workbook.xlsx>] [--rename-projects] [--map <names.json>] [--add-missing-employees] [--locked-through <YYYY-MM-DD>] [--label <name>] [--create-missing-projects] [--apply | --check [--figures-out <file.json>] [--all-figures]]'
+  'Usage: import-books.js --org <organization> (--demo-live <folder> | --export <export.xlsx> --locked-through <YYYY-MM-DD>) --project-map <project-map.csv> --client-map <client-map.csv> [--invoice-numbers <invoice-numbers.csv>] [--ledger-decisions <ledger-decisions.csv>] [--workbook <workbook.xlsx>] [--rename-projects] [--map <names.json>] [--add-missing-employees] [--cancelled-by <login email>] [--locked-through <YYYY-MM-DD>] [--label <name>] [--create-missing-projects] [--apply | --check [--figures-out <file.json>] [--all-figures]]'
 
 export function readArguments(argv: string[]) {
   const values: Record<string, string> = {}
@@ -84,12 +88,25 @@ export function printResult(result: ImportResult, mode: 'dry' | 'apply' | 'check
     print(`\n${result.problems.length} problem(s):`)
     for (const problem of result.problems) print(`  - ${problem}`)
   }
+  if (result.invoicesMerged && result.invoicesMerged.length > 0) {
+    print(`\nInvoices the app already has (${result.invoicesMerged.length}): each stays ONE invoice, with the books' number, lines, total and paid state:`)
+    for (const row of result.invoicesMerged) print(`  ${row.appNumber} -> ${row.number}  ${row.client}: total ${money(row.total)}${row.appTotal === row.total ? '' : ` (the app said ${money(row.appTotal)})`}, paid ${money(row.paid)}${row.paymentsKept > 0 ? `, ${row.paymentsKept} payment(s) of the app stay (${money(row.paymentsKeptCents)})` : ''}`)
+  }
+  if (result.paymentsCancelled) {
+    const verb = result.applied ? 'CANCELLED' : mode === 'check' ? '' : 'that --apply will CANCEL'
+    if (result.paymentsCancelled.length > 0) {
+      print(`\nPayments of the app ${verb} (${result.paymentsCancelled.length}), never deleted, with the reason "${REPLACED_REASON}":`)
+      for (const row of result.paymentsCancelled) print(`  payment ${row.id}  ${row.date}  ${money(Math.round(row.amount * 100))}  "${row.reason}"${row.method ? ` (${row.method})` : ''}  on ${row.appInvoice} (${row.invoice}), ${row.client}${row.receipt ? `  + its receipt ${row.receipt}, cancelled with it` : ''}`)
+    } else if (mode !== 'check') print('\nNo payment of the app is cancelled.')
+  }
   if (result.receipts) print(`\nReceipts of the demo: ${result.receipts.loaded} made${result.receipts.skipped.length > 0 ? `, ${result.receipts.skipped.length} not made (see the notes)` : ''}.`)
   if (mode === 'check') print(result.ok ? '\nThe books equal their source.' : '\nThe books do NOT equal their source.')
   else if (result.applied) print(`\nLoaded. ${counts.suppliers_added} supplier(s), ${counts.customers_added ?? 0} customer(s), ${counts.employees_added ?? 0} employee(s) and ${counts.projects_added} project(s) added, ${counts.projects_renamed ?? 0} renamed, ${counts.fee_rates} fee rate(s) set${counts.project_types === undefined ? '' : `, ${counts.project_types} project type(s) set`}. The history is locked and Site Accounts is archived.`)
   else if (result.ok) print('\nEverything checks out. Nothing was changed; run again with --apply to load it.')
   else print('\nNothing was changed.')
 }
+
+const money = (cents: number) => (cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 // ---- the admin's demo as the source (--demo-live) ----
 
@@ -188,6 +205,16 @@ export async function run(argv: string[], print: Print = console.log): Promise<n
     return 1
   }
   const organization = { id: String(org.rows[0].id), name: String(org.rows[0].name) }
+  // who cancels the app's payments that the books replace: a user of this organization, by login email
+  let cancelledBy: string | null = null
+  if (values['--cancelled-by']) {
+    const user = await pool.query('SELECT u.id FROM app_users u JOIN organization_members m ON m.user_id = u.id WHERE m.organization_id = $1 AND lower(trim(u.email)) = lower(trim($2))', [organization.id, values['--cancelled-by']])
+    if (user.rows.length !== 1) {
+      print(`No user of ${organization.name} has the login email given with --cancelled-by.`)
+      return 1
+    }
+    cancelledBy = String(user.rows[0].id)
+  }
   const names = values['--map'] ? (JSON.parse(fs.readFileSync(values['--map'], 'utf8')) as NameMap) : undefined
   const workbook = values['--workbook'] ? await readWorkbook(values['--workbook']) : undefined
   const mode = switches.has('--check') ? 'check' : switches.has('--apply') ? 'apply' : 'dry'
@@ -209,7 +236,7 @@ export async function run(argv: string[], print: Print = console.log): Promise<n
     const result =
       mode === 'check'
         ? await runCheck(book, { ...options, names, ledgerDecisions })
-        : await runImport(book, { ...options, apply: mode === 'apply', createMissingProjects: switches.has('--create-missing-projects'), names, projectMap, clientMap, invoiceNumbers, ledgerDecisions, workbook, renameProjects: switches.has('--rename-projects'), extras })
+        : await runImport(book, { ...options, apply: mode === 'apply', createMissingProjects: switches.has('--create-missing-projects'), names, projectMap, clientMap, invoiceNumbers, cancelledBy, ledgerDecisions, workbook, renameProjects: switches.has('--rename-projects'), extras })
     printResult(result, mode, print)
     // the figures of the demo's screens: only with the demo itself as the source, and only against books that are
     // really there (after --apply; a dry run has rolled everything back)
