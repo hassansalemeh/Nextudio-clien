@@ -14,10 +14,12 @@
 //        [--workbook <workbook.xlsx>] [--rename-projects] [--map <names.json>] [--add-missing-employees]
 //        [--cancelled-by <login email>] [--locked-through <YYYY-MM-DD>] [--label <name>] [--apply]
 //   node dist/scripts/import-books.js --org <organization> --export <export.xlsx> --locked-through <YYYY-MM-DD> ...
-//   node dist/scripts/import-books.js --org <organization> --demo-live <folder> --divisions [--apply]
-//        Only for books that were loaded before the construction divisions existed: writes which project accounts
-//        sort their site costs by division and who is left without one, as the source has them, and nothing else.
-//        No line is read or written again. Without --apply it only says what it would write.
+//   node dist/scripts/import-books.js --org <organization> --demo-live <folder> --divisions [--map <names.json>] [--apply]
+//        Only for books that are already loaded: writes what the construction divisions need, as the source has
+//        it, and nothing else: which project accounts sort their site costs by division, who is left without
+//        one, and the service of every supplier whose card in the app says none (a service the app's card already
+//        says is never changed; it is listed when the source says another). No line of the books is read or
+//        written again. Without --apply it only says what it would write.
 //   node dist/scripts/import-books.js ... --check      compare the books with their source again, reading only.
 //        With --demo-live it then compares every figure on every screen of the demo with Books' own figure
 //        ([--figures-out <file.json>] saves that comparison, outside the repository; [--all-figures] prints all).
@@ -60,7 +62,7 @@ import { readWorkbook, type Sheets } from '../modules/books/import/workbook'
 const VALUE_FLAGS = ['--org', '--export', '--demo-live', '--map', '--project-map', '--client-map', '--invoice-numbers', '--ledger-decisions', '--workbook', '--locked-through', '--label', '--figures-out', '--cancelled-by']
 const SWITCHES = ['--apply', '--check', '--create-missing-projects', '--rename-projects', '--add-missing-employees', '--all-figures', '--divisions']
 const USAGE =
-  'Usage: import-books.js --org <organization> (--demo-live <folder> | --export <export.xlsx> --locked-through <YYYY-MM-DD>) --project-map <project-map.csv> --client-map <client-map.csv> [--invoice-numbers <invoice-numbers.csv>] [--ledger-decisions <ledger-decisions.csv>] [--workbook <workbook.xlsx>] [--rename-projects] [--map <names.json>] [--add-missing-employees] [--cancelled-by <login email>] [--locked-through <YYYY-MM-DD>] [--label <name>] [--create-missing-projects] [--apply | --check [--figures-out <file.json>] [--all-figures]]\n   or: import-books.js --org <organization> (--demo-live <folder> | --export <export.xlsx>) --divisions [--apply]'
+  'Usage: import-books.js --org <organization> (--demo-live <folder> | --export <export.xlsx> --locked-through <YYYY-MM-DD>) --project-map <project-map.csv> --client-map <client-map.csv> [--invoice-numbers <invoice-numbers.csv>] [--ledger-decisions <ledger-decisions.csv>] [--workbook <workbook.xlsx>] [--rename-projects] [--map <names.json>] [--add-missing-employees] [--cancelled-by <login email>] [--locked-through <YYYY-MM-DD>] [--label <name>] [--create-missing-projects] [--apply | --check [--figures-out <file.json>] [--all-figures]]\n   or: import-books.js --org <organization> (--demo-live <folder> | --export <export.xlsx>) --divisions [--map <names.json>] [--apply]'
 
 export function readArguments(argv: string[]) {
   const values: Record<string, string> = {}
@@ -74,8 +76,9 @@ export function readArguments(argv: string[]) {
   if (!values['--org']) return null
   // one source of the books, never two
   if (Boolean(values['--export']) === Boolean(values['--demo-live'])) return null
-  // only the division facts: nothing else is read, so nothing else may be asked for
-  if (switches.has('--divisions')) return Object.keys(values).every((flag) => ['--org', '--export', '--demo-live'].includes(flag)) && [...switches].every((flag) => flag === '--divisions' || flag === '--apply') ? { values, switches } : null
+  // only the division facts: nothing else is read, so nothing else may be asked for (the map file says how the app
+  // spells a supplier)
+  if (switches.has('--divisions')) return Object.keys(values).every((flag) => ['--org', '--export', '--demo-live', '--map'].includes(flag)) && [...switches].every((flag) => flag === '--divisions' || flag === '--apply') ? { values, switches } : null
   if (values['--export'] && !values['--locked-through']) return null
   if (switches.has('--apply') && switches.has('--check')) return null
   if (!switches.has('--check') && (!values['--project-map'] || !values['--client-map'])) return null
@@ -233,7 +236,7 @@ export async function run(argv: string[], print: Print = console.log): Promise<n
     const book = loader && demo ? loader.sheetsFromDemo(demo) : await readWorkbook(values['--export'])
     if (switches.has('--divisions')) {
       print(`${mode === 'apply' ? 'Writing' : 'Trying (nothing will be changed)'}: the construction divisions of ${organization.name}`)
-      const facts = await runDivisionFacts(book, { organizationId: organization.id, apply: mode === 'apply' })
+      const facts = await runDivisionFacts(book, { organizationId: organization.id, apply: mode === 'apply', names: names?.suppliers })
       for (const note of facts.notes) print(`  ${note}`)
       for (const problem of facts.problems) print(`  - ${problem}`)
       if (!facts.said) print('  The source says nothing about construction divisions.')

@@ -1438,15 +1438,15 @@ All three are for the admin, as the rest of Books.
 
 The import reads three optional things and the demo loader (`books-demo-live.cjs`) writes them from the running page: the column "by division" of "Project accounts" (the page's own list of sorted accounts), the fact "division unassigned" of "Source facts" (found by asking the page's own rule about every word of those accounts' lines: the one it answers "no division" for, where any other word gets 01), and the column "division" of the "General ledger" (a division somebody chose in the demo).
 
-**Books that were loaded before this exist need the two facts once.** After the migration:
+**Books that were loaded before this exist need these facts once.** After the migration:
 
 ```powershell
 cd "$main\server"
-node dist/scripts/import-books.js --org "<organization>" --demo-live "$files\demo-live" --divisions           # says what it would write
-node dist/scripts/import-books.js --org "<organization>" --demo-live "$files\demo-live" --divisions --apply   # writes it
+node dist/scripts/import-books.js --org "<organization>" --demo-live "$files\demo-live" --divisions --map "$files\names.json"           # says what it would write
+node dist/scripts/import-books.js --org "<organization>" --demo-live "$files\demo-live" --divisions --map "$files\names.json" --apply   # writes it
 ```
 
-It writes which accounts are sorted and who is left unassigned, and nothing else: no line of the books is read or written, and run again it has nothing to write. It stops, writing nothing, when the source names a sorted account the books do not have. Like the import, this is run by the owner, never by a script, a test or an assistant.
+It writes which accounts are sorted, who is left unassigned, and the service of the supplier cards that say none (29.8), and nothing else: no line of the books is read or written, and run again it has nothing to write. It stops, writing nothing, when the source names a sorted account the books do not have. `--map` is the names file of the import: it says how the app spells a supplier the source spells otherwise. Like the import, this is run by the owner, never by a script, a test or an assistant.
 
 ### 29.5 Found on the way: Edit failed on every line that came with the import
 
@@ -1460,7 +1460,7 @@ This fix is a commit of its own, before the divisions.
 ### 29.6 Where Books cannot follow, or may differ
 
 - **A line of a locked month has the division that is worked out, and cannot be given another.** The demo is the same (it only edits a line dated on or after the first open day), and in Books the database refuses any change in a locked period. To correct the division of such a line the month has to be opened again.
-- **The supplier's service is the one on the supplier's card in the app.** A supplier the app already had before the import keeps its own card, so where the app's card says another service than the demo's, such a payment can land in another division than in the demo. The import does not overwrite the app's cards.
+- **The supplier's service is the one on the supplier's card in the app.** A supplier the app already had before the import keeps its own card. Where that card says no service, the source's is written on it (29.8). Where it says another service than the source's, it is kept, so such a payment can land in another division than in the demo; the import and `--divisions` list every such card.
 - **A new project account is not sorted by division until somebody says so.** There is no screen for it yet: the demo has none either (the accounts are in its code).
 
 ### 29.7 Checks and tests
@@ -1469,3 +1469,12 @@ This fix is a commit of its own, before the divisions.
 - `run-books-divisions-test.cjs` (invented data): the rule, the import's facts, `--divisions`, Money out, the two tables, Edit, a locked line, another company, an employee.
 - `run-books-divisions-ui-test.cjs` (invented data, a real browser): the two tables with their click-through, the picker and its filling, the message, Edit on a typed line and on a line of the closed books.
 - `run-books-source-test.cjs`: Edit on a line that came with the import keeps its type, and its fee is charged once.
+
+### 29.8 The service of a supplier the app already had (27 Dec 2026)
+
+On the live books the first check after `--divisions` showed every account's total equal to the demo's, and site costs in other divisions than the demo's. One cause explained every line: the suppliers the app already had before the books were loaded had no service on their card. The import adds a supplier with the source's service, and leaves the card of a supplier the app already has as it is; of that card it filled the phone and the note when the app had none, and not the service. The rule reads the service first, so those payments went by their words, or to 01.
+
+- **The import** now writes the source's service on a card that says none, as it does for the phone and the note. A service the card already says is never changed.
+- **`import-books --divisions`** does the same for books that are already loaded (`fillSupplierServices` in `import/divisions.ts`, used by both). It lists every card it fills, with the service. A card that keeps a service of its own which is not the source's is listed too, and left: it is the admin's to change, on the supplier's card.
+- It writes the table of suppliers and no other: no line of the books, no account, no setting. A card is matched by its name, or through the names file for a supplier the app spells otherwise. A supplier of the source that the app does not have is not added.
+- Nothing is stored on a line: the division of a payment is still worked out when it is shown, so it follows the card from then on, also when the admin changes the service on the card later. The demo does the same with its own cards.

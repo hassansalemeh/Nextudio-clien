@@ -4,7 +4,8 @@
 // somebody chose for it; while nobody did, its division is worked out every time it is shown (the service on the
 // supplier's card first, then the words of the line, then "01") and never stored. Which project accounts are
 // sorted, and who is left "Not assigned", is the company's own data and comes with the import (or, for books loaded
-// before, with `import-books --divisions`).
+// before, with `import-books --divisions`). So does the service of a supplier the app already had, when its card
+// says none: a service the card already says is never changed.
 //
 // Invented data only (make-books-fixture.cjs, with the optional division columns added), every figure worked out by
 // hand in the comments.
@@ -27,7 +28,8 @@ const LOCK = '2024-06-30'
 //   - the "General ledger" has a column "division": one line of the closed books was given 05 by hand
 //   - one more site cost of the closed books is dated after the lock (120, a stone wall), so it can still be edited;
 //     its fee of 12 is a line of its own that those books work out, as the fee of the typed roof tiles is
-function change(sheets, { office = 'no', unknownAccount = false } = {}) {
+//   - with `mason`, "Suppliers 2026" has a card for the mason who was paid for that wall, with that service
+function change(sheets, { office = 'no', unknownAccount = false, mason = null } = {}) {
   const ledger = sheets['General ledger']
   ledger[1].push('part', 'counted', 'label', 'line', 'fee of', 'division')
   for (const row of ledger.slice(2)) {
@@ -49,6 +51,7 @@ function change(sheets, { office = 'no', unknownAccount = false } = {}) {
   accounts[3].push(office)
   if (unknownAccount) accounts.push(['shop', 'Example Shop', '1190', 'Example Client Three', 0, 0, 0, null, 'Shop', 'yes'])
   sheets['Source facts'] = [['fact', 'value'], ['division unassigned', 'Example Builder']]
+  if (mason) sheets['Suppliers 2026'].push(['S-004', 'Example Mason', mason, 'Example Villa', 120, 0, 'yes', 'yes', null, 4])
 }
 
 async function main() {
@@ -134,7 +137,7 @@ async function main() {
   record('an account the books do not have stops it: nothing is written', unknown.applied === false && unknown.problems.some((problem) => problem.includes('1190')) && h.changedTables(asLoaded, await h.fingerprint()).length === 0, text(unknown))
   const officeFile = await fileOf('office-script', { office: 'yes' })
   const said = []
-  record('the script takes --divisions only with the organization and the source', readArguments(['--org', 'x', '--export', officeFile, '--divisions']) !== null && readArguments(['--org', 'x', '--export', officeFile, '--divisions', '--apply']) !== null && readArguments(['--org', 'x', '--export', officeFile, '--divisions', '--check']) === null && readArguments(['--org', 'x', '--export', officeFile, '--divisions', '--locked-through', LOCK]) === null)
+  record('the script takes --divisions only with the organization, the source and the names file', readArguments(['--org', 'x', '--export', officeFile, '--divisions']) !== null && readArguments(['--org', 'x', '--export', officeFile, '--divisions', '--apply']) !== null && readArguments(['--org', 'x', '--export', officeFile, '--divisions', '--map', 'names.json', '--apply']) !== null && readArguments(['--org', 'x', '--export', officeFile, '--divisions', '--check']) === null && readArguments(['--org', 'x', '--export', officeFile, '--divisions', '--locked-through', LOCK]) === null)
   const tried = await script(['--org', 'Example Studio A', '--export', officeFile, '--divisions'], (row) => said.push(String(row)))
   record('the script, tried: exit 0, "Nothing was changed", and nothing is', tried === 0 && said.join('\n').includes('Nothing was changed (1 change(s) to write)') && h.changedTables(asLoaded, await h.fingerprint()).length === 0, said.join(' | '))
   said.length = 0
@@ -233,6 +236,52 @@ async function main() {
   await post(`/api/books/entries/${cablesMore.id}/reverse`, { reason: 'Typed by mistake' }, 200)
   const afterDelete = await get(`/api/books/reports/divisions?account_id=${office.id}`)
   record('a deleted payment leaves the table, with the line it replaced and its reversal', afterDelete.rows.length === 0 && afterDelete.totals.payments === 0 && afterDelete.totals.total === '0.00', text(table(afterDelete)))
+
+  // ================= the service of a supplier the app already had =================
+  // Company C had two of the books' suppliers before its books were loaded: the mason, with no service on his card,
+  // and the builder, with a service of his own (Painting works). The source says the mason does plaster works and
+  // the builder "Building".
+  const C = await h.seedCompany('Example Studio C')
+  await db.query("insert into employees (full_name, position, monthly_salary, organization_id) values ('Example Architect', 'Architect', 600, $1)", [C.orgId])
+  const mason = String((await db.query("insert into suppliers (name, organization_id) values ('Example Mason', $1) returning id", [C.orgId])).rows[0].id)
+  await db.query("insert into suppliers (name, trade, organization_id) values ('Example Builder', 'Painting works', $1)", [C.orgId])
+  const masonFile = await fileOf('mason', { mason: ' Plaster  Works ' })
+  const masonBook = await readWorkbook(masonFile)
+  const cardsOfA = async () => (await db.query("select coalesce(string_agg(name || '=' || coalesce(trade, '-'), ', ' order by id), '') as cards from suppliers where organization_id = $1", [A.orgId])).rows[0].cards
+  const cardsBefore = await cardsOfA()
+  const loadedC = await runImport(masonBook, { organizationId: String(C.orgId), lockedThrough: LOCK, label: 'invented', apply: true, createMissingProjects: true, allowPending: true })
+  record('the books of a company that already had two of their suppliers load, and every required check passes', loadedC.applied === true && loadedC.checks.filter((check) => check.required).every((check) => check.ok), [...loadedC.problems, ...loadedC.checks.filter((check) => !check.ok).map((check) => `${check.check}: ${check.workbook} / ${check.books}`)].join(' | '))
+  if (!loadedC.applied) return h.finish('the third company was not loaded')
+  const serviceOf = async (id) => (await db.query('select name, trade from suppliers where id = $1', [id])).rows[0].trade
+  const builderService = async () => (await db.query("select trade from suppliers where organization_id = $1 and name = 'Example Builder'", [C.orgId])).rows[0].trade
+  record("the import writes the source's service on the card that had none, and says so", (await serviceOf(mason)) === 'Plaster  Works' && loadedC.notes.some((note) => note.includes('1 supplier card(s) had no service') && note.includes('Example Mason: Plaster  Works')), text([await serviceOf(mason), loadedC.notes.filter((note) => /supplier card/.test(note))]))
+  record('a service the card already says is never changed: it is listed with what the source says', (await builderService()) === 'Painting works' && loadedC.notes.some((note) => note.includes('1 supplier card(s) keep their own service') && note.includes('Example Builder: "Painting works" (the source says "Building")')), text([await builderService(), loadedC.notes.filter((note) => /supplier card/.test(note))]))
+  // The same four payments as company A, sorted by the cards: the builder's concrete (1,000) and roof tiles (300)
+  // by his own service, painting works (09); his blocks keep the 05 the source chose; the mason's stone wall (120)
+  // by his service, plaster works (09), where its words alone say 04.
+  const tableOfC = async () => table((await C.admin.get('/api/books/reports/divisions')).json)
+  const BY_CARDS = [['Div 05 Metals', 1, '250.55', '250.55'], ['Div 09 Finishes', 3, '1420.00', '1420.00'], ['Total', 4, '1670.55', '1670.55']]
+  record('the table follows the cards: 05 250.55, 09 1,420.00 in 3 payments', text(await tableOfC()) === text(BY_CARDS), text(await tableOfC()))
+
+  // books that were loaded before this: the mason's card still says no service, and the wall goes by its words
+  await db.query('update suppliers set trade = null where id = $1', [mason])
+  record('while the card says no service the wall is sorted by its words: 04 120.00, 09 1,300.00', text(await tableOfC()) === text([['Div 04 Masonry', 1, '120.00', '120.00'], ['Div 05 Metals', 1, '250.55', '250.55'], ['Div 09 Finishes', 2, '1300.00', '1300.00'], ['Total', 4, '1670.55', '1670.55']]), text(await tableOfC()))
+  const unfilled = await h.fingerprint()
+  const dryCards = await runDivisionFacts(masonBook, { organizationId: String(C.orgId), apply: false })
+  record('--divisions without --apply names the card it would fill, and changes nothing', dryCards.applied === false && dryCards.changed === 1 && dryCards.services === 1 && dryCards.notes.some((note) => note.includes('Example Mason: Plaster  Works')) && h.changedTables(unfilled, await h.fingerprint()).length === 0, text(dryCards))
+  said.length = 0
+  const filled = await script(['--org', 'Example Studio C', '--export', masonFile, '--divisions', '--apply'], (row) => said.push(String(row)))
+  const touched = h.changedTables(unfilled, await h.fingerprint())
+  record('with --apply the card is filled, and no other table changes: no line of the books is touched', filled === 0 && said.join('\n').includes('Written: 1 change(s). No line of the books was read or written.') && text(touched) === text(['suppliers']) && (await serviceOf(mason)) === 'Plaster  Works', `${said.join(' | ')} ${text(touched)}`)
+  record('the wall is sorted by the mason\'s service again: the table is the one of the cards', text(await tableOfC()) === text(BY_CARDS), text(await tableOfC()))
+  const againCards = await runDivisionFacts(masonBook, { organizationId: String(C.orgId), apply: true })
+  record("run again, it has nothing left to write; the builder's own service is still listed, and kept", againCards.applied === true && againCards.changed === 0 && againCards.services === 0 && againCards.notes.some((note) => note.includes('keep their own service')) && (await builderService()) === 'Painting works', text(againCards))
+  record("the cards of another company are not read or written", (await cardsOfA()) === cardsBefore, text([cardsBefore, await cardsOfA()]))
+  // a supplier the app spells otherwise is found only when the names file says so
+  await db.query("update suppliers set name = 'Example Mason and Sons', trade = null where id = $1", [mason])
+  const unnamed = await runDivisionFacts(masonBook, { organizationId: String(C.orgId), apply: true })
+  const named = await runDivisionFacts(masonBook, { organizationId: String(C.orgId), apply: true, names: { 'Example Mason': 'Example Mason and Sons' } })
+  record('a supplier the app spells otherwise is filled only when the names file names it', unnamed.services === 0 && named.services === 1 && named.notes.some((note) => note.includes('Example Mason and Sons: Plaster  Works')) && (await serviceOf(mason)) === 'Plaster  Works', text([unnamed.services, named]))
 
   // ================= who may see it =================
   const other = await B.admin.get('/api/books/reports/divisions')
