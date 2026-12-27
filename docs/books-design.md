@@ -1398,3 +1398,74 @@ The last two rows are not safety rules. They could only be made equal by erasing
 - `run-books-live-import-test.cjs` (invented data, 49 checks): an invoice both have with payments that agree, and one with a payment the books do not have and its receipt; the refusals of 28.2; the lists the dry run and `--apply` print.
 - `run-books-live-copy-test.cjs`: the five new steps of 28.4. Without `--cancelled-by` it names the first owner of the company in the copy; the real import never picks a user by itself.
 
+## 29. FEAT-09: construction divisions (27 December)
+
+The admin's demo sorts the site costs paid from some project accounts by construction division (the MasterFormat numbers). Books now does the same, the same way.
+
+### 29.1 What the demo does, and Books with it
+
+- **21 divisions**, 01 General requirements to 33 External utilities (`divisions.ts`, the demo's list as it is).
+- **Only some project accounts are sorted by division.** The demo names them in its code; there is no rule that tells them from the others.
+- **Money out has a picker "Division (site costs)"**, between "Paid to" and the amount, with "None (not a site cost)" first. It fills itself when the account, the category or who is picked: another account or another payee replaces what is shown, another category only fills an empty picker, an answer of "none" never replaces a division, and an account that is not sorted empties it. A site cost from a sorted account is not saved without a division: "Pick the division this payment is for (for example Div 09 Finishes)."
+- **A payment nobody gave a division is given one when it is shown, and never stored**: the service on the supplier's card first, then the words of the line (its description, its type, who was paid, the service) against the demo's list of words in the demo's order, then 01. A payment to a main contractor, whose work spans the divisions, is left "Not assigned" instead of 01, unless a word of the line gives a division.
+- **Edit sets or corrects the division of a line**, a line of the imported closed books included. On such a line the form opens with the division the line is shown under, and whatever is saved is kept, "None" too (the line is then not worked out again). On a line typed afterwards "None" is the same as never chosen.
+- **Two tables.** "Site costs by division, all projects" on Projects: one row per division with one column per sorted account, the number of payments and the total, "Not assigned" last, a total row. "Cost by division · <account>" on Accounts, above a sorted account: the same without the account columns. A division opens on its payments (date, account, paid to · description, amount). Both are of the whole books, whatever dates the screen shows. A payment without a division is listed (as "Not assigned") only when it is a site cost by its type, or was typed under the contractor's name.
+
+### 29.2 Where it is kept
+
+`20261227000000_books_divisions.sql` adds three nullable columns and nothing else, so nothing is imported again:
+
+| Column | Holds |
+|---|---|
+| `books_entries.division` | null: never chosen (worked out when shown). `''`: "None", saved on a line of the closed books. `'09'`: the division chosen. |
+| `books_accounts.by_division` | true on a project's own account whose site costs are sorted by division. |
+| `books_settings.division_unassigned` | the names (separated by commas) of who is left "Not assigned". |
+
+**Which accounts are sorted and who is left unassigned are the company's data, not code.** In the demo both are written in the page's code, with the real ids and the real name. The repository holds no real data, and the tests run on invented companies, so Books keeps the two facts in the database and reads them there. The list of divisions, the services and the words are the rule itself and are in `divisions.ts`.
+
+A posted entry is never changed in place (the database refuses it), so a division is written only when a line is posted: when it is typed, or by Edit, which reverses the line and posts the corrected one.
+
+### 29.3 The API
+
+- `GET /api/books/divisions`: the 21 divisions with their labels.
+- `GET /api/books/divisions/guess`: what the form shows. With `entry_id`, the division a line is shown under (chosen or worked out). Otherwise the division worked out for the account, category and payee picked.
+- `GET /api/books/reports/divisions[?account_id=]`: the table, for every sorted account or for one. Live lines only: an edited or deleted payment is listed as the books stand now.
+- `POST /api/books/money-out` and `POST /api/books/entries/:id/correct` take `division`. It is kept only on a payment from a sorted account; a code that is not one of the 21 is refused.
+
+All three are for the admin, as the rest of Books.
+
+### 29.4 The import, and books that are already loaded
+
+The import reads three optional things and the demo loader (`books-demo-live.cjs`) writes them from the running page: the column "by division" of "Project accounts" (the page's own list of sorted accounts), the fact "division unassigned" of "Source facts" (found by asking the page's own rule about every word of those accounts' lines: the one it answers "no division" for, where any other word gets 01), and the column "division" of the "General ledger" (a division somebody chose in the demo).
+
+**Books that were loaded before this exist need the two facts once.** After the migration:
+
+```powershell
+cd "$main\server"
+node dist/scripts/import-books.js --org "<organization>" --demo-live "$files\demo-live" --divisions           # says what it would write
+node dist/scripts/import-books.js --org "<organization>" --demo-live "$files\demo-live" --divisions --apply   # writes it
+```
+
+It writes which accounts are sorted and who is left unassigned, and nothing else: no line of the books is read or written, and run again it has nothing to write. It stops, writing nothing, when the source names a sorted account the books do not have. Like the import, this is run by the owner, never by a script, a test or an assistant.
+
+### 29.5 Found on the way: Edit failed on every line that came with the import
+
+Setting a division on a line of the closed books goes through Edit, and Edit answered "Failed to correct the line" for every line whose import says how its books read it (which is every line the demo loader brings). The corrected line carried the type its books gave it in `import_source`, without `import_batch_id`, and the database keeps those two together (`books_entries_import_fields_together`). No test had edited such a line: the invented export of the older tests does not say how its books read their lines.
+
+- `20261226120000_books_corrected_line_type.sql` adds one nullable column, `books_entries.source_type`. The corrected version of an imported line keeps its type there; it is not a row of the import any more, so it has no `import_source`. `sourceTypeOf` (in `books.shared.ts`) is now the one place that reads the type of an imported line, loaded or corrected.
+- The same edit would then have charged an imported site cost its fee twice: once inside the corrected entry, at the project's rate of the day, and once more as the fee line of its own that the imported books keep. The corrected site cost is now charged none inside its own entry when it has such a fee line; that line is charged again on the new amount, at its own rate, as 26.3 says.
+
+This fix is a commit of its own, before the divisions.
+
+### 29.6 Where Books cannot follow, or may differ
+
+- **A line of a locked month has the division that is worked out, and cannot be given another.** The demo is the same (it only edits a line dated on or after the first open day), and in Books the database refuses any change in a locked period. To correct the division of such a line the month has to be opened again.
+- **The supplier's service is the one on the supplier's card in the app.** A supplier the app already had before the import keeps its own card, so where the app's card says another service than the demo's, such a payment can land in another division than in the demo. The import does not overwrite the app's cards.
+- **A new project account is not sorted by division until somebody says so.** There is no screen for it yet: the demo has none either (the accounts are in its code).
+
+### 29.7 Checks and tests
+
+- The figure check (`books-figure-check.cjs`) reads the two tables of the demo and compares every cell with `GET /api/books/reports/divisions`. `run-books-demo-check.cjs` also types its site cost with the division each form picked by itself, and compares the two.
+- `run-books-divisions-test.cjs` (invented data): the rule, the import's facts, `--divisions`, Money out, the two tables, Edit, a locked line, another company, an employee.
+- `run-books-divisions-ui-test.cjs` (invented data, a real browser): the two tables with their click-through, the picker and its filling, the message, Edit on a typed line and on a line of the closed books.
+- `run-books-source-test.cjs`: Edit on a line that came with the import keeps its type, and its fee is charged once.

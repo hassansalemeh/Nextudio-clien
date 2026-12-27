@@ -8,6 +8,7 @@ import { clientMoneyAccount } from './accounts.service'
 import * as accountsRepository from './accounts.repository'
 import { cents, fromCents, MONEY_TYPE_TO_PAYMENT_METHOD, roundCents } from './books.shared'
 import type { entriesPageQuery, feeFromSiteBody, feeMoveBody, moneyInBody, moneyOutBody, transferBody } from './books.schemas'
+import { divisionToStore } from './divisions.service'
 import * as entriesRepository from './entries.repository'
 import * as feesRepository from './fees.repository'
 import type { EntryFilters } from './entries.repository'
@@ -254,6 +255,7 @@ export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClie
       fee_percent: ownFee ? rate : null,
       fee_amount: ownFee ? feeAmount : null,
       external_ref: input.external_ref,
+      division: divisionToStore(input.division, place, source.source_part === 'history'),
       created_by: userId,
     },
     lines

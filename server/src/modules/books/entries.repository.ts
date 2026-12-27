@@ -76,6 +76,8 @@ function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
     source_type: sourceTypeOf(row),
     // the imported books' own id of the line: several entries with one id are one line there
     source_line: row.source_line,
+    // the construction division chosen for the line: null (never chosen), '' (set to none) or its two digits
+    division: row.division,
     // a correction replaced the line first entered: this is the corrected version
     edited: row.correction !== null && row.correction.undone_at === null,
     correction_id: row.correction !== null && row.correction.undone_at === null ? row.correction.id.toString() : null,

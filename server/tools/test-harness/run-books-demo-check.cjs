@@ -151,7 +151,10 @@ async function main() {
     if (!category) throw new Error('Books offers no site-cost category on Money out')
     const suppliers = (await admin.get('/api/books/suppliers')).json.suppliers.filter((supplier) => supplier.name === choice.supplier)
     if (suppliers.length !== 1) throw new Error(`Books has ${suppliers.length} suppliers named like the demo's first supplier`)
-    const saved = await admin.post('/api/books/money-out', { entry_date: date, money_account_id: place[0].id, category_id: category.id, amount, project_id: place[0].project_id, description, external_ref: null, supplier_id: suppliers[0].id, employee_id: null, counterparty_name: null })
+    // (the division: the one Books' form fills in when the account, the category and who are picked)
+    const guessed = await admin.get(`/api/books/divisions/guess?account_id=${place[0].id}&category_id=${category.id}&supplier_id=${suppliers[0].id}`)
+    if (guessed.status !== 200) throw new Error(`Books did not work out the division: ${guessed.status} ${JSON.stringify(guessed.json).slice(0, 300)}`)
+    const saved = await admin.post('/api/books/money-out', { entry_date: date, money_account_id: place[0].id, category_id: category.id, amount, project_id: place[0].project_id, description, external_ref: null, supplier_id: suppliers[0].id, employee_id: null, counterparty_name: null, division: guessed.json.division })
     if (saved.status !== 201) throw new Error(`Books did not save the site cost: ${saved.status} ${JSON.stringify(saved.json).slice(0, 300)}`)
     typed = { amount, date, demo_answer: answer.message, demo_lines: answer.added, demo_fee_percent: choice.percent, books_fee: Number(saved.json.fee_amount ?? 0), books_fee_percent: Number(saved.json.fee_percent ?? 0) }
     const sizesAfter = ledgerSizes()
@@ -163,6 +166,7 @@ async function main() {
     // what the two said when the line was saved
     after.figure('out', 'the fee charged when the site cost was saved', String(Math.round(amount * choice.percent) / 100), typed.books_fee)
     after.figure('out', 'the fee percent of the project account', String(choice.percent), typed.books_fee_percent)
+    after.text('out', 'the division both forms picked for the site cost', answer.division || 'none', saved.json.division || 'none', 'the two forms do not pick the same division')
     print('')
     print(`The demo answered: ${answer.message.replace(/\$[\d,.]+/g, '$…')} (${answer.added} line(s) added)`)
     differingAfter = report(`2. After the same site cost of ${amount} typed into both (first project account, first supplier, ${date})`, after)

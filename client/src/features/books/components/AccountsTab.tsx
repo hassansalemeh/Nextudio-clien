@@ -6,6 +6,7 @@ import styles from '../Books.module.css'
 import { dayName, dayShort, isNegative, listOf, minus, money, monthName } from '../format'
 import { dayAfter } from '../listTools'
 import type { BooksData, Locks } from '../types'
+import DivisionTable from './DivisionTable'
 import StatementSheet, { StatementSheetPdfButton } from './StatementSheet'
 
 type MoneyAccount = { account_id: string; code: string; name: string; note: string | null; project_id: string | null; clients_money_kept: string | null; has_sheet?: boolean; fees_inside: string | null; fee_percent: string | null; opening: string; in: string; out: string; closing: string }
@@ -164,6 +165,8 @@ function AccountsTab({ data }: { data: BooksData }) {
       <div className={styles.tabs}>
         {accounts.map((item) => <button key={item.account_id} type="button" aria-pressed={item === account} className={styles.tab + (item === account ? ' ' + styles.tabActive : '')} onClick={() => pick(item.account_id)}>{item.name}</button>)}
       </div>
+
+      {account && data.accounts.some((item) => item.id === account.account_id && item.by_division) && <DivisionTable key={account.account_id} title={`Cost by division · ${account.name}`} accountId={account.account_id} />}
 
       {account && (
         <div className="card">

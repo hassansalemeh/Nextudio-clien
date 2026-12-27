@@ -8,6 +8,7 @@ import styles from '../Books.module.css'
 import { isNegative, money } from '../format'
 import { PROJECT_TYPE_LABELS } from '../types'
 import type { BooksData, ProjectFees, ProjectSetting, ProjectsReport, ProjectType } from '../types'
+import DivisionTable from './DivisionTable'
 import NewProjectCard from './NewProjectCard'
 
 // an amount, or nothing when it is zero
@@ -92,6 +93,8 @@ function FeesTab({ data }: { data: BooksData }) {
     <>
       <h1>Projects</h1>
       <p className={styles.sub}>What Nextudio earned from each project in {year} (locked), what came in from new entries, and the client money left in each project account.</p>
+
+      <DivisionTable title="Site costs by division, all projects" />
 
       <NewProjectCard data={data} onCreated={() => { report.reload(); types.reload() }} />
 

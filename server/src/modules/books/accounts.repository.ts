@@ -41,6 +41,8 @@ function mapAccount(row: AccountRow, projectNames: Map<string, string>, sums?: {
     project_name: row.project_id === null ? null : projectNames.get(row.project_id.toString()) ?? null,
     external_number: row.external_number,
     note: row.note,
+    // a project's own account whose site costs are sorted by construction division
+    by_division: row.by_division === true,
     is_active: row.is_active,
     total_debit: fromCents(debit),
     total_credit: fromCents(credit),

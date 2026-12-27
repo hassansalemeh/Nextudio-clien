@@ -4,6 +4,7 @@ import { prisma } from '../../db'
 import { HttpError } from '../../shared'
 import { cents, dateInput, dateOnly, moneyText, roundCents, sourceTypeOf } from './books.shared'
 import type { correctionBody } from './books.schemas'
+import { divisionToStore } from './divisions.service'
 import { createMoneyInWithinTransaction, createMoneyOutWithinTransaction, loadEntry } from './entries.service'
 import * as entriesRepository from './entries.repository'
 import { isDateLocked, postEntry, reverseEntry } from './posting'
@@ -31,6 +32,8 @@ type Values = {
   invoice_id: string | null
   open_item_id: string | null
   partner_id: string | null
+  // money out: the construction division kept on the line (null: none was chosen)
+  division: string | null
 }
 
 const CORRECTABLE = ['entry_date', 'money_account_id', 'category_id', 'amount', 'project_id', 'description', 'client_id', 'supplier_id', 'employee_id', 'counterparty_name'] as const
@@ -66,6 +69,7 @@ function valuesOf(entry: Loaded): Values {
     open_item_id: id(entry.open_item_id),
     // a line that belongs to one partner stays with that partner
     partner_id: id(entry.partner_id),
+    division: entry.division,
   }
 }
 
@@ -200,6 +204,17 @@ export async function correctEntry(organizationId: string, entryId: string, inpu
     for (const field of CORRECTABLE) {
       const same = field === 'amount' ? cents(before.amount) === cents(after.amount) : before[field] === after[field]
       if (!same) changes[field] = { from: before[field], to: after[field] }
+    }
+    // the construction division chosen in the form of a money-out line: kept on the corrected line. On a line of
+    // the imported closed books "none" is kept too; on any other line "none" is the same as never chosen.
+    if (entry.kind === 'money_out' && input.division !== undefined) {
+      const place = await tx.books_accounts.findFirst({ where: { organization_id: BigInt(organizationId), id: BigInt(after.money_account_id) }, select: { by_division: true } })
+      // only an account that sorts its site costs by division keeps one (the same rule as a new line)
+      const chosen = divisionToStore(input.division, { by_division: place?.by_division ?? null }, entry.source_part === 'history')
+      if (chosen !== before.division) {
+        after.division = chosen
+        changes.division = { from: before.division, to: chosen }
+      }
     }
     // the fee charged on a site cost taken off on its own: the site cost stays, charged no fee
     if (input.remove_fee && Number(entry.fee_amount ?? 0) > 0) changes.fee_amount = { from: moneyText(entry.fee_amount!), to: '0.00' }

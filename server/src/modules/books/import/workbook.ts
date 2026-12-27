@@ -91,6 +91,8 @@ export type LedgerRow = {
   // the source's own name for the line a posting came from, and for a fee the line (a site cost) it was charged on
   line: string
   feeOf: string
+  // the construction division chosen for the line in the source: its two digits, 'none', or '' (never chosen)
+  division: string
 }
 
 export type ExportData = {
@@ -98,7 +100,8 @@ export type ExportData = {
   moneyAccounts: { id: string; name: string; code: string; balance: number; kept: number | null; note: string }[]
   // keptElsewhere: client money of the project that the source states is still in one of the company's accounts
   // (keptIn: that account's name; keptLabel: the short name the source gives the project in a sentence)
-  projectAccounts: { id: string; name: string; code: string; client: string; balance: number; feePercent: number | null; note: string; keptElsewhere: number | null; keptIn: string; keptLabel: string }[]
+  // byDivision: the source sorts the site costs of this account by construction division (null: it does not say)
+  projectAccounts: { id: string; name: string; code: string; client: string; balance: number; feePercent: number | null; note: string; keptElsewhere: number | null; keptIn: string; keptLabel: string; byDivision: boolean | null }[]
   // the statement sheet of an account in the source's own workbook, as it is there: rows of cells (a row of one
   // cell of text is a title, an empty row a gap). code: the account's code.
   accountSheets: { code: string; rows: (string | number | null)[][] }[]
@@ -120,6 +123,8 @@ export type ExportData = {
   employees: { code: string; name: string; paid: number; role: string; status: string; salary: number; start: string; phone: string; nssf: string }[]
   // how many customers the source says it took from the invoicing program it was kept in before; null: not said
   waveCustomers: number | null
+  // who the source leaves without a construction division (names separated by commas); null: not said
+  divisionUnassigned: string | null
   providers: { name: string; service: string; category: string; monthly: number }[]
   ledger: LedgerRow[]
   // how the demo itself read each line (in, out or a transfer), used to tell a transfer from money in or out
@@ -168,7 +173,7 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
 
   const data: ExportData = {
     moneyAccounts: rows('Money accounts', ['id', 'name', 'code', 'balance today'], ['client money kept', 'note']).map((row) => ({ id: row.text('id'), name: row.text('name'), code: row.text('code'), balance: row.cents('balance today'), kept: row.text('client money kept') === '' ? null : row.cents('client money kept'), note: row.text('note') })),
-    projectAccounts: rows('Project accounts', ['id', 'name', 'code', 'client', 'balance today', 'contracting fee %'], ['note', 'client money kept elsewhere', 'kept in', 'kept label']).map((row) => ({
+    projectAccounts: rows('Project accounts', ['id', 'name', 'code', 'client', 'balance today', 'contracting fee %'], ['note', 'client money kept elsewhere', 'kept in', 'kept label', 'by division']).map((row) => ({
       id: row.text('id'),
       name: row.text('name'),
       code: row.text('code'),
@@ -179,6 +184,7 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
       keptElsewhere: row.text('client money kept elsewhere') === '' ? null : row.cents('client money kept elsewhere'),
       keptIn: row.text('kept in'),
       keptLabel: row.text('kept label'),
+      byDivision: row.text('by division') === '' ? null : /^(y|true|1|x)/i.test(row.text('by division')),
     })),
     accountSheets: (['Money accounts', 'Project accounts'] as const).flatMap((name) =>
       (has(name) ? rows(name, ['code'], ['statement sheet']) : [])
@@ -211,13 +217,14 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
       nssf: row.text('nssf number'),
     })),
     waveCustomers: has('Source facts') ? (rows('Source facts', ['fact', 'value']).filter((row) => key(row.text('fact')) === 'wave customers').map((row) => (row.text('value') === '' ? null : Number(row.value('value'))))[0] ?? null) : null,
+    divisionUnassigned: has('Source facts') ? (rows('Source facts', ['fact', 'value']).filter((row) => key(row.text('fact')) === 'division unassigned').map((row) => row.text('value') || null)[0] ?? null) : null,
     providers: has('Service providers') ? rows('Service providers', ['name', 'service', 'category', 'monthly fee']).map((row) => ({ name: row.text('name'), service: row.text('service'), category: row.text('category'), monthly: row.cents('monthly fee') })) : [],
     // Optional columns, for a source that says how it read each line itself: "part" (history: a line of the year's
     // books; typed: a line typed after they were closed; calculated: a line it does not keep but works out from
     // another one), "counted" (how it counted the line in the year's money)
     // and "label" (the name it gives the line in its money in / money out by category); "line" (its own name for
     // the line) and "fee of" (for a fee charged on a site cost: the "line" of that site cost).
-    ledger: rows('General ledger', ['date', 'account code', 'account name', 'debit', 'credit', 'counter code', 'counter name', 'account id', 'project', 'who', 'type', 'description', 'opening entry'], ['part', 'counted', 'label', 'line', 'fee of']).map((row) => ({
+    ledger: rows('General ledger', ['date', 'account code', 'account name', 'debit', 'credit', 'counter code', 'counter name', 'account id', 'project', 'who', 'type', 'description', 'opening entry'], ['part', 'counted', 'label', 'line', 'fee of', 'division']).map((row) => ({
       row: row.number,
       date: row.text('date'),
       code: row.text('account code'),
@@ -237,6 +244,7 @@ export function parseExport(sheets: Sheets): { data: ExportData; problems: strin
       label: row.text('label'),
       line: row.text('line'),
       feeOf: row.text('fee of'),
+      division: key(row.text('division')),
     })),
     bookLines: has('2026 book lines') ? rows('2026 book lines', ['account id', 'date', 'kind', 'description', 'amount'], ['mirror']).map((row) => ({ accountId: row.text('account id'), date: row.text('date'), kind: row.text('kind'), cents: Math.abs(row.cents('amount')), description: row.text('description'), mirror: /^(y|true|1|x)/i.test(row.text('mirror')) })) : [],
     typedEntries: has('DB entries') ? rows('DB entries', ['amount', 'date', 'kind']).map((row) => ({ date: row.text('date'), cents: Math.abs(row.cents('amount')), kind: row.text('kind') })) : [],

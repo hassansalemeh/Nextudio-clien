@@ -37,6 +37,7 @@ import {
   postPayment,
   reverse,
 } from './entries.service'
+import { registerBooksDivisionRoutes } from './divisions.routes'
 import { registerBooksFeeRoutes } from './fees.routes'
 import { registerBooksPaperRoutes } from './papers.routes'
 import { registerBooksPartyRoutes } from './party.routes'
@@ -51,6 +52,7 @@ import { registerBooksVoucherRoutes } from './vouchers.routes'
 // Books: admin only, and only for a company that has it switched on (organizations.books_enabled).
 export function registerBooksRoutes(app: Express) {
   registerBooksFeeRoutes(app)
+  registerBooksDivisionRoutes(app)
   registerBooksPaperRoutes(app)
   registerBooksPeopleRoutes(app)
   registerBooksPartyRoutes(app)
