@@ -111,7 +111,8 @@ export const unassignedNames = (setting: string | null | undefined) =>
     .filter((name) => name !== '')
 
 const names = (text: string, unassigned: string[]) => unassigned.some((name) => text.toLowerCase().includes(name))
-const plainService = (service: string) => service.toLowerCase().replace(/\s+/g, ' ').trim()
+// a service as it is compared: small letters, one space between words
+export const plainService = (service: string) => service.toLowerCase().replace(/\s+/g, ' ').trim()
 
 // The division of a payment out of an account that sorts its site costs by division, when none was chosen.
 // '' : none (not a site cost, or paid to somebody whose work spans the divisions).

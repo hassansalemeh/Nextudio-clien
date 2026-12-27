@@ -5,7 +5,7 @@ import { isDivision } from '../divisions'
 import { postEntry } from '../posting'
 import { type CheckRow, computeChecks, customerChecks } from './checks'
 import { type ClientMap, settledClients } from './clientMap'
-import { applyDivisionFacts } from './divisions'
+import { applyDivisionFacts, fillSupplierServices } from './divisions'
 import { type ImportExtras, loadDemoReceipts, type LoadedReceipts, saveNextNumbers } from './extras'
 import { type CancelledPayment, invoiceChecks, type InvoiceNumberDecisions, loadedInvoiceNumbers, loadInvoices, type MergedInvoice } from './invoices'
 import { applyLedgerDecisions, type LedgerDecisions } from './ledgerDecisions'
@@ -553,6 +553,9 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
       await tx.suppliers.updateMany({ where: { organization_id: org, id }, data: { phone: shared?.phone || row.phone || null, notes: shared?.notes || row.note || null } })
     }
   }
+  // a supplier the app already had keeps its card; where the card says no service, the books' own is written on it
+  // (the construction divisions read it first)
+  result.notes.push(...(await fillSupplierServices(tx, organizationId, data.suppliers, options.names?.suppliers)).notes)
   for (const row of data.providers) {
     if (row.name === '') continue
     // a provider keeps the service of its supplier card; what it does every month is said apart
