@@ -1,6 +1,6 @@
 import type { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
-import { cents, dateInput, dateOnly, type Db, fromCents, idText, LIVE_ENTRY, moneyText } from './books.shared'
+import { cents, dateInput, dateOnly, type Db, fromCents, idText, LIVE_ENTRY, moneyText, sourceTypeOf } from './books.shared'
 
 const ENTRY_INCLUDE = {
   category: { select: { name: true } },
@@ -73,7 +73,7 @@ function mapEntry(row: EntryRow, names: Awaited<ReturnType<typeof namesFor>>) {
     source_label: row.source_label,
     source_part: row.source_part,
     // the type the imported books gave the line itself (the import writes it after the rows it read)
-    source_type: row.source_part === null ? null : (row.import_source?.match(/^[^:]*: (.+)$/s)?.[1] ?? null),
+    source_type: sourceTypeOf(row),
     // the imported books' own id of the line: several entries with one id are one line there
     source_line: row.source_line,
     // a correction replaced the line first entered: this is the corrected version

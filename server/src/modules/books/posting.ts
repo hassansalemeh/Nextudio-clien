@@ -37,6 +37,8 @@ export type EntryHeader = {
   external_ref?: string | null
   import_batch_id?: string | null
   import_source?: string | null
+  // the type the imported books gave the line, kept on its corrected version (see sourceTypeOf)
+  source_type?: string | null
   // how the imported books themselves read the line (see the migration): set by the import only
   source_label?: string | null
   source_counted?: string | null
@@ -121,6 +123,7 @@ export async function postEntry(
       import_source: header.import_source ?? null,
       source_label: header.source_label ?? null,
       source_counted: header.source_counted ?? null,
+      source_type: header.source_type ?? null,
       source_part: header.source_part ?? null,
       source_line: header.source_line ?? null,
       created_by: bigIdOrNull(header.created_by),

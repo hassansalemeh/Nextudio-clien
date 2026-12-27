@@ -1246,6 +1246,7 @@ model books_entries {
   import_batch_id   BigInt?
   import_source     String?
   source_label      String?
+  source_type       String?
   source_counted    String?
   source_part       String?
   source_line       String?

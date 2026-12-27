@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import type { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
 import { HttpError } from '../../shared'
-import { cents, dateInput, dateOnly, moneyText, roundCents } from './books.shared'
+import { cents, dateInput, dateOnly, moneyText, roundCents, sourceTypeOf } from './books.shared'
 import type { correctionBody } from './books.schemas'
 import { createMoneyInWithinTransaction, createMoneyOutWithinTransaction, loadEntry } from './entries.service'
 import * as entriesRepository from './entries.repository'
@@ -85,13 +85,16 @@ async function replace(tx: Prisma.TransactionClient, organizationId: string, ent
   // the corrected version of an imported line is still that line of the imported books; it reads as they named it
   // for as long as its type is the same
   const sameType = values.category_id === (entry.category_id?.toString() ?? null)
-  const source = entry.source_part === null ? {} : { source_part: entry.source_part, source_line: entry.source_line, source_counted: entry.source_counted, ...(sameType ? { source_label: entry.source_label, import_source: entry.import_source } : {}) }
+  const source = entry.source_part === null ? {} : { source_part: entry.source_part, source_line: entry.source_line, source_counted: entry.source_counted, ...(sameType ? { source_label: entry.source_label, source_type: sourceTypeOf(entry) } : {}) }
+  // a site cost of the imported books whose fee is a line of its own: that line is charged again below, on the
+  // corrected amount, so the corrected site cost is charged none inside its own entry (it would be charged twice)
+  const feeApart = feeEntries.length > 0 && sameType
   const newId =
     entry.kind === 'money_in'
       ? await createMoneyInWithinTransaction(tx, organizationId, values, userId, { reusePaymentId: entry.payment_id?.toString() ?? null, source })
-      : await createMoneyOutWithinTransaction(tx, organizationId, values, userId, { ...(noFee ? { feePercent: 0 } : keepRate && sameProject && entry.category?.to_project_account ? { feePercent: Number(entry.fee_percent ?? 0) } : {}), source })
+      : await createMoneyOutWithinTransaction(tx, organizationId, values, userId, { feeApart, ...(noFee ? { feePercent: 0 } : keepRate && sameProject && entry.category?.to_project_account ? { feePercent: Number(entry.fee_percent ?? 0) } : {}), source })
   // a site cost that is still a site cost is charged its fee again, on the corrected amount
-  if (feeEntries.length > 0 && sameType) await chargeFeesAgain(tx, organizationId, entry, feeEntries, values, newId, userId)
+  if (feeApart) await chargeFeesAgain(tx, organizationId, entry, feeEntries, values, newId, userId)
   if (matched.length > 0 && cents(values.amount) === cents(entry.amount)) {
     const moneyLine = await tx.books_entry_lines.findFirst({ where: { entry_id: BigInt(newId), account_id: BigInt(values.money_account_id) }, select: { id: true } })
     if (moneyLine) await tx.books_statement_lines.updateMany({ where: { id: { in: matched.map((line) => line.id) } }, data: { status: 'matched', matched_line_id: moneyLine.id } })
@@ -170,7 +173,7 @@ async function chargeFeesAgain(tx: Prisma.TransactionClient, organizationId: str
         source_line: fee.source_line,
         source_label: fee.source_label,
         source_counted: fee.source_counted,
-        import_source: fee.import_source,
+        source_type: sourceTypeOf(fee),
         created_by: userId,
       },
       fee.lines.map((line) => (Number(line.debit) > 0 ? { account_id: line.account_id.toString(), debit: amount, project_id: values.project_id } : { account_id: line.account_id.toString(), credit: amount, project_id: values.project_id }))
