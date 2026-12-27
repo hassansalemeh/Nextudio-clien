@@ -140,6 +140,22 @@ async function main() {
   const trial = (await a.get('/api/books/reports/trial-balance')).json
   record('an account whose debits and credits cancel out is not in the trial balance', trial.balanced === true && trial.accounts.every((account) => account.debit !== '0.00' || account.credit !== '0.00') && !trial.accounts.some((account) => account.code === ACCOUNTS.OFFICE.code), JSON.stringify(trial.accounts.map((account) => account.code)))
 
+  // ---- Edit on a line that came with the import ----
+  // the site cost typed after the lock, 300 with the 30 the source charged on it: it becomes 310, the fee 31
+  const typedCost = costs.entries[0]
+  const edited = await a.post(`/api/books/entries/${typedCost.id}/correct`, { amount: 310 })
+  record('a line that came with the import can be edited: 300 becomes 310', edited.status === 200 && edited.json.amount === '310.00' && edited.json.id !== typedCost.id, JSON.stringify([edited.status, edited.json.error ?? edited.json.amount]))
+  record('the corrected line is still that line of the imported books: typed after the lock, of the type they gave it', edited.json.source_part === 'typed' && edited.json.source_type === typedCost.source_type && typedCost.source_type === 'Site cost' && edited.json.source_line === typedCost.source_line, JSON.stringify([edited.json.source_part, edited.json.source_type, typedCost.source_type]))
+  const costsAfter = (await a.get('/api/books/entries/page?kind=money_out&from=2024-07-01&to=2024-07-31&live_only=1')).json
+  record('the fee the source charged on it follows the new amount: 31', costsAfter.entries.length === 1 && costsAfter.entries[0].fee_charged === '31.00', JSON.stringify(costsAfter.entries.map((entry) => entry.fee_charged)))
+  // charged once: the fee line of its own, on the corrected amount, and none inside the corrected site cost
+  const feeIncome = (await db.query("select coalesce(sum(l.credit - l.debit), 0)::text as total from books_entry_lines l join books_entries e on e.id = l.entry_id join books_accounts a on a.id = l.account_id where e.organization_id = $1 and a.code = $2 and e.entry_date between '2024-07-01' and '2024-07-31'", [A.orgId, CODES.contracting])).rows[0].total
+  record('the fee is charged once: July has 31 of contracting fee, and the corrected site cost holds none of its own', Number(feeIncome) === 31 && edited.json.fee_amount === null, JSON.stringify([feeIncome, edited.json.fee_amount]))
+  const julyAfter = (await a.get('/api/books/locks')).json.open_months.find((row) => row.month === '2024-07')
+  record('July still has its 2 lines', julyAfter.lines === 2, JSON.stringify(julyAfter))
+  const editedAgain = await a.post(`/api/books/entries/${edited.json.id}/correct`, { description: 'Roof tiles, second lot' })
+  record('and it can be edited again, still of that type', editedAgain.status === 200 && editedAgain.json.source_type === 'Site cost' && editedAgain.json.description === 'Roof tiles, second lot' && editedAgain.json.amount === '310.00', JSON.stringify([editedAgain.status, editedAgain.json.error ?? editedAgain.json.source_type]))
+
   await h.checkEveryEntryBalances('every entry of the load balances')
   fs.rmSync(tmp, { recursive: true, force: true })
   await h.finish('books that say how they read their own lines show their own figures: money in and out as they counted it, stated client money, month corrections, lines counted once, and the history apart from new entries.')

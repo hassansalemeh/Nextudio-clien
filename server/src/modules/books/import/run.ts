@@ -1,9 +1,11 @@
 import type { Prisma } from '../../../generated/prisma/client'
 import { prisma } from '../../../db'
 import { dateInput, dateOnly, fromCents } from '../books.shared'
+import { isDivision } from '../divisions'
 import { postEntry } from '../posting'
 import { type CheckRow, computeChecks, customerChecks } from './checks'
 import { type ClientMap, settledClients } from './clientMap'
+import { applyDivisionFacts } from './divisions'
 import { type ImportExtras, loadDemoReceipts, type LoadedReceipts, saveNextNumbers } from './extras'
 import { type CancelledPayment, invoiceChecks, type InvoiceNumberDecisions, loadedInvoiceNumbers, loadInvoices, type MergedInvoice } from './invoices'
 import { applyLedgerDecisions, type LedgerDecisions } from './ledgerDecisions'
@@ -461,6 +463,12 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
     })
   }
 
+  // the accounts whose site costs the source sorts by construction division, and who it leaves without one
+  const divisions = await applyDivisionFacts(tx, organizationId, data)
+  const divisionCodes = new Set(data.projectAccounts.filter((account) => account.byDivision === true).map((account) => account.code))
+  result.notes.push(...divisions.notes)
+  problems.push(...divisions.problems)
+
   // the statement sheet of an account, as the source's workbook has it (a sheet Books already keeps stays)
   for (const sheet of data.accountSheets) {
     const accountId = accountIds.get(sheet.code)
@@ -735,6 +743,7 @@ async function load(tx: Prisma.TransactionClient, plan: Plan, data: ExportData, 
         source_counted: entry.sourceCounted,
         source_part: entry.sourcePart,
         source_line: entry.lineId ? entry.lineId.slice(0, 200) : null,
+        division: entry.division !== null && (entry.division === '' ? entry.sourcePart === 'history' : isDivision(entry.division)) && divisionCodes.has(entry.lines[1].code) ? entry.division : null,
         created_by: null,
       },
       entry.lines.map((line) => ({ account_id: accountIds.get(line.code)!, debit: line.debit / 100, credit: line.credit / 100, project_id: line.project ? (projectIds.get(line.project) ?? null) : null })),

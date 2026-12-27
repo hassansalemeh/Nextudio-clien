@@ -8,6 +8,7 @@ import { clientMoneyAccount } from './accounts.service'
 import * as accountsRepository from './accounts.repository'
 import { cents, fromCents, MONEY_TYPE_TO_PAYMENT_METHOD, roundCents } from './books.shared'
 import type { entriesPageQuery, feeFromSiteBody, feeMoveBody, moneyInBody, moneyOutBody, transferBody } from './books.schemas'
+import { divisionToStore } from './divisions.service'
 import * as entriesRepository from './entries.repository'
 import * as feesRepository from './fees.repository'
 import type { EntryFilters } from './entries.repository'
@@ -21,7 +22,7 @@ import type { PostingLine } from './posting'
 type MoneyIn = Omit<z.infer<typeof moneyInBody>, 'partner_id'> & { partner_id?: string | null }
 type MoneyOut = Omit<z.infer<typeof moneyOutBody>, 'partner_id'> & { partner_id?: string | null }
 // How the imported books read a line: the corrected version of an imported line keeps it (see corrections.service)
-export type SourceFacts = { source_part?: string | null; source_line?: string | null; source_label?: string | null; source_counted?: string | null; import_source?: string | null }
+export type SourceFacts = { source_part?: string | null; source_line?: string | null; source_label?: string | null; source_counted?: string | null; source_type?: string | null }
 type FeeMove = z.infer<typeof feeMoveBody>
 type Transfer = z.infer<typeof transferBody>
 type FeeFromSite = z.infer<typeof feeFromSiteBody>
@@ -206,7 +207,9 @@ export async function createMoneyIn(organizationId: string, input: MoneyIn, user
 // stays in the project's account until "Move earned fees" moves it.
 // feePercent: a fee taken off on its own (0), or a correction undone, which keeps the rate the line had. Without it
 // the site cost is charged at the rate its project has today.
-export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyOut, userId: string, { feePercent, source = {} }: { feePercent?: number; source?: SourceFacts } = {}) {
+// feeApart: the fee of this site cost is kept as lines of its own (a site cost of the imported books, corrected):
+// none is charged inside the entry, and the entry says nothing about a fee.
+export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClient, organizationId: string, input: MoneyOut, userId: string, { feePercent, feeApart = false, source = {} }: { feePercent?: number; feeApart?: boolean; source?: SourceFacts } = {}) {
   await assertDateNotInFuture(tx, input.entry_date)
   const place = await moneyAccount(tx, organizationId, input.money_account_id)
   const cat = await category(tx, organizationId, input.category_id, 'out')
@@ -221,7 +224,8 @@ export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClie
     { account_id: otherSide, debit: amountValue, project_id: input.project_id },
     { account_id: place.id.toString(), credit: amountValue },
   ]
-  const rate = cat.to_project_account ? (feePercent ?? Number(project!.nextudio_share_percent)) : 0
+  const ownFee = cat.to_project_account && !feeApart
+  const rate = ownFee ? (feePercent ?? Number(project!.nextudio_share_percent)) : 0
   const feeAmount = rate > 0 ? roundCents((amountValue * rate) / 100) : 0
   if (feeAmount > 0) {
     const feeCategory = await feesRepository.selectFeeCategory(organizationId, input.project_id!, tx)
@@ -248,9 +252,10 @@ export async function createMoneyOutWithinTransaction(tx: Prisma.TransactionClie
       employee_id: input.employee_id,
       counterparty_name: input.counterparty_name ?? partner?.name ?? null,
       partner_id: partner ? partner.id.toString() : null,
-      fee_percent: cat.to_project_account ? rate : null,
-      fee_amount: cat.to_project_account ? feeAmount : null,
+      fee_percent: ownFee ? rate : null,
+      fee_amount: ownFee ? feeAmount : null,
       external_ref: input.external_ref,
+      division: divisionToStore(input.division, place, source.source_part === 'history'),
       created_by: userId,
     },
     lines

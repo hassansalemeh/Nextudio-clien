@@ -1,6 +1,6 @@
 import { Prisma } from '../../generated/prisma/client'
 import { prisma } from '../../db'
-import { cents, dateInput, dateOnly, type Db, moneyText } from './books.shared'
+import { cents, dateInput, dateOnly, type Db, moneyText, sourceTypeOf } from './books.shared'
 
 // Every Books report is a sum over books_entry_lines. A reversal sits on the same date as the entry it cancels, so
 // adding up every line gives the right figure for any period; the reports that split money in from money out
@@ -261,7 +261,7 @@ export async function selectAccountLines(organizationId: string, accountId: stri
     include: {
       entry: {
         select: {
-          id: true, entry_date: true, kind: true, description: true, external_ref: true, counterparty_name: true, reversal_of_id: true, reversed_at: true, source_label: true, source_part: true, import_source: true, fee_amount: true,
+          id: true, entry_date: true, kind: true, description: true, external_ref: true, counterparty_name: true, reversal_of_id: true, reversed_at: true, source_label: true, source_part: true, import_source: true, source_type: true, fee_amount: true,
           project_id: true, client_id: true, supplier_id: true, employee_id: true,
           category: { select: { name: true } }, voucher: { select: { voucher_number: true } }, children: { select: { fee_amount: true, reversed_at: true, reversal_of_id: true } },
         },
@@ -301,7 +301,7 @@ export async function selectAccountLines(organizationId: string, accountId: stri
     // the name the imported books gave the line (empty for a line made here)
     source_label: row.entry.source_label,
     // the type an imported line had in the books it came from (its label above is the name the dashboard counts it under)
-    source_type: row.entry.source_part !== null ? (row.entry.import_source?.match(/^[^:]*: (.+)$/s)?.[1] ?? null) : null,
+    source_type: sourceTypeOf(row.entry),
     project_id: row.entry.project_id === null ? null : row.entry.project_id.toString(),
     party: nameOf(names.clients, row.entry.client_id) ?? nameOf(names.suppliers, row.entry.supplier_id) ?? nameOf(names.employees, row.entry.employee_id) ?? row.entry.counterparty_name,
     // how the line is named: its category, or the name the imported books gave it

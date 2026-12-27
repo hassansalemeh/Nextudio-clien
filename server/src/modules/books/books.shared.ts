@@ -30,6 +30,12 @@ export const balanceCents = (kind: string, debitCents: number, creditCents: numb
 // already in the books" looks only at live entries.
 export const LIVE_ENTRY = { reversal_of_id: null, reversed_at: null } as const
 
+// The type the imported books gave a line (null for a line made in Books). A line as it was loaded has it at the end
+// of import_source, where the import writes it after the rows it read. The corrected version of such a line keeps it
+// in source_type: it is not a row of the import any more, so it has no import_source.
+export const sourceTypeOf = (entry: { source_part: string | null; source_type: string | null; import_source: string | null }) =>
+  entry.source_part === null ? null : (entry.source_type ?? entry.import_source?.match(/^[^:]*: (.+)$/s)?.[1] ?? null)
+
 export const MONEY_TYPE_TO_PAYMENT_METHOD: Record<string, string> = {
   cash: 'cash',
   bank: 'bank_transfer',

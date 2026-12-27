@@ -1157,6 +1157,7 @@ model books_accounts {
   kept_elsewhere  Decimal?              @db.Decimal(14, 2)
   kept_in_account_id BigInt?
   kept_label      String?
+  by_division     Boolean?
   is_active       Boolean               @default(true)
   created_at      DateTime              @default(now()) @db.Timestamptz(6)
   categories      books_categories[]
@@ -1245,10 +1246,12 @@ model books_entries {
   reverse_reason    String?
   import_batch_id   BigInt?
   import_source     String?
+  source_type       String?
   source_label      String?
   source_counted    String?
   source_part       String?
   source_line       String?
+  division          String?
   created_by        BigInt?
   created_at        DateTime            @default(now()) @db.Timestamptz(6)
   category          books_categories?   @relation(fields: [category_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
@@ -1406,6 +1409,7 @@ model books_settings {
   default_signer_id           BigInt?
   saved_signature             Bytes?
   wave_customers              Int?
+  division_unassigned         String?
   updated_at                  DateTime @default(now()) @db.Timestamptz(6)
 }
 

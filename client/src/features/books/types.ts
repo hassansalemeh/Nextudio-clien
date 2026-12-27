@@ -10,6 +10,8 @@ export type Account = {
   external_number: string | null
   // a few words the admin keeps with the account
   note: string | null
+  // a project's own account whose site costs are sorted by construction division
+  by_division: boolean
   is_active: boolean
   total_debit: string
   total_credit: string
@@ -71,6 +73,8 @@ export type Entry = {
   source_part?: string | null
   source_type?: string | null
   source_line?: string | null
+  // the construction division chosen for the line: null (never chosen), '' (set to none) or its two digits
+  division?: string | null
   reversal_of_id: string | null
   reversed_at: string | null
   reverse_reason: string | null
@@ -330,4 +334,16 @@ export type Dashboard = {
   // clients_money_stated: the accounts themselves state the clients' money kept in them (imported books do); what
   // the lines add up to is then in clients_money_from_lines, and the difference shows in `other`
   bridge: { clients_money_parts?: { project_id: string; label: string; amount: string; account_name: string }[]; opening_accounts: { account_id: string; code: string; name: string; amount: string }[]; clients_money_stated: boolean; clients_money_from_lines: string; own_opening: string; money_in: string; money_out: string; corrections: string; put_back: string; other: string; own_now: string; clients_money: string; now: string; clients: { project_id: string | null; project_name: string | null; amount: string }[] } | null
+}
+
+// ---- construction divisions ----
+export type Division = { code: string; name: string; label: string }
+export type DivisionReport = {
+  // the first day of the books
+  since: string | null
+  // the project accounts that sort their site costs by division, in their order
+  accounts: { id: string; name: string; code: string }[]
+  // one row per division that has a payment ('' : not assigned), with what each account paid
+  rows: { division: string; label: string; amounts: Record<string, string>; payments: number; total: string; lines: { entry_id: string; date: string; account_id: string; account: string; who: string; description: string; amount: string }[] }[]
+  totals: { amounts: Record<string, string>; payments: number; total: string }
 }

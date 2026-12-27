@@ -5,7 +5,7 @@ import { prisma } from '../../db'
 import { HttpError, postgresErrorCode } from '../../shared'
 import { escapeHtml } from '../documents/documents.layout'
 import { renderHtmlPdf } from '../documents/documents.pdf'
-import { cents, dateInput, dateOnly, type Db, fromCents, LIVE_ENTRY, moneyText, roundCents } from './books.shared'
+import { cents, dateInput, dateOnly, type Db, fromCents, LIVE_ENTRY, moneyText, roundCents, sourceTypeOf } from './books.shared'
 import type { CompanyDetails } from './fees.repository'
 import { loadCompanyDetails } from './fees.service'
 import type { employeeCardBody, partyStatementQuery, supplierCardBody, supplierCardEditBody } from './party.schemas'
@@ -287,7 +287,7 @@ export async function partyStatement(organizationId: string, query: Pick<z.infer
   const provider = query.kind === 'supplier' && query.as === 'provider'
   const entries = await prisma.books_entries.findMany({
     where: { organization_id: org, [query.kind === 'supplier' ? 'supplier_id' : 'employee_id']: id, kind: { in: ['money_in', 'money_out'] }, is_mirror: false, ...LIVE_ENTRY },
-    select: { id: true, entry_date: true, kind: true, amount: true, description: true, project_id: true, source_label: true, source_part: true, import_source: true, category: { select: { name: true } } },
+    select: { id: true, entry_date: true, kind: true, amount: true, description: true, project_id: true, source_label: true, source_part: true, import_source: true, source_type: true, category: { select: { name: true } } },
     orderBy: [{ entry_date: 'asc' }, { id: 'asc' }],
   })
   const projects = await reportsRepository.selectProjects(organizationId, [...new Set(entries.map((entry) => entry.project_id).filter((value): value is bigint => value !== null).map(String))])
@@ -305,7 +305,7 @@ export async function partyStatement(organizationId: string, query: Pick<z.infer
       description: entry.description,
       // the type the imported books gave the line (written by the import after the rows it read), else how they
       // named it, else the category of a line made in Books: what the money lists show as its type
-      type: (entry.source_part === null ? null : (entry.import_source?.match(/^[^:]*: (.+)$/s)?.[1] ?? null)) ?? entry.source_label ?? entry.category?.name ?? '',
+      type: sourceTypeOf(entry) ?? entry.source_label ?? entry.category?.name ?? '',
       project: entry.project_id === null ? '' : (projectName.get(entry.project_id.toString()) ?? ''),
       paid_from: paidFrom.get(entry.id.toString()) ?? '',
       amount: paid < 0 ? `-${cash(-paid)}` : cash(paid),

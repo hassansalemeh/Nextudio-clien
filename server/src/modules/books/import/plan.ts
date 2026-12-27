@@ -65,6 +65,8 @@ export type EntrySpec = {
   // the source's own name for the line, and for a fee charged on a site cost the name of that site cost's line
   lineId: string | null
   feeOf: string | null
+  // the construction division the source keeps on the line: its two digits, '' for "none", null when never chosen
+  division: string | null
   lines: { code: string; debit: number; credit: number; project: string | null }[]
 }
 // on a company account: in, out or none. On a project's own account: the other five.
@@ -82,6 +84,8 @@ export type Plan = {
   notes: string[]
 }
 
+// "09" -> '09', "none" -> '' (set to none), anything else -> null (never chosen)
+const divisionSaid = (said: string) => (/^\d{2}$/.test(said) ? said : said === 'none' ? '' : null)
 const moneyType = (name: string): AccountSpec['money_type'] => (/bank/i.test(name) ? 'bank' : /card/i.test(name) ? 'card' : /wallet|whish|omt|mobile/i.test(name) ? 'wallet' : 'cash')
 const expenseGroup = (name: string) => (/salar|nssf|staff|payroll/i.test(name) ? 'staff' : /sub-?consultant/i.test(name) ? 'sub_consultants' : 'office')
 
@@ -316,6 +320,7 @@ export function buildPlan(data: ExportData): Plan {
       sourcePart: part === 'history' || part === 'typed' || part === 'calculated' ? part : null,
       lineId: debit.line || credit.line || null,
       feeOf: feeCents !== null ? debit.feeOf || credit.feeOf || null : null,
+      division: kind === 'money_out' ? divisionSaid(debit.division || credit.division) : null,
       source: `General ledger rows ${debit.row} and ${credit.row}${debit.type ? `: ${debit.type}` : ''}`.slice(0, 300),
       date: debit.date,
       kind,

@@ -77,6 +77,31 @@ const plain = (name) => String(name ?? '').trim().replace(/\s+/g, ' ').toLowerCa
 async function check(context) {
   const { api, demo, screens, result, range, year, today } = context
   const candidates = {}
+  // The site costs by construction division: one row per division, what each account paid, how many payments and
+  // the total. `account`: the one account the table is of (Accounts), or null for all of them (Projects).
+  const isDivisionTable = (table) => /^division$/i.test(table.head[0] ?? '')
+  const divisionTable = async (screen, table, account) => {
+    const report = await api(`/api/books/reports/divisions${account ? `?account_id=${account.id}` : ''}`)
+    const [paymentsAt, totalAt] = [column(table, /^payments$/i), column(table, /^total paid$/i)]
+    const seen = new Set()
+    for (const row of table.rows.filter((line) => !line.span)) {
+      const label = rowName(row)
+      const mine = row.total ? report.totals : (report.rows.find((candidate) => candidate.label === label) ?? null)
+      if (!row.total) seen.add(label)
+      table.head.forEach((heading, at) => {
+        if (at === 0) return
+        const where = `${table.section || 'by division'}: ${label}, ${heading}`
+        if (at === paymentsAt) result.cell(screen, where, row.cells[at], mine?.payments)
+        else if (at === totalAt) result.cell(screen, where, row.cells[at], mine?.total)
+        else {
+          const paidFrom = report.accounts.find((candidate) => candidate.name === heading)
+          result.cell(screen, where, row.cells[at], mine && paidFrom ? (mine.amounts[paidFrom.id] ?? null) : null, paidFrom ? (mine ? '' : 'Books has no row for this division') : 'Books does not sort the site costs of this account by division')
+        }
+      })
+    }
+    for (const row of report.rows.filter((candidate) => !seen.has(candidate.label))) result.add(screen, `${table.section || 'by division'}: ${row.label}, a division only Books lists`, 'nothing', row.total, false, 'the demo has no row for this division')
+    for (const paidFrom of account ? [] : report.accounts.filter((candidate) => !table.head.includes(candidate.name))) result.add(screen, `${table.section || 'by division'}: ${paidFrom.name}, an account only Books lists`, 'nothing', report.totals.amounts[paidFrom.id] ?? '0.00', false, 'the demo does not sort the site costs of this account by division')
+  }
   const accounts = await api('/api/books/accounts')
   const moneyAccounts = accounts.filter((account) => account.kind === 'money')
   const accountNamed = (name) => {
@@ -253,6 +278,10 @@ async function check(context) {
     const screen = 'proj'
     const report = await api(`/api/books/reports/projects?${yearRange}`)
     for (const table of tablesOf(screens[screen])) {
+      if (isDivisionTable(table)) {
+        await divisionTable(screen, table, null)
+        continue
+      }
       if (column(table, /fee %/i) >= 0) {
         for (const row of table.rows) {
           const fees = await feesOfProject(accountNamed(rowName(row))?.project_id)
@@ -404,6 +433,12 @@ async function check(context) {
     let selected = null
     for (const table of tablesOf(screens[screen])) {
       const columns = { in: column(table, /^in$/i), out: column(table, /^out$/i), balance: column(table, /^balance$/i) }
+      if (isDivisionTable(table)) {
+        // the site costs of the selected account by division: the account is named at the end of the heading
+        const named = /·\s*(.+)$/.exec(table.section)
+        await divisionTable(screen, table, named ? accountNamed(named[1].trim()) : null)
+        continue
+      }
       if (column(table, /^opening/i) >= 0) {
         // every account, from the start of the open books to today
         const [openingAt, closingAt] = [column(table, /^opening/i), column(table, /^closing/i)]

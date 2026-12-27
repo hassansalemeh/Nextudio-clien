@@ -1,17 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import Spinner from '../../../shared/components/Spinner'
 import { useConfirm } from '../../../shared/components/ConfirmDialog'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { localDateString } from '../../../shared/lib/timeUtils'
-import { booksGet, booksPost } from '../api'
+import { booksGet, booksPost, query } from '../api'
 import styles from '../Books.module.css'
 import { confirmNotDuplicate } from '../duplicates'
 import type { ListRow } from '../entryRows'
 import { dayName, money } from '../format'
 import { dayAfter } from '../listTools'
 import { moneyAccounts, hasOfficeProject, pickerProjects, safeOf, siteCost } from '../moneyAccounts'
-import type { BooksData, Category, EmployeeRow, Entry, Locks, PartnerRow, Partners, ProjectFees, SupplierRow, ToCollect } from '../types'
+import type { BooksData, Category, Division, EmployeeRow, Entry, Locks, PartnerRow, Partners, ProjectFees, SupplierRow, ToCollect } from '../types'
 
 type Props = {
   direction: 'in' | 'out'
@@ -67,6 +67,11 @@ function EntryForm({ direction, data, editing, onCancelEdit, notice, onSaved }: 
   // money in: the name typed; money out: the supplier, employee, partner or other name picked
   const [who, setWho] = useState(old ? oldWho : askedEmployee ? `employee:${askedEmployee}` : askedSupplier ? `supplier:${askedSupplier}` : '')
   const [description, setDescription] = useState(editing ? editing.text : (asked('description') ?? ''))
+  // money out: the construction division of a site cost ('' : none). A line that is edited opens with the one it
+  // keeps; a line of the imported closed books with the one it is shown under (see the effect below).
+  const [division, setDivision] = useState(old?.division ?? '')
+  const [divisions, setDivisions] = useState<Division[]>([])
+  const guessTurn = useRef(0)
   const [payFor, setPayFor] = useState('')
   const [collect, setCollect] = useState<ToCollect | null>(null)
   // the customer as each invoice names them (the name written on the invoice, which may differ from the client's card)
@@ -91,8 +96,17 @@ function EntryForm({ direction, data, editing, onCancelEdit, notice, onSaved }: 
     } else {
       booksGet<{ suppliers: SupplierRow[] }>('/suppliers').then((r) => setSuppliers(r.suppliers.filter((s) => s.is_active).sort((a, b) => a.name.localeCompare(b.name)))).catch(() => undefined)
       booksGet<{ employees: EmployeeRow[] }>(`/employees?month=${localDateString().slice(0, 7)}`).then((r) => setEmployees(r.employees.filter((e) => e.is_active).sort((a, b) => a.full_name.localeCompare(b.full_name)))).catch(() => undefined)
+      booksGet<{ divisions: Division[] }>('/divisions').then((r) => setDivisions(r.divisions)).catch(() => undefined)
     }
   }, [direction])
+
+  // a line of the imported closed books opens with the division it is listed under, chosen or worked out
+  const historyId = direction === 'out' && imported && old ? old.id : ''
+  useEffect(() => {
+    if (!historyId) return
+    const turn = ++guessTurn.current
+    booksGet<{ division: string }>(`/divisions/guess?entry_id=${historyId}`).then((r) => turn === guessTurn.current && setDivision(r.division)).catch(() => undefined)
+  }, [historyId])
 
   const places = moneyAccounts(data.accounts)
   const projects = pickerProjects(data.projects)
@@ -161,9 +175,28 @@ function EntryForm({ direction, data, editing, onCancelEdit, notice, onSaved }: 
     pickInvoice(`invoice:${askedInvoice}`)
   }
 
+  // The division fills itself when the account, the category or who is picked: the one worked out from the
+  // supplier's service and the words of the line. Picking another account or who puts it in place of the one
+  // shown; picking another category only fills an empty one. An account that does not sort its site costs by
+  // division has none.
+  function fillDivision(next: { account?: string; category?: string; who?: string }, picked: 'account' | 'category' | 'who') {
+    if (direction !== 'out') return
+    const from = next.account !== undefined ? (places.find((a) => a.id === next.account) ?? null) : place
+    const turn = ++guessTurn.current
+    if (!from?.by_division) return setDivision('')
+    const [kind, id] = whoParts(next.who ?? who)
+    const name = kind === 'name' ? id : kind === 'partner' ? (partners.find((p) => p.id === id)?.name ?? '') : ''
+    booksGet<{ division: string }>(`/divisions/guess${query({ account_id: from.id, category_id: next.category ?? category?.id, supplier_id: kind === 'supplier' ? id : '', employee_id: kind === 'employee' ? id : '', who: name, description: description.trim() })}`)
+      .then((r) => {
+        if (turn === guessTurn.current && r.division) setDivision((current) => (picked === 'category' && current ? current : r.division))
+      })
+      .catch(() => undefined)
+  }
+
   // a project's own account takes site money: the type and the project follow the account, and the other way round
   function pickAccount(id: string) {
     setAccountId(id)
+    fillDivision({ account: id }, 'account')
     const owner = places.find((a) => a.id === id)?.project_id
     if (direction !== 'in') {
       if (owner) setProjectId(owner)
@@ -180,6 +213,7 @@ function EntryForm({ direction, data, editing, onCancelEdit, notice, onSaved }: 
     setKeepType(id === 'own')
     if (id === 'own') id = old?.category_id ?? ''
     setCategoryId(id)
+    fillDivision({ category: id }, 'category')
     setPayFor('')
     if (direction === 'in' && !imported && categories.find((c) => c.id === id)?.to_project_account && place?.project_id === null) {
       const account = projectPlaces.find((a) => a.project_id === project?.id) ?? projectPlaces[0]
@@ -201,9 +235,10 @@ function EntryForm({ direction, data, editing, onCancelEdit, notice, onSaved }: 
   function pickWho(chosen: string) {
     if (chosen === ADD_SUPPLIER) return navigate('/books/suppliers')
     setWho(chosen)
+    fillDivision({ who: chosen }, 'who')
   }
 
-  const whoParts = (chosen: string) => {
+  function whoParts(chosen: string) {
     const at = chosen.indexOf(':')
     return at < 0 ? ['', ''] : [chosen.slice(0, at), chosen.slice(at + 1)]
   }
@@ -225,6 +260,10 @@ function EntryForm({ direction, data, editing, onCancelEdit, notice, onSaved }: 
     const fromPartner = direction === 'in' && partnerCategory ? partners.find((p) => p.name.trim().toLowerCase() === who.trim().toLowerCase()) : null
     const whoName = direction === 'in' ? who.trim() : whoKind === 'supplier' ? suppliers.find((s) => s.id === whoId)?.name : whoKind === 'employee' ? employees.find((e) => e.id === whoId)?.full_name : whoKind === 'partner' ? partners.find((p) => p.id === whoId)?.name : whoId
     const words = description.trim() || (old ? old.description : '') || whoName || category.name
+    // a site cost paid from an account that sorts them by division says which division it is for (a line of the
+    // imported closed books may stay without one)
+    const sorted = direction === 'out' && place.by_division
+    if (sorted && !imported && (category.to_project_account || category.id === twin?.id) && !division) return fail(`Pick the division this payment is for${divisions.length > 0 ? ` (for example ${(divisions.find((d) => d.code === '09') ?? divisions[0]).label})` : ''}.`)
 
     if (old) {
       // only what changed is sent: the line first entered is reversed and the corrected one takes its place
@@ -243,6 +282,9 @@ function EntryForm({ direction, data, editing, onCancelEdit, notice, onSaved }: 
         else if (whoKind === 'partner') return fail('The partner of a line cannot be changed here: delete the line and enter it again.')
         else changes.counterparty_name = null
       }
+      // the division: kept on a line of the imported closed books whenever it is saved (also "none"), on any other
+      // line when one is picked
+      if (sorted && (imported ? division : division || null) !== (old.division ?? null)) changes.division = division
       if (Object.keys(changes).length === 0) return fail('Nothing was changed.')
       setSaving(true)
       try {
@@ -272,6 +314,7 @@ function EntryForm({ direction, data, editing, onCancelEdit, notice, onSaved }: 
         employee_id: whoKind === 'employee' ? whoId : null,
         ...(whoKind === 'partner' ? { partner_id: whoId } : fromPartner ? { partner_id: fromPartner.id } : {}),
         counterparty_name: direction === 'in' ? (fromPartner ? null : who.trim()) : whoKind === 'name' ? whoId : null,
+        ...(sorted && division ? { division } : {}),
         ...(direction === 'in' ? { invoice_id: payFor.startsWith('invoice:') ? payFor.slice(8) : null, open_item_id: payFor.startsWith('open:') ? payFor.slice(5) : null } : {}),
       }, 'try again')
       const fee = Number(entry.fee_amount ?? 0)
@@ -354,6 +397,15 @@ function EntryForm({ direction, data, editing, onCancelEdit, notice, onSaved }: 
               {others.map((name) => <option key={name} value={`name:${name}`}>{name}</option>)}
             </optgroup>
             <option value={ADD_SUPPLIER}>+ Add a new supplier…</option>
+          </select>
+        </label>
+      )}
+      {direction === 'out' && (
+        <label>
+          Division (site costs)
+          <select value={division} onChange={(e) => { guessTurn.current++; setDivision(e.target.value) }} data-division>
+            <option value="">None (not a site cost)</option>
+            {divisions.map((d) => <option key={d.code} value={d.code}>{d.label}</option>)}
           </select>
         </label>
       )}

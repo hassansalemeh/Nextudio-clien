@@ -65,6 +65,9 @@ export const moneyInBody = z.object({
   ...who,
 })
 
+// The construction division of a site cost: its two digits, or '' for none (see divisions.ts)
+const division = z.string().regex(/^(\d{2})?$/, 'The division must be its two digits')
+
 export const moneyOutBody = z.object({
   entry_date: isoDate('Date'),
   money_account_id: idString('Account'),
@@ -74,6 +77,8 @@ export const moneyOutBody = z.object({
   project_id: optionalIdString('Project'),
   description: text('Description', { max: 500 }),
   external_ref: optionalText('Reference', { max: 100 }),
+  // kept only on a payment out of an account that sorts its site costs by division
+  division: division.nullable().optional(),
   ...who,
 })
 
@@ -158,7 +163,23 @@ export const correctionBody = z.object({
   counterparty_name: z.string().trim().min(1).max(200).nullable().optional(),
   // helper B: take the fee charged on a site cost off, on its own (the site cost itself stays)
   remove_fee: z.literal(true).optional(),
+  // money out: the construction division chosen in the form ('' : none)
+  division: division.optional(),
 })
+
+// ---- construction divisions ----
+export const divisionGuessQuery = z.object({
+  // a line that is being edited ...
+  entry_id: optionalIdString('Entry'),
+  // ... or what is picked in the form of a new line
+  account_id: optionalIdString('Account'),
+  category_id: optionalIdString('Category'),
+  supplier_id: optionalIdString('Supplier'),
+  employee_id: optionalIdString('Employee'),
+  who: optionalText('Who', { max: 200 }),
+  description: optionalText('Description', { max: 500 }),
+})
+export const divisionReportQuery = z.object({ account_id: optionalIdString('Account') })
 // A correction entry in the open month for a line of a locked month: how much more (+) or less (-) it should have been
 export const correctionEntryBody = z.object({
   entry_date: isoDate('Date'),

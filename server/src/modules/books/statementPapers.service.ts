@@ -4,7 +4,7 @@ import { prisma } from '../../db'
 import { HttpError } from '../../shared'
 import { escapeHtml } from '../documents/documents.layout'
 import { renderHtmlPdf } from '../documents/documents.pdf'
-import { cents } from './books.shared'
+import { cents, sourceTypeOf } from './books.shared'
 import type { CompanyDetails } from './fees.repository'
 import { loadCompanyDetails } from './fees.service'
 import { partnerStatements } from './partners.service'
@@ -109,7 +109,7 @@ export async function partnerPaper(organizationId: string, query: { id: string; 
   if (!statement) throw new HttpError(404, 'Partner not found')
   const org = BigInt(organizationId)
   const ids = [...new Set(statement.lines.map((line) => BigInt(line.entry_id)))]
-  const entries = await prisma.books_entries.findMany({ where: { organization_id: org, id: { in: ids } }, select: { id: true, project_id: true, source_label: true, source_part: true, import_source: true } })
+  const entries = await prisma.books_entries.findMany({ where: { organization_id: org, id: { in: ids } }, select: { id: true, project_id: true, source_label: true, source_part: true, import_source: true, source_type: true } })
   const entryOf = new Map(entries.map((entry) => [entry.id.toString(), entry]))
   const projectIds = [...new Set(entries.map((entry) => entry.project_id).filter((id): id is bigint => id !== null))]
   const projectName = new Map((await prisma.projects.findMany({ where: { organization_id: org, id: { in: projectIds } }, select: { id: true, name: true } })).map((project) => [project.id.toString(), project.name]))
@@ -125,7 +125,7 @@ export async function partnerPaper(organizationId: string, query: { id: string; 
     const paid = -line.amount
     running += paid
     // the type the imported books gave the line, else how they named it, else its category here
-    const type = (entry && entry.source_part !== null ? (entry.import_source?.match(/^[^:]*: (.+)$/s)?.[1] ?? null) : null) ?? entry?.source_label ?? line.type
+    const type = (entry ? sourceTypeOf(entry) : null) ?? entry?.source_label ?? line.type
     const project = entry?.project_id ? (projectName.get(entry.project_id.toString()) ?? '') : ''
     return {
       cells: [line.date, `${line.description}${line.shared ? ` (${share} of ${plain(line.whole)})` : ''}`, project, paidFrom.get(line.entry_id) ?? '', cash(paid), cash(running)],

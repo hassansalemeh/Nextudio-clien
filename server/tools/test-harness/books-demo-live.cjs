@@ -183,15 +183,18 @@ function pageSheets() {
   // after the lines come the fees charged on site costs, in the page's own order: each knows the site cost it is for
   const fees = EA().filter((entry) => entry.kind === 'fee')
   const reads = posted.map((posting, index) => {
-    if (index < openings) return { part: null, counted: null, label: null, line: null, feeOf: null }
+    if (index < openings) return { part: null, counted: null, label: null, line: null, feeOf: null, division: null }
     const at = (index - openings) >> 1
     const line = linesPosted[at]
     // the page shows the fees with the lines typed after its books were closed
     if (!line) {
       const fee = fees[at - linesPosted.length] || {}
-      return { part: String(fee.id || '').startsWith('hf-') ? 'calculated' : 'typed', counted: null, label: posting.type || null, line: fee.id || null, feeOf: String(fee.id || '').startsWith('hf-') ? String(fee.id).slice(3) : fee.parent || fee.src || null }
+      return { part: String(fee.id || '').startsWith('hf-') ? 'calculated' : 'typed', counted: null, label: posting.type || null, line: fee.id || null, feeOf: String(fee.id || '').startsWith('hf-') ? String(fee.id).slice(3) : fee.parent || fee.src || null, division: null }
     }
-    return { part: line.e ? 'typed' : 'history', ...readLine(line), line: line.e ? line.e.id : line.key || null, feeOf: null }
+    // the construction division somebody chose for the line (a typed line keeps it when one was picked; a line of
+    // the year's books once it was edited, also when "none" was picked)
+    const chosen = line.e ? line.e.div || null : line.div === undefined || line.div === null ? null : line.div === '' ? 'none' : line.div
+    return { part: line.e ? 'typed' : 'history', ...readLine(line), line: line.e ? line.e.id : line.key || null, feeOf: null, division: chosen }
   })
   const ledger = posted.map((posting, index) => ({ posting, index, read: reads[index] })).sort((a, b) => a.posting.date.localeCompare(b.posting.date) || a.index - b.index)
   // what the page's own monthly figures hold on top of its lines
@@ -216,6 +219,20 @@ function pageSheets() {
   const monthRows = Array.isArray(months) ? months.map((row) => (Array.isArray(row) ? row : [row.m ?? row.month, row.in ?? row.i, row.out ?? row.o])) : Object.entries(months).map(([month, value]) => [month, value[0], value[1]])
   const start = typeof START === 'string' ? START : ''
   const bankDetails = typeof BANK0 === 'string' ? BANK0 : ''
+  // Construction divisions: the project accounts whose site costs the page sorts by division, and who it leaves
+  // without one. The second is found by asking the page's own rule about every word of the types and names on
+  // those accounts' lines: a word it answers "no division" for, where any other gets the general one.
+  const sorted = typeof DIVACC === 'object' && DIVACC ? DIVACC : null
+  let unassigned = null
+  if (sorted && sorted.size > 0 && typeof autoDiv === 'function') {
+    const [account] = sorted
+    const SITE_COST = 'Site cost'
+    if (autoDiv(account, SITE_COST, '', '') !== '') {
+      const words = new Set()
+      for (const id of sorted) for (const line of accLines(id)) for (const said of [line.type, line.who]) for (const word of String(said || '').split(/[^\p{L}]+/u)) if (word.length > 2) words.add(word)
+      unassigned = [...words].filter((word) => autoDiv(account, SITE_COST, word, '') === '').join(', ') || null
+    }
+  }
   return [
     {
       sheet: 'Money accounts',
@@ -223,7 +240,7 @@ function pageSheets() {
     },
     {
       sheet: 'Project accounts',
-      data: [['id', 'name', 'code', 'client', 'opening', 'closing (locked books)', 'balance today', 'contracting fee %', 'statement sheet'], ...SAall.map((a) => [a.id, a.name, a.code, a.client || null, a.open26 || 0, a.close, bal(a.id), pctOf(a.id) ? String(pctOf(a.id)) : null, a.sheet || null])],
+      data: [['id', 'name', 'code', 'client', 'opening', 'closing (locked books)', 'balance today', 'contracting fee %', 'statement sheet', 'by division'], ...SAall.map((a) => [a.id, a.name, a.code, a.client || null, a.open26 || 0, a.close, bal(a.id), pctOf(a.id) ? String(pctOf(a.id)) : null, a.sheet || null, sorted ? yes(sorted.has(a.id)) : null])],
     },
     { sheet: 'Ledger codes', data: [['key', 'code', 'name'], ...Object.entries(KCODE).map(([key, account]) => [key, account.code, account.name])] },
     { sheet: 'Money-in types', data: [['type', 'account code'], ...INT.map(([type, code]) => [type, code])] },
@@ -272,13 +289,13 @@ function pageSheets() {
       ],
     },
     // what the page says about where its lists came from (it names the number in a sentence of its own)
-    { sheet: 'Source facts', data: [['fact', 'value'], ['wave customers', typeof WCU === 'object' && WCU ? WCU.length : null]] },
+    { sheet: 'Source facts', data: [['fact', 'value'], ['wave customers', typeof WCU === 'object' && WCU ? WCU.length : null], ['division unassigned', unassigned]] },
     { sheet: 'Service providers', data: [['name', 'service', 'category', 'monthly fee'], ...MCT.map((provider) => [provider.name, provider.service || null, provider.cat || null, provider.fee || 0])] },
     {
       sheet: 'General ledger',
       data: [
-        ['date', 'account code', 'account name', 'debit', 'credit', 'counter code', 'counter name', 'account id', 'project', 'who', 'type', 'description', 'opening entry', 'part', 'counted', 'label', 'line', 'fee of'],
-        ...ledger.map(({ posting: p, read }) => [p.date, p.code, p.name, p.dr, p.cr, p.ctr.code, p.ctr.name, p.acc, p.project || null, p.who || null, p.type || null, p.desc || null, p.op ? 1 : null, read.part, read.counted, read.label, read.line, read.feeOf]),
+        ['date', 'account code', 'account name', 'debit', 'credit', 'counter code', 'counter name', 'account id', 'project', 'who', 'type', 'description', 'opening entry', 'part', 'counted', 'label', 'line', 'fee of', 'division'],
+        ...ledger.map(({ posting: p, read }) => [p.date, p.code, p.name, p.dr, p.cr, p.ctr.code, p.ctr.name, p.acc, p.project || null, p.who || null, p.type || null, p.desc || null, p.op ? 1 : null, read.part, read.counted, read.label, read.line, read.feeOf, read.division]),
       ],
     },
     {
@@ -547,7 +564,8 @@ async function typeMoneyOut(demo, line) {
   const message = clean(document.getElementById('out-msg')?.textContent)
   if (demo.saved.entries.length === before) throw new Error(`The demo did not save the line: ${message || 'no answer'}`)
   const line_ = demo.saved.entries.find((entry) => !known.has(entry.id) && entry.data.kind === 'out')
-  return { message, added: demo.saved.entries.length - before, id: line_ ? line_.id : null }
+  // (the division is the one the page's form picked by itself when the account, the type and who were chosen)
+  return { message, added: demo.saved.entries.length - before, id: line_ ? line_.id : null, division: line_ ? line_.data.div || '' : '' }
 }
 
 // Presses "Edit" on a typed line of the page's Money out list, types another amount and presses "Save money out".
