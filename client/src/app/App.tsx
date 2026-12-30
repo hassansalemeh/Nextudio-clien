@@ -29,6 +29,7 @@ import SignaturesAndStampsPage from '../features/signatures-and-stamps/pages/Sig
 import SiteVisitsPage from '../features/site-visits/pages/SiteVisitsPage'
 import SiteAccountsPage from '../features/site-accounts/pages/SiteAccountsPage'
 import { circleNavigate } from '../features/site-accounts/circleTransition'
+import AssistantPage from '../features/assistant/pages/AssistantPage'
 import BooksPage from '../features/books/pages/BooksPage'
 import AssignWorkPage from '../features/work-assignments/pages/AssignWorkPage'
 import TimeTrackingPage from '../features/time-tracking/pages/TimeTrackingPage'
@@ -111,7 +112,12 @@ function App() {
     return <BooksPage />
   }
 
-  // Opens a full-screen space (Books, Site Accounts) with the circle transition, from the button that was clicked
+  // The Assistant is a full-screen space too (like a chat app), for admins only
+  if (!isEmployee && location.pathname.startsWith('/assistant')) {
+    return <AssistantPage />
+  }
+
+  // Opens a full-screen space (Site Accounts, Assistant) with the circle transition
   function openSpace(event: React.MouseEvent<HTMLButtonElement>, to: string) {
     // opened with the keyboard there is no click position: use the middle of the button
     const box = event.currentTarget.getBoundingClientRect()
@@ -180,6 +186,10 @@ function App() {
           })}
         </nav>
         <div className="sidebar-footer">
+                    {!isEmployee && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/assistant')}>
+            <span>Assistant</span>
+            <span aria-hidden="true">→</span>
+          </button>}
           {hasBooks && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/books')}>
             <span>Books</span>
             <span aria-hidden="true">→</span>
