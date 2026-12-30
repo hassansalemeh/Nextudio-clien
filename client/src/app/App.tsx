@@ -186,10 +186,10 @@ function App() {
           })}
         </nav>
         <div className="sidebar-footer">
-                    {!isEmployee && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/assistant')}>
+                    {/* {!isEmployee && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/assistant')}>
             <span>Assistant</span>
             <span aria-hidden="true">→</span>
-          </button>}
+          </button>} */}
           {hasBooks && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/books')}>
             <span>Books</span>
             <span aria-hidden="true">→</span>
