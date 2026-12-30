@@ -53,6 +53,22 @@ verified. Add new scenarios the same way: navigate with `page.getByRole('link', 
 `cardByHeading()` helper when a page has more than one, assert on the resulting toast or empty-state text,
 and call `recordRoute(route, role, ok, detail)` once per route you visit so it shows up in the final table.
 
+## Login token test
+
+`run-jwt-test.cjs` (TECH-09), on the same in-memory database, from the repo root:
+
+```bash
+node server/tools/test-harness/run-jwt-test.cjs
+```
+
+It logs in for real and checks the token login gives (a JWT signed with HS256 that carries the user, the company,
+the role, the session id and the expiry, in the same HttpOnly cookie as before), then sends the server tokens it must
+refuse: expired, signed with another secret, with the role or the company changed, signed with another algorithm or
+with none, without an expiry, of a session that was logged out, whose password was reset or that never existed, and a
+login from before the change. It also checks that roles and the company of a request behave as before, and that in
+production the server refuses to start without `JWT_SECRET`. The tokens it forges are signed with a secret made up for
+the run.
+
 ## Books tests
 
 Books (FEAT-08) has its own scripts, all on the same in-memory database and all sharing `books-harness.cjs`. Each
