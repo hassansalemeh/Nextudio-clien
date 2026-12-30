@@ -6,11 +6,12 @@ import { describeError, Role } from '../../shared'
 import { loginBody } from './auth.schemas'
 import * as authRepository from './auth.repository'
 import {
+  appRole,
   cookieOptions,
   createSession,
   DUMMY_HASH,
+  endSession,
   failedLoginsByEmail,
-  hashToken,
   loadUser,
   loginByAddress,
   sessionToken,
@@ -47,7 +48,7 @@ export function registerAuthRoutes(app: Express) {
       if (organizationMembers.length === 0) {
         return res.status(403).json({ error: 'This account does not belong to any company' })
       }
-      const token = await createSession(row.id, organizationMembers[0].organization_id)
+      const token = await createSession(row.id, organizationMembers[0].organization_id, appRole(organizationMembers[0].role))
       const user = await loadUser(token)
       if (!user) {
         return res.status(401).json({ error: 'This account is inactive' })
@@ -68,7 +69,7 @@ export function registerAuthRoutes(app: Express) {
 
   app.post('/api/auth/logout', authenticate, allow(Role.Admin, Role.Employee), async (req, res) => {
     try {
-      await authRepository.deleteSession(hashToken(sessionToken(req)!))
+      await endSession(sessionToken(req)!)
       res.clearCookie(SESSION_COOKIE, cookieOptions)
       res.json({ ok: true })
     } catch {
