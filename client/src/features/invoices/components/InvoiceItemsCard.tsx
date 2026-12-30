@@ -66,6 +66,12 @@ function InvoiceItemsCard({ invoice, isClientFunds, isLumpSum, hasDiscount, mone
             <div>({money(invoice.discount)})</div>
           </>
         )}
+        {Number(invoice.vat) > 0 && (
+          <>
+            <div>VAT</div>
+            <div>{money(invoice.vat)}</div>
+          </>
+        )}
         <div>
           <strong>Invoice Total</strong>
         </div>
@@ -74,6 +80,12 @@ function InvoiceItemsCard({ invoice, isClientFunds, isLumpSum, hasDiscount, mone
         </div>
         <div>Amount Paid</div>
         <div>{money(invoice.paid)}</div>
+        {Number(invoice.written_off) > 0 && (
+          <>
+            <div>Written off</div>
+            <div>({money(invoice.written_off)})</div>
+          </>
+        )}
         <div>
           <strong>Amount Due</strong>
         </div>

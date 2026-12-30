@@ -7,19 +7,22 @@ import { loadClientSnapshotTx } from '../clients/clients.service'
 import type { ClientSnapshot } from '../clients/clients.service'
 import { computeTotals } from '../estimates/estimates.service'
 import type { ItemInput } from '../estimates/estimates.service'
-import type { clientFundsHeaderShape, updateInvoiceContractBody } from './invoices.schemas'
+import type { clientFundsHeaderShape, updateInvoiceCollectionBody, updateInvoiceContractBody } from './invoices.schemas'
 import * as invoicesRepository from './invoices.repository'
+import { nextPatternNumber } from './numberPatterns'
 
 export function invoiceStatus(total: number, paid: number): 'unpaid' | 'partially_paid' | 'paid' {
   if (paid <= 0) return 'unpaid'
   return paid >= total ? 'paid' : 'partially_paid'
 }
 
-// Amount paid, amount due and status are always derived from the payment records
-function withBalance<T extends { total: string; paid: string }>(row: T) {
+// Amount paid, amount due and status are always derived from the payment records, plus what was paid before the
+// app and what was written off (both 0 for every invoice made here): open = total - paid - written off.
+function withBalance<T extends { total: string; paid: string; paid_before?: string; written_off?: string }>(row: T) {
   const total = Number(row.total)
-  const paid = roundMoney(Number(row.paid))
-  return { ...row, paid, amount_due: roundMoney(total - paid), status: invoiceStatus(total, paid) }
+  const paid = roundMoney(Number(row.paid) + Number(row.paid_before ?? 0))
+  const writtenOff = Number(row.written_off ?? 0)
+  return { ...row, paid, amount_due: roundMoney(total - paid - writtenOff), status: invoiceStatus(roundMoney(total - writtenOff), paid) }
 }
 
 export async function listInvoices(organizationId: string) {
@@ -52,6 +55,9 @@ async function loadClientFundsProject(db: typeof prisma | Prisma.TransactionClie
 // Per-company numbering: the highest trailing number already used by this company, plus one. Mirrors
 // estimates.service's nextEstimateNumber() - there is no shared, cross-company DB sequence to race on.
 export async function nextClientFundsInvoiceNumber(organizationId: string, db: typeof prisma | Prisma.TransactionClient = prisma): Promise<string> {
+  // the company's own pattern, when it has one: one series for every kind of invoice
+  const patterned = await nextPatternNumber(organizationId, 'invoice', db, db !== prisma)
+  if (patterned) return patterned
   const rows = await invoicesRepository.selectClientFundsInvoiceNumbers(organizationId, db)
   let highest = 0
   for (const row of rows) {
@@ -114,6 +120,8 @@ export async function createClientFundsInvoice(organizationId: string, body: z.i
         let finalHeader = header
         if (autoNumber) {
           await lockForNumberingTx(tx, organizationId, 'client_funds_invoice_number')
+          // the pattern's counter is shared with the invoices made from estimates
+          await lockForNumberingTx(tx, organizationId, 'invoice_number')
           finalHeader = { ...header, invoice_number: await nextClientFundsInvoiceNumber(organizationId, tx) }
         }
         const id = await invoicesRepository.insertClientFundsInvoice(tx, organizationId, finalHeader, projectLocation, snapshot)
@@ -143,6 +151,24 @@ export async function updateClientFundsInvoiceById(organizationId: string, id: s
 
 // Narrow, Professional-Services-only operation: only the contract/signatures fields can change here.
 // Every financial field, the items, and the dates stay exactly as they were frozen at approval.
+// Mark an invoice as a retention, or write off what will never be collected. Nothing else changes: the lines,
+// the total and the payments stay as they are, and open = total - paid - written off.
+export async function updateInvoiceCollectionById(organizationId: string, id: string, body: z.infer<typeof updateInvoiceCollectionBody>) {
+  await prisma.$transaction(async (tx) => {
+    const current = await invoicesRepository.selectInvoiceTypeForUpdate(tx, organizationId, id)
+    if (!current) throw new HttpError(404, 'Invoice not found')
+    if (body.is_retention && current.invoice_type === 'client_funds') {
+      throw new HttpError(400, 'A site-works invoice cannot be a retention')
+    }
+    const invoice = await loadInvoice(organizationId, id)
+    if (!invoice) throw new HttpError(404, 'Invoice not found')
+    if (roundMoney(body.written_off) > roundMoney(Number(invoice.total) - invoice.paid)) {
+      throw new HttpError(400, 'The written-off amount cannot be more than what is still to collect')
+    }
+    await invoicesRepository.updateInvoiceCollection(tx, organizationId, id, { is_retention: body.is_retention, written_off: roundMoney(body.written_off) })
+  })
+}
+
 export async function updateInvoiceContractById(organizationId: string, id: string, body: z.infer<typeof updateInvoiceContractBody>) {
   await prisma.$transaction(async (tx) => {
     const current = await invoicesRepository.selectInvoiceTypeForUpdate(tx, organizationId, id)

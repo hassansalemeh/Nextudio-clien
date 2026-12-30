@@ -1,0 +1,1534 @@
+/* Sub-filters inside a page (the reports, the two views of the Dashboard): pill buttons, the chosen one filled */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--books-line);
+  border-radius: 20px;
+  background: transparent;
+  color: var(--books-ink);
+  font: 600 13px/1.2 var(--books-text);
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.tab:hover {
+  background: var(--books-highlight);
+  color: var(--books-ink);
+}
+
+.tabActive,
+.tabActive:hover {
+  background: var(--books-ink);
+  border-color: var(--books-ink);
+  color: var(--books-on-ink);
+}
+
+.posting {
+  margin: 0.5rem 0 0;
+  padding: 0.6rem 0.8rem;
+  background: var(--color-surface-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.posting table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.posting td {
+  padding: 0.15rem 0.4rem;
+}
+
+.posting .side {
+  width: 2.2rem;
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.posting .amount {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.postingTitle {
+  color: var(--color-text-muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.25rem;
+}
+
+.pad {
+  display: block;
+  width: 100%;
+  height: 160px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  touch-action: none;
+}
+
+.padRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+}
+
+.signGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--space-4);
+  margin: var(--space-4) 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.toolbar label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.inlineActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.notice {
+  padding: 12px 16px;
+  margin: 0 0 14px;
+  border-radius: 12px;
+  background: var(--books-highlight);
+  font-size: 14px;
+}
+
+.totalRow td {
+  font-weight: 700;
+  border-top: 2px solid var(--books-ink);
+}
+
+.groupRow td {
+  font-weight: 600;
+  background: var(--color-surface-subtle);
+}
+
+.subRow td:first-child {
+  padding-left: 1.6rem;
+  color: var(--color-text-muted);
+}
+
+.previewGrid {
+  overflow-x: auto;
+  max-height: 320px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  margin: var(--space-3) 0;
+  font-size: 0.8rem;
+}
+
+.previewGrid table {
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+
+.previewGrid td,
+.previewGrid th {
+  padding: 0.2rem 0.5rem;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+}
+
+.previewGrid .headerRow td {
+  background: var(--color-accent-soft);
+  font-weight: 600;
+}
+
+.itemRow {
+  display: grid;
+  grid-template-columns: 1fr 9rem auto;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+
+/* Dashboard: two thin bars per row, money in above money out */
+.barCell {
+  width: 32%;
+  min-width: 120px;
+}
+
+.bars {
+  display: grid;
+  gap: 2px;
+}
+
+.barIn,
+.barOut {
+  height: 7px;
+  border-radius: 0 3px 3px 0;
+}
+
+/* charts: money in is ink, money out is grey */
+.barIn,
+.keyIn {
+  background: var(--books-ink);
+}
+
+.barOut,
+.keyOut {
+  background: var(--books-chart-out);
+}
+
+.keyIn,
+.keyOut {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 2px;
+  margin-left: 0.5rem;
+  vertical-align: baseline;
+}
+
+@media (max-width: 720px) {
+  .barCell {
+    display: none;
+  }
+}
+
+/* ---- Books is a space of its own: full screen, without the app's sidebar (like Site Accounts), with its own
+   sidebar on the left and the look of the admin's demo: its own colours (light and dark, by the computer's
+   setting), two typefaces and its own sizes for cards, tables, buttons and fields.
+
+   Scope: every rule below starts from the space, so the rest of Control keeps its look. `body:has(.space)` is
+   used instead of `.space` alone so that the confirm dialog and the messages, which are drawn outside the space,
+   match it while Books is open. Printed documents are made on the server and are not touched. ---- */
+:global(body):has(.space) {
+  color-scheme: light dark;
+  --books-bg: light-dark(#f4f4f4, #121212);
+  --books-panel: light-dark(#ffffff, #1c1c1c);
+  --books-sidebar: light-dark(#ffffff, #181818);
+  --books-ink: light-dark(#111111, #ededed);
+  /* text on an ink background: white on the light theme; on the dark theme ink is light, so the text is dark */
+  --books-on-ink: light-dark(#ffffff, #121212);
+  --books-muted: light-dark(#6b6b6b, #a3a3a3);
+  --books-line: light-dark(#e4e4e4, #2e2e2e);
+  --books-highlight: light-dark(#ececec, #262626);
+  --books-locked: light-dark(#f7f7f7, #161616);
+  --books-negative: #b3261e;
+  --books-chart-out: #a8a8a8;
+  --books-focus: #8a8a8a;
+  --books-heading: 'Space Grotesk', 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --books-text: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  /* Control's own variables: its shared pieces (cards, tables, buttons, dialogs) take the Books colours here */
+  --color-bg: var(--books-bg);
+  --color-surface: var(--books-panel);
+  --color-surface-subtle: var(--books-highlight);
+  --color-border: var(--books-line);
+  --color-border-strong: light-dark(#c4c4c4, #4a4a4a);
+  --color-text: var(--books-ink);
+  --color-text-muted: var(--books-muted);
+  --color-accent: var(--books-ink);
+  --color-accent-hover: light-dark(#333333, #ffffff);
+  --color-accent-soft: var(--books-highlight);
+  --color-on-accent: var(--books-on-ink);
+  --color-danger: var(--books-negative);
+  --color-danger-hover: light-dark(#8f1e18, #d0463d);
+  --color-danger-soft: light-dark(#f8e7e5, #3a1b19);
+  --color-chart-secondary: var(--books-chart-out);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  font-family: var(--books-text);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.space {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--books-bg);
+  color: var(--books-ink);
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  flex: 0 0 230px;
+  box-sizing: border-box;
+  width: 230px;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  padding: 20px 14px;
+  background: var(--books-sidebar);
+  border-right: 1px solid var(--books-line);
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 0 12px;
+  margin: 0 0 16px;
+  background: transparent;
+  border: 1px solid var(--books-line);
+  border-radius: 8px;
+  color: var(--books-ink);
+  font: 600 13px/1.2 var(--books-text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.back:hover {
+  background: var(--books-highlight);
+}
+
+.brand {
+  margin: 0 0 14px;
+  padding: 0 12px;
+  font: 700 26px/1.15 var(--books-heading);
+  letter-spacing: -0.02em;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.navItem {
+  display: block;
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--books-ink);
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.navItem:hover {
+  background: var(--books-highlight);
+  color: var(--books-ink);
+}
+
+.navItemActive,
+.navItemActive:hover {
+  background: var(--books-ink);
+  color: var(--books-on-ink);
+  font-weight: 600;
+}
+
+/* Control gives every <main> a narrow centred column: the Books page takes the whole width beside the sidebar */
+.body {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 22px max(3vw, 16px) 40px;
+  background: var(--books-bg);
+}
+
+/* under 800px the sidebar is a wrapping row at the top of the page: the way back and the name, then the sections */
+@media (max-width: 799.98px) {
+  .space {
+    display: block;
+  }
+
+  .sidebar {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    padding: 12px 14px;
+    border-right: 0;
+    border-bottom: 1px solid var(--books-line);
+  }
+
+  .back,
+  .brand {
+    margin: 0;
+  }
+
+  .brand {
+    padding: 0;
+    font-size: 22px;
+  }
+
+  .nav {
+    flex: 1 0 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+}
+
+/* -- keyboard focus -- */
+:global(body):has(.space) :focus-visible,
+:global(body):has(.space) :is(input, select, textarea):focus {
+  outline: 3px solid var(--books-focus);
+  outline-offset: 2px;
+}
+
+/* -- type -- */
+.body h1 {
+  margin: 0 0 16px;
+  font: 700 clamp(28px, 3.4vw, 40px) / 1.1 var(--books-heading);
+  letter-spacing: -0.02em;
+}
+
+:global(body):has(.space) h2 {
+  margin: 0 0 12px;
+  font: 700 20px/1.25 var(--books-heading);
+  letter-spacing: -0.01em;
+}
+
+:global(body):has(.space) h3 {
+  margin: 16px 0 8px;
+  font: 500 16px/1.3 var(--books-heading);
+}
+
+:global(body):has(.space) :global(.stat-note) {
+  font-size: 13px;
+}
+
+:global(body):has(.space) :global(.empty-state),
+:global(body):has(.space) :global(.error-message) {
+  font-size: 14px;
+}
+
+/* -- cards -- */
+:global(body):has(.space) :global(.card) {
+  margin-bottom: 14px;
+  padding: 18px;
+  background: var(--books-panel);
+  border: 0;
+  border-radius: 12px;
+}
+
+/* -- KPI tiles -- */
+.kpiSection {
+  margin: 0 0 22px;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin: 0 0 14px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) > div {
+  padding: 16px;
+  background: var(--books-panel);
+  border: 0;
+  border-radius: 12px;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) dt {
+  color: var(--books-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) dd {
+  margin: 4px 0 0;
+  font: 700 clamp(22px, 2.4vw, 30px) / 1.15 var(--books-heading);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) dd span {
+  margin-top: 6px;
+  color: var(--books-muted);
+  font: 400 13px/1.4 var(--books-text);
+  letter-spacing: normal;
+}
+
+/* the main tile of a page is inverted: ink background */
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain {
+  background: var(--books-ink);
+  color: var(--books-on-ink);
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain dt,
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain dd span {
+  color: inherit;
+  opacity: 0.72;
+}
+
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain a {
+  color: inherit;
+}
+
+/* a negative amount on the ink tile: the red of the page would not be readable on the dark ink */
+:global(body):has(.space) :global(.dashboard-metrics) > .kpiMain :global(.negative) {
+  color: light-dark(#ff9d94, #b3261e);
+}
+
+/* -- tables -- */
+:global(body):has(.space) :global(.data-table) {
+  font-size: 14px;
+}
+
+:global(body):has(.space) :global(.data-table) th {
+  background: none;
+  color: var(--books-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* on a phone Control lays each row out as a small card with its own spacing: the cell sizes apply above that */
+@media (min-width: 761px) {
+  :global(body):has(.space) :global(.data-table) th,
+  :global(body):has(.space) :global(.data-table) td {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--books-line);
+  }
+}
+
+:global(body):has(.space) :global(.data-table) tbody tr.lockedRow,
+:global(body):has(.space) :global(.data-table) tbody tr.lockedRow td {
+  background: var(--books-locked);
+}
+
+/* -- buttons -- */
+:global(body):has(.space) :global(.btn-primary),
+:global(body):has(.space) :global(.modal-actions) :global(.btn-sm) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 8px;
+  font: 600 15px/1.2 var(--books-text);
+  text-decoration: none;
+}
+
+:global(body):has(.space) :global(.btn-primary) {
+  background: var(--books-ink);
+  border: 1px solid var(--books-ink);
+  color: var(--books-on-ink);
+}
+
+:global(body):has(.space) :global(.btn-primary):hover:not(:disabled) {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+  color: var(--books-on-ink);
+}
+
+:global(body):has(.space) :global(.btn-primary):disabled {
+  opacity: 0.55;
+}
+
+:global(body):has(.space) :global(.btn-sm) {
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: 600 13px/1.2 var(--books-text);
+}
+
+/* several small buttons in one table cell wrap onto more lines: keep them apart */
+:global(body):has(.space) :global(.data-table) td > :global(.btn-sm) {
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+:global(body):has(.space) :global(.modal-actions) {
+  margin-top: 14px;
+}
+
+/* secondary: transparent with a line border */
+:global(body):has(.space) :global(.btn-ghost) {
+  background: transparent;
+  border-color: var(--books-line);
+  color: var(--books-ink);
+}
+
+:global(body):has(.space) :global(.btn-ghost):hover:not(:disabled) {
+  background: var(--books-highlight);
+  border-color: var(--books-line);
+}
+
+/* (a pair of buttons the admin's books draw alike whichever is on says so with data-plain) */
+:global(body):has(.space) :global(.btn-ghost)[aria-pressed='true']:not([data-plain]) {
+  background: var(--books-ink);
+  border-color: var(--books-ink);
+  color: var(--books-on-ink);
+}
+
+/* -- fields -- */
+:global(body):has(.space) input:not([type='checkbox'], [type='radio'], [type='file'], [type='range']),
+:global(body):has(.space) select,
+:global(body):has(.space) textarea {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 8px 12px;
+  background: var(--books-bg);
+  border: 1px solid var(--books-line);
+  border-radius: 8px;
+  color: var(--books-ink);
+  font: 400 15px/1.3 var(--books-text);
+}
+
+:global(body):has(.space) input[type='number'] {
+  font-variant-numeric: tabular-nums;
+}
+
+:global(body):has(.space) textarea {
+  min-height: 88px;
+}
+
+:global(body):has(.space) input:is([type='checkbox'], [type='radio']) {
+  accent-color: var(--books-ink);
+}
+
+:global(body):has(.space) :global(.form-field),
+:global(body):has(.space) .toolbar label {
+  color: var(--books-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* -- status pills -- */
+:global(body):has(.space) :global(.status-badge) {
+  padding: 2px 8px;
+  background: var(--books-highlight);
+  border: 0;
+  border-radius: 10px;
+  color: var(--books-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+:global(body):has(.space) :global(.status-rejected),
+:global(body):has(.space) :global(.status-unpaid) {
+  color: light-dark(#b3261e, #f0857c);
+}
+
+/* ---- the pieces of a page, as the admin's demo lays them out ---- */
+
+/* the sentence under a page's title */
+.sub {
+  margin: 0 0 18px;
+  color: var(--books-muted);
+}
+
+.body h1 {
+  margin-bottom: 6px;
+}
+
+/* the logo and the name of the space, at the top of the sidebar */
+.logo {
+  display: block;
+  width: 170px;
+  max-width: 100%;
+  height: auto;
+  margin: 0 8px 4px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .logo {
+    filter: invert(1);
+  }
+}
+
+.logoNote {
+  display: block;
+  margin: 0 8px 16px;
+  font-size: 13px;
+  opacity: 0.7;
+}
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar .back {
+  align-self: flex-start;
+  margin: auto 0 0;
+}
+
+.nav {
+  margin-bottom: 16px;
+}
+
+/* two cards side by side, one under the other when the page is narrow */
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.grid2 > :global(.card) {
+  margin-bottom: 0;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+/* the row of today's month, and a total row */
+:global(body):has(.space) :global(.data-table) tbody tr.currentRow td {
+  background: var(--books-highlight);
+  font-weight: 600;
+}
+
+:global(body):has(.space) :global(.data-table) tr.totalRow td {
+  border-top: 2px solid var(--books-ink);
+  font-weight: 700;
+}
+
+/* money in is green and money out is red, in every chart */
+.legend {
+  display: flex;
+  gap: 16px;
+  margin: -4px 0 8px;
+  color: var(--books-muted);
+  font-size: 13px;
+}
+
+.swatchIn,
+.swatchOut {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+
+.swatchIn,
+.monthIn {
+  background: #2e9e5b;
+}
+
+.swatchOut,
+.monthOut {
+  background: #d64545;
+}
+
+.monthBars {
+  width: 40%;
+  min-width: 140px;
+}
+
+.monthIn,
+.monthOut {
+  height: 8px;
+  margin: 2px 0;
+  border-radius: 4px;
+}
+
+/* a list of named amounts, each with a bar */
+.barRow {
+  display: grid;
+  grid-template-columns: minmax(0, 11em) minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  margin: 7px 0;
+  font-size: 14px;
+}
+
+.barRow b {
+  font-variant-numeric: tabular-nums;
+}
+
+.track {
+  background: var(--books-highlight);
+  border-radius: 6px;
+}
+
+.track i {
+  display: block;
+  height: 12px;
+  background: var(--books-ink);
+  border-radius: 6px;
+}
+
+.barTotal {
+  padding-top: 6px;
+  border-top: 1px solid var(--books-line);
+}
+
+/* the two "how we get to today's money" tables */
+.bridges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  align-items: start;
+  margin-top: 12px;
+}
+
+/* a card's title with its pickers on the right */
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.titleRow span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:global(body):has(.space) .titleRow select {
+  width: auto;
+  min-height: 36px;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 22px;
+}
+
+/* a table inside a scrolling box keeps each row on one line, as the demo does; .wrap lets one cell wrap */
+:global(body):has(.space) .scroll :global(.data-table) :is(th, td) {
+  white-space: nowrap;
+}
+
+:global(body):has(.space) .scroll :global(.data-table) td.wrap {
+  min-width: 14em;
+  white-space: normal;
+}
+
+/* a form: its fields in a grid, the button last, and under it what will be posted and the message */
+.form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--books-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+:global(body):has(.space) .form :is(input, select, textarea) {
+  width: 100%;
+}
+
+.post,
+.msg {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--books-muted);
+  font-size: 13px;
+}
+
+.msg {
+  min-height: 1.2em;
+  font-size: 14px;
+}
+
+.msgError {
+  color: var(--books-negative);
+}
+
+/* a row of buttons under a card's content */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* text that is a button: underlined, bold */
+.link {
+  all: unset;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+/* a small label on a row: "locked", "open" */
+.pill {
+  padding: 2px 8px;
+  background: var(--books-highlight);
+  border-radius: 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* round filter buttons (a project, a sort order): the chosen one is filled */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.chip {
+  min-height: 36px;
+  padding: 6px 14px;
+  background: var(--books-panel);
+  border: 1px solid light-dark(#bbbbbb, #4a4a4a);
+  border-radius: 999px;
+  color: var(--books-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chipOn {
+  background: var(--books-ink);
+  border-color: var(--books-ink);
+  color: var(--books-on-ink);
+}
+
+/* the long sentences of the two "how we get to today's money" tables wrap, so that their amounts stay in view */
+:global(body):has(.space) .bridges :global(.data-table) td:first-child {
+  white-space: normal;
+}
+
+/* the sort and project pickers above a list of people */
+.form.sortBar {
+  grid-template-columns: 1fr;
+  margin-bottom: 10px;
+}
+
+.wrap {
+  white-space: normal;
+}
+
+/* Month close: the months of the year as pills, and the reason asked before a month is reopened */
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 4px;
+  margin: 0 0 8px;
+}
+
+.pillLocked {
+  background: light-dark(#e6e6e6, #2e2e2e);
+  color: light-dark(#555555, #b0b0b0);
+}
+
+.form.reopenForm {
+  grid-template-columns: 1fr auto;
+}
+
+/* a box that opens: its title is the thing to press */
+:global(body):has(.space) details:global(.card) summary {
+  cursor: pointer;
+}
+
+/* a heading row inside a table (a group of accounts) */
+:global(body):has(.space) :global(.data-table) tbody th {
+  text-align: left;
+}
+
+/* a tick box with its sentence, on a row of its own in a form */
+.form label.tick {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  color: var(--books-ink);
+  font-size: 14px;
+}
+
+/* a small number box inside a table row */
+:global(body):has(.space) :global(.data-table) input.rateInput {
+  width: 90px;
+  min-height: 36px;
+}
+
+/* a document shown on the page before it is saved (a fee invoice): a white sheet with its heading and totals */
+.sheet {
+  max-width: 760px;
+  margin-top: 14px;
+  padding: 24px;
+  background: var(--books-panel);
+  border: 1px solid var(--books-line, var(--color-border));
+  border-radius: 8px;
+}
+
+.sheetHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.sheetHead h3 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  letter-spacing: 0.06em;
+}
+
+.sheetHead dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 14px;
+  margin: 0;
+}
+
+.sheetHead dt {
+  color: var(--books-muted);
+  text-align: right;
+}
+
+.sheetHead dd {
+  margin: 0;
+  text-align: right;
+}
+
+.sheetTotals {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 18px;
+  max-width: 380px;
+  margin: 14px 0 0 auto;
+}
+
+.sheetTotals dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.sheetTotals .due {
+  padding-top: 6px;
+  border-top: 2px solid var(--books-ink);
+  font-weight: 700;
+}
+
+/* ---- money lists, receipts and statements ---- */
+
+/* the quick date buttons of a list's filter card: one cell of the form's grid */
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: end;
+}
+
+/* a card inside a card: the fees on the payments listed above it */
+.feeBox {
+  max-width: 420px;
+  margin-top: 12px;
+}
+
+:global(body):has(.space) .feeBox:global(.card) {
+  margin-bottom: 0;
+  background: var(--books-bg);
+}
+
+/* a tick box in a table row, at its own size */
+:global(body):has(.space) input.tick {
+  width: auto;
+  min-height: 0;
+}
+
+/* a field that takes the whole width of its form */
+.form .wide {
+  grid-column: 1 / -1;
+}
+
+/* the form of a receipt: its fields, then its lines, the scan and the two signatures */
+.lineRow {
+  display: grid;
+  grid-template-columns: 1fr 140px auto;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+/* the receipt as it will print, drawn while the form is filled */
+.paper {
+  padding: 22px;
+  background: #ffffff;
+  border: 1px solid light-dark(#dddddd, #4a4a4a);
+  border-radius: 8px;
+  color: #1b1b1b;
+  font-size: 13px;
+}
+
+:global(body):has(.space) .paper h3 {
+  margin: 0 0 4px;
+  font: 700 20px/1.2 var(--books-heading);
+  letter-spacing: 0.02em;
+}
+
+.paper .paperProject {
+  margin-bottom: 10px;
+  font-weight: 600;
+}
+
+.paper .paperCompany {
+  margin-bottom: 14px;
+  color: #555555;
+  font-size: 12px;
+  white-space: pre-line;
+}
+
+.paper dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 10px 0 14px;
+}
+
+.paper dt {
+  color: #555555;
+}
+
+.paper dd {
+  margin: 0;
+  text-align: right;
+}
+
+.paper table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.paper :is(th, td) {
+  padding: 6px 4px;
+  border-bottom: 1px solid #dddddd;
+  text-align: left;
+}
+
+.paper :is(th, td):last-child {
+  text-align: right;
+}
+
+.paper .paperRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 4px;
+}
+
+.paper .paperBig {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.paper .paperSigns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-top: 18px;
+}
+
+.paper .paperSigns img {
+  display: block;
+  max-width: 100%;
+  height: 60px;
+  object-fit: contain;
+}
+
+.paper .paperSigns div {
+  min-height: 84px;
+  padding-top: 6px;
+  border-top: 1px solid #1b1b1b;
+}
+
+.paper .paperFoot {
+  margin-top: 16px;
+  color: #555555;
+  text-align: center;
+}
+
+/* a statement line that is missing in the books */
+.pillMissing {
+  background: light-dark(#f6d8d2, #4a2019);
+  color: light-dark(#7a2416, #f3b9ae);
+}
+
+
+/* a money list has many columns: each takes the width of what it holds, and the box scrolls when they do not fit */
+:global(body):has(.space) .scroll :global(.data-table).lines {
+  table-layout: auto;
+}
+
+:global(body):has(.space) .scroll :global(.data-table).lines td:has(> :global(.btn-sm)) {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.lines .inlineActions {
+  flex-wrap: nowrap;
+}
+
+/* ---- a report as a sheet of paper: always white, with a black heading row ---- */
+.reportDoc {
+  margin-top: 14px;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid #dddddd;
+  color: #111111;
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.reportHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 22px 20px 14px;
+}
+
+.reportHead img {
+  display: block;
+  align-self: flex-start;
+  width: 170px;
+  height: auto;
+  margin-top: 8px;
+}
+
+.reportHead > div {
+  margin-left: auto;
+  font-size: 12px;
+  text-align: right;
+}
+
+:global(body):has(.space) .reportHead h3 {
+  margin: 0;
+  color: #111111;
+  font: 400 30px/1 var(--books-heading);
+  letter-spacing: 0.5px;
+}
+
+.reportDates {
+  margin: 4px 0 12px;
+  color: #888888;
+}
+
+.reportCompany {
+  white-space: pre-line;
+}
+
+.reportCompany b {
+  font-size: 13px;
+}
+
+.reportDoc table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.reportDoc th {
+  padding: 7px 12px;
+  background: #000000;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.reportDoc td {
+  padding: 7px 12px;
+  border-bottom: 2px solid #e6e6e6;
+  font-size: 12px;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.reportDoc td:nth-child(2) {
+  white-space: normal;
+}
+
+.reportDoc td:first-child:nth-last-child(2) {
+  width: 100%;
+  white-space: pre-wrap;
+}
+
+.reportDoc :is(th, td).reportNum {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.reportGroup td {
+  padding-top: 10px;
+  background: #f2f2f2;
+  font-weight: 700;
+}
+
+.reportTotal td {
+  border-top: 2px solid #111111;
+  font-weight: 700;
+}
+
+.reportQuiet td {
+  color: #777777;
+}
+
+.reportFoot {
+  padding: 14px 20px 18px;
+  color: #888888;
+  font-size: 12px;
+  text-align: center;
+}
+
+/* the head of the receipt: the logo, then its title, project and Nextudio's details on the right */
+.paper .paperHead {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #dddddd;
+  text-align: right;
+}
+
+.paper .paperHead img {
+  width: 150px;
+  height: auto;
+  align-self: flex-start;
+}
+
+:global(body):has(.space) .paper .paperHead h3 {
+  font-size: 26px;
+  font-weight: 500;
+}
+
+.paper .paperProject {
+  color: #777777;
+  font-weight: 400;
+}
+
+.paper .paperCompany {
+  margin: 0;
+}
+
+.paper .paperParty {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+
+.paper .paperParty > div span {
+  display: block;
+  color: #777777;
+}
+
+.paper .paperParty dl {
+  margin: 0;
+}
+
+.paper .paperParty dt {
+  color: #1b1b1b;
+  font-weight: 600;
+  text-align: right;
+}
+
+.paper .paperParty dd {
+  text-align: left;
+}
+
+.paper thead th {
+  padding: 8px 12px;
+  background: #000000;
+  color: #ffffff;
+}
+
+.paper .paperTotals {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 22px;
+  padding: 12px 12px 0;
+  text-align: right;
+}
+
+.paper .paperSigns div {
+  border-top: 0;
+  color: #555555;
+}
+
+:global(body):has(.space) .form label.tick input {
+  flex: none;
+  width: auto;
+  min-height: 24px;
+}
+
+/* amounts typed in a form start at the left, as its other boxes do */
+:global(body):has(.space) .form input[type='number'] {
+  text-align: left;
+}
+
+/* a column of fields, one under the other (two of them side by side make the company details form) */
+.form.stack {
+  grid-template-columns: 1fr;
+  align-content: start;
+  align-items: stretch;
+}
+
+:global(body):has(.space) :global(.data-table) input.rateInput {
+  text-align: left;
+}
+
+/* a table whose first column takes the room that is left, the amounts staying as narrow as they are */
+:global(body):has(.space) :global(.data-table).roomy {
+  table-layout: auto;
+}
+
+:global(body):has(.space) :global(.data-table).roomy :is(th, td):first-child {
+  width: 46%;
+}
+
+/* -- a statement of account of a supplier, an employee or a monthly service provider: the receipt's paper, with
+   its lines in a grid of six columns that keeps each line on one row (only the description wraps) -- */
+.paper.party {
+  margin-top: 14px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0;
+  line-height: 1.35;
+}
+
+.paper.party .paperHead {
+  padding: 22px 20px 14px;
+  border-bottom: 0;
+  font-size: 12px;
+}
+
+.paper.party .paperHead img {
+  width: 170px;
+  margin-top: 8px;
+}
+
+:global(body):has(.space) .paper.party .paperHead h3 {
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.paper.party .paperParty {
+  padding: 14px 20px;
+  border-top: 1px solid #dddddd;
+  font-size: 12px;
+}
+
+.paper.party .paperFoot {
+  margin: 0;
+  padding: 14px 20px 18px;
+  color: #888888;
+  font-size: 12px;
+}
+
+.paper.party .partyLines {
+  display: grid;
+  grid-template-columns: max-content minmax(220px, 1fr) repeat(4, max-content);
+  font-size: 12px;
+}
+
+.paper.party .partyLines > div {
+  display: contents;
+}
+
+.paper.party .partyLines > div > * {
+  padding: 7px 12px;
+  border-bottom: 2px solid #e6e6e6;
+  white-space: nowrap;
+}
+
+.paper.party .partyLines > div > :nth-child(2) {
+  white-space: normal;
+}
+
+.paper.party .partyLines > div > b {
+  border-bottom: 0;
+  background: #000000;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.paper.party .partyLines .partyAll {
+  grid-column: 1 / -1;
+}
+
+.paper.party .partyNum {
+  text-align: right;
+}
+
+.paper.party .partyMuted {
+  color: #888888;
+}
+
+.paper.party .partyTotal {
+  padding: 3px 6px;
+  background: #f0f0f0;
+}
+
+/* ---- Receipts screen (helper B): the signature pads as the demo draws them, their buttons, the saved receipt's buttons ---- */
+.pad {
+  width: 100%;
+  max-width: 700px;
+  height: auto;
+  aspect-ratio: 700 / 220;
+  border: 1px dashed #999;
+  border-radius: 8px;
+}
+
+.sigButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.fileButton {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}

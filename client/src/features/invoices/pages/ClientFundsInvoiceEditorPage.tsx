@@ -29,12 +29,14 @@ function ClientFundsInvoiceEditorPage() {
     update,
     updateInvoiceDate,
     updateItem,
+    toggleItemVat,
     moveItem,
     addItem,
     deleteItem,
     lineAmount,
     subtotal,
     discount,
+    vat,
     total,
     client,
     clientProjects,
@@ -138,6 +140,7 @@ function ClientFundsInvoiceEditorPage() {
             lineAmount={lineAmount}
             currency={form.currency}
             updateItem={updateItem}
+            toggleItemVat={toggleItemVat}
             moveItem={moveItem}
             deleteItem={deleteItem}
             addItem={addItem}
@@ -147,6 +150,7 @@ function ClientFundsInvoiceEditorPage() {
             discountValue={form.discount_value}
             onDiscountValueChange={(value) => update('discount_value', value)}
             discount={discount}
+            vat={vat}
             onCurrencyChange={(value) => update('currency', value)}
             total={total}
             termValues={{

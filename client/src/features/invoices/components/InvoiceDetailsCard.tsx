@@ -11,6 +11,11 @@ function InvoiceDetailsCard({ invoice, isClientFunds }: Props) {
   return (
     <div className="card">
       <h2>Invoice Details</h2>
+      {invoice.previous_number && (
+        <p>
+          Previous number: <strong>{invoice.previous_number}</strong>
+        </p>
+      )}
       <p>
         Type:{' '}
         <span className={`status-badge ${isClientFunds ? 'status-draft' : 'status-approved'}`}>

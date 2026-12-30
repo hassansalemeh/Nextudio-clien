@@ -2,7 +2,7 @@ export { HttpError, isIsoDate, roundMoney, sendError, postgresErrorCode, describ
 export { sendMail, redactCredentials } from './mail'
 export type { MailAttachment, MailMessage } from './mail'
 export { COMPANY_TIMEZONE, todayInCompanyTimezone, isWeekend, nowTimeInCompanyTimezone } from './companyTime'
-export { Role } from './roles'
+export { Role,OrganizationRole } from './roles'
 export {
   EMAIL_RE,
   text,

@@ -2,7 +2,7 @@ import type { Express } from 'express'
 import { allow, organizationIdOf } from '../../middleware/auth'
 import { HttpError, Role, sendError } from '../../shared'
 import { validate } from '../../middleware/validate'
-import { createClientFundsInvoiceBody, invoiceIdParams, nextInvoiceNumberQuery, updateClientFundsInvoiceBody, updateInvoiceContractBody } from './invoices.schemas'
+import { createClientFundsInvoiceBody, invoiceIdParams, nextInvoiceNumberQuery, updateClientFundsInvoiceBody, updateInvoiceCollectionBody, updateInvoiceContractBody } from './invoices.schemas'
 import * as invoicesService from './invoices.service'
 
 export function registerInvoiceRoutes(app: Express) {
@@ -60,6 +60,23 @@ export function registerInvoiceRoutes(app: Express) {
         res.json(await invoicesService.loadInvoice(organizationId, id))
       } catch (err) {
         sendError(res, err, 'Failed to update the invoice', 'That invoice number is already used')
+      }
+    }
+  )
+
+  // Narrow route: only whether the invoice is a retention, and what was written off.
+  app.put(
+    '/api/invoices/:invoiceId/collection',
+    allow(Role.Admin),
+    validate({ params: invoiceIdParams, body: updateInvoiceCollectionBody }),
+    async (req, res) => {
+      try {
+        const organizationId = organizationIdOf(req)
+        const id = req.params.invoiceId
+        await invoicesService.updateInvoiceCollectionById(organizationId, id, req.body)
+        res.json(await invoicesService.loadInvoice(organizationId, id))
+      } catch (err) {
+        sendError(res, err, 'Failed to update the invoice')
       }
     }
   )

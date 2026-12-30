@@ -17,6 +17,10 @@ export type AuthUser = {
   employeeName: string | null
   // Whether this user's company has the Site Accounts space switched on (organizations.site_accounts_enabled)
   siteAccountsEnabled: boolean
+  // Whether this user's company keeps its accounts in Books (organizations.books_enabled)
+  booksEnabled?: boolean
+  // Books is on and its history is imported: Site Accounts can be read but no longer changed
+  siteAccountsArchived?: boolean
   // The company's name, e.g. for the tab that holds its own money in Site Accounts
   organizationName?: string
 }

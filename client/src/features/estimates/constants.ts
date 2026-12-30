@@ -1,9 +1,13 @@
 export const STATUS_OPTIONS = [
   { value: 'draft', label: 'Draft' },
-  { value: 'pending', label: 'Pending' },
-  { value: 'approved', label: 'Approved' },
-  { value: 'rejected', label: 'Rejected' },
+  { value: 'pending', label: 'Sent' },
+  { value: 'accepted', label: 'Accepted' },
+  { value: 'approved', label: 'Invoiced' },
+  { value: 'rejected', label: 'Declined' },
 ]
+
+// VAT is a fixed legal rate, ticked per line and worked out after the discount (the server decides the amount)
+export const VAT_RATE_PERCENT = 11
 
 export const UNITS = [
   { value: 'sqm', label: 'sqm' },
@@ -35,9 +39,10 @@ export const CURRENCIES = [
 
 export const ESTIMATE_STATUS_LABELS: Record<string, string> = {
   draft: 'Draft',
-  pending: 'Pending',
-  approved: 'Approved',
-  rejected: 'Rejected',
+  pending: 'Sent',
+  accepted: 'Accepted',
+  approved: 'Invoiced',
+  rejected: 'Declined',
 }
 
 // The four sections printed under the services table, in this order

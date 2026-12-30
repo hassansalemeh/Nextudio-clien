@@ -1,4 +1,5 @@
 import { CLIENT_FUNDS_CURRENCIES, CLIENT_FUNDS_TERMS_SECTIONS, CLIENT_FUNDS_UNITS } from '../constants'
+import { VAT_RATE_PERCENT } from '../../estimates/constants'
 import type { ClientFundsItemForm } from '../types'
 
 function formatMoney(amount: number, currency: string) {
@@ -12,6 +13,7 @@ type Props = {
   lineAmount: (item: ClientFundsItemForm) => number
   currency: string
   updateItem: (key: number, field: keyof ClientFundsItemForm, value: string) => void
+  toggleItemVat: (key: number) => void
   moveItem: (index: number, direction: -1 | 1) => void
   deleteItem: (key: number) => void
   addItem: () => void
@@ -21,6 +23,7 @@ type Props = {
   discountValue: string
   onDiscountValueChange: (value: string) => void
   discount: number
+  vat: number
   onCurrencyChange: (value: string) => void
   total: number
   termValues: Record<'payment_terms' | 'timeline' | 'notes' | 'exclusions', string>
@@ -34,6 +37,7 @@ function ClientFundsItemsSection({
   lineAmount,
   currency,
   updateItem,
+  toggleItemVat,
   moveItem,
   deleteItem,
   addItem,
@@ -43,6 +47,7 @@ function ClientFundsItemsSection({
   discountValue,
   onDiscountValueChange,
   discount,
+  vat,
   onCurrencyChange,
   total,
   termValues,
@@ -119,6 +124,9 @@ function ClientFundsItemsSection({
                   value={item.unit_price}
                   onChange={(e) => updateItem(item.key, 'unit_price', e.target.value)}
                 />
+                <label className="doc-item-free">
+                  <input type="checkbox" aria-label="VAT" checked={item.vat} onChange={() => toggleItemVat(item.key)} /> VAT
+                </label>
               </td>
               <td className="doc-amount">{formatMoney(lineAmount(item), currency)}</td>
               <td className="doc-item-actions">
@@ -176,6 +184,12 @@ function ClientFundsItemsSection({
           />
         </div>
         <div>{discount > 0 ? `(${formatMoney(discount, currency)})` : formatMoney(0, currency)}</div>
+        {vat > 0 && (
+          <>
+            <div>VAT {VAT_RATE_PERCENT}%</div>
+            <div>{formatMoney(vat, currency)}</div>
+          </>
+        )}
         <div className="doc-total-row">
           <strong>Total</strong>
           <select value={currency} onChange={(e) => onCurrencyChange(e.target.value)} aria-label="Currency">

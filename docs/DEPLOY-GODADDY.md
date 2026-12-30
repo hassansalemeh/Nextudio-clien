@@ -51,7 +51,7 @@ cPanel > **Setup Node.js App** > **Create Application**:
 | Application startup file | `app.js`                                     |
 
 Then in the **Environment variables** section add the variables from `.env.example` (section 8). At minimum
-`NODE_ENV`, `DATABASE_URL`, `PUBLIC_URL`, `STANDARD_MONTHLY_HOURS`. Do not add `PORT`: the host provides it.
+`NODE_ENV`, `DATABASE_URL`, `JWT_SECRET`, `PUBLIC_URL`, `STANDARD_MONTHLY_HOURS`. Do not add `PORT`: the host provides it.
 
 Click **Run NPM Install**, then **Restart**.
 
@@ -120,6 +120,7 @@ backups (see your Supabase project > Database > Backups); the command above is y
 |--------------------------|---------|----------------------------------------------------------------------------------|
 | `NODE_ENV`               | no      | `production`                                                                     |
 | `DATABASE_URL`           | **YES** | Supabase PostgreSQL connection string (contains the database password)          |
+| `JWT_SECRET`             | **YES** | signs the login token: random text of at least 32 characters, the server refuses to start without it |
 | `PUBLIC_URL`             | no      | `https://control.nextudio.co`                                                    |
 | `STANDARD_MONTHLY_HOURS` | no      | hours per month used for hourly labor cost (176 unless the company says otherwise)|
 | `PDF_BROWSER_PATH`       | no      | optional: full path of Chrome/Chromium for PDFs                                  |
@@ -129,8 +130,9 @@ backups (see your Supabase project > Database > Backups); the command above is y
 | `DATABASE_SSL`           | no      | optional: the database connection is encrypted by default; `false` only for a local database |
 | `TRUST_PROXY`, `COOKIE_SECURE`, `FORCE_HTTPS` | no | optional tuning, defaults are right for production            |
 
-There are **no other secrets**. Login sessions are random tokens stored (hashed) in the database, so there is no session
-secret to keep. Passwords are stored only as salted scrypt hashes. Keep safe: `DATABASE_URL`, and any backup files.
+There are **no other secrets**. The login token is a JWT signed with `JWT_SECRET`; each one names a session whose id is
+stored (hashed) in the database, so logging out or resetting a password ends it at once. Passwords are stored only as
+salted scrypt hashes. Keep safe: `DATABASE_URL`, `JWT_SECRET`, and any backup files.
 
 ## 9. Rolling back
 

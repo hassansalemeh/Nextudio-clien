@@ -8,3 +8,11 @@ export const Role = {
 } as const
 
 export type Role = (typeof Role)[keyof typeof Role]
+// The roles a member can have in a company (organization_members.role on the server).
+export const OrganizationRole = {
+  Owner: 'owner',
+  Admin: 'admin',
+  Employee: 'employee',
+} as const
+
+export type OrganizationRole = (typeof OrganizationRole)[keyof typeof OrganizationRole]

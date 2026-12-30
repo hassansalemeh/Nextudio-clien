@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { DOCUMENT_LANGUAGES } from '../../shared/i18n/documentLabels'
 import { idString, isoDate, optionalIdString, optionalIsoDate, optionalLongText, optionalText, roundMoney, text } from '../../shared'
 
-export const ESTIMATE_STATUSES = ['draft', 'pending', 'approved', 'rejected'] as const
+// draft, pending (sent), accepted (by the client, not invoiced yet), approved (turned into its invoice), rejected (declined)
+export const ESTIMATE_STATUSES = ['draft', 'pending', 'accepted', 'approved', 'rejected'] as const
 export const UNITS = ['sqm', 'lm', 'ls', 'pc', 'm3', 'sheet'] as const
 export const PRICING_METHODS = ['itemized', 'lump_sum'] as const
 const DISCOUNT_TYPES = ['fixed', 'percent'] as const
@@ -27,6 +28,8 @@ const estimateItemSchema = z.object({
   unit: z.unknown().optional(),
   unit_price: z.unknown().optional(),
   is_free: z.boolean({ error: 'is_free must be true or false' }).optional().default(false),
+  // VAT applies to this line (fixed rate, after the discount)
+  vat: z.boolean({ error: 'vat must be true or false' }).optional().default(false),
 })
 
 export const estimateItemsField = z.array(estimateItemSchema).max(MAX_ITEMS, `An estimate can have at most ${MAX_ITEMS} items`).optional().default([])

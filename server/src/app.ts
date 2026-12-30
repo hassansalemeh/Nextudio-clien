@@ -24,6 +24,7 @@ import { registerLetterEmailRoutes } from './modules/letter-emails/letter-emails
 import { registerDisbursementRoutes } from './modules/disbursements/disbursements.routes'
 import { registerPaymentRoutes } from './modules/payments/payments.routes'
 import { registerSiteAccountsRoutes } from './modules/site-accounts/site-accounts.routes'
+import { registerBooksRoutes } from './modules/books/books.routes'
 import { registerDocumentRoutes } from './modules/documents/documents.routes'
 import { registerProjectRoutes } from './modules/projects/projects.routes'
 import { registerAssignmentRoutes } from './modules/assignments/assignments.routes'
@@ -80,6 +81,7 @@ registerLetterEmailRoutes(app)
 registerDisbursementRoutes(app)
 registerPaymentRoutes(app)
 registerSiteAccountsRoutes(app)
+registerBooksRoutes(app)
 registerDocumentRoutes(app)
 registerClientRoutes(app)
 registerEmployeeRoutes(app)

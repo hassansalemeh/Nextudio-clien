@@ -1,0 +1,577 @@
+/* Invoices and Estimates: the paper as it is printed, and the editor that writes it.
+   Kept in its own file: the two screens and their papers are the only users. */
+
+/* ---- the paper (preview of an invoice, an estimate or a fee invoice) ---- */
+.ivStp {
+  margin-top: 14px;
+}
+
+.ivPaper {
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid #dddddd;
+  color: #111111;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  white-space: normal;
+}
+
+.ivPaper .ivHead {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 22px 20px 14px;
+}
+
+.ivPaper .ivLogo img {
+  display: block;
+  width: 170px;
+  height: auto;
+  margin-top: 8px;
+}
+
+.ivPaper .ivRight {
+  font-size: 12px;
+  text-align: right;
+}
+
+.ivPaper .ivRight h3 {
+  margin: 0;
+  color: #111111;
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.5px;
+}
+
+.ivPaper .ivSummary {
+  margin: 4px 0 12px;
+  color: #888888;
+}
+
+.ivPaper .ivCo b {
+  font-size: 13px;
+}
+
+.ivPaper .ivMid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-top: 1px solid #dddddd;
+}
+
+.ivPaper .ivTo span {
+  display: block;
+  color: #999999;
+}
+
+.ivPaper .ivMeta {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 3px 12px;
+  align-content: start;
+  margin: 0;
+  font-size: 12px;
+}
+
+.ivPaper .ivMeta dt {
+  font-weight: 700;
+  text-align: right;
+}
+
+.ivPaper .ivMeta dd {
+  margin: 0;
+}
+
+.ivPaper .ivMeta .ivHl {
+  padding: 3px 6px;
+  background: #f0f0f0;
+}
+
+.ivPaper .ivTots {
+  max-width: 400px;
+  margin: 12px 20px 0 auto;
+}
+
+.ivPaper .ivFeeTots {
+  max-width: 360px;
+  margin: 12px 20px 0 auto;
+}
+
+.ivPaper.ivPaper table {
+  width: 100%;
+  margin: 0;
+  border-collapse: collapse;
+}
+
+.ivPaper.ivPaper th {
+  padding: 7px 12px;
+  background: #000000;
+  border: 0;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.ivPaper.ivPaper td {
+  padding: 7px 12px;
+  border: 0;
+  border-bottom: 2px solid #e6e6e6;
+  color: #111111;
+  font-size: 12px;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+.ivPaper.ivPaper :is(th, td).ivN {
+  text-align: right;
+}
+
+.ivPaper.ivPaper td.ivSv,
+.ivPaper.ivPaper td.ivWide {
+  width: 100%;
+  min-width: 240px;
+  white-space: normal;
+}
+
+.ivPaper .ivSv div {
+  margin-top: 3px;
+  color: #555555;
+  font-size: 12px;
+}
+
+.ivPaper .ivSv .ivVt {
+  color: #888888;
+  font-size: 11px;
+}
+
+.ivPaper.ivPaper .ivMu {
+  color: #888888;
+}
+
+.ivPaper .ivNote {
+  padding: 16px 20px 0;
+  font-size: 12px;
+}
+
+.ivPaper .ivNote div {
+  margin-top: 4px;
+  color: #444444;
+}
+
+.ivPaper .ivFoot {
+  padding: 14px 20px 18px;
+  color: #888888;
+  font-size: 12px;
+  text-align: center;
+}
+
+.ivPaper .ivAcc {
+  margin: 10px 20px 0;
+  padding: 14px 0 18px;
+  border-top: 2px solid #dddddd;
+  font-size: 12px;
+}
+
+.ivPaper .ivAcc h4 {
+  margin: 0 0 6px;
+  color: #111111;
+  font-size: 14px;
+}
+
+.ivPaper .ivAcc p {
+  margin: 0 0 10px;
+  color: #555555;
+}
+
+.ivPaper .ivAccGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+
+.ivPaper .ivAccCol > b {
+  display: block;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #cccccc;
+}
+
+.ivPaper .ivAccLine {
+  min-height: 18px;
+  padding: 10px 0 4px;
+  border-bottom: 1px solid #cccccc;
+}
+
+.ivPaper .ivAccLine span {
+  margin-right: 6px;
+  color: #777777;
+}
+
+.ivPaper .ivAccLine.ivAccSig {
+  min-height: 52px;
+}
+
+.ivPaper .ivAccSig img {
+  max-height: 48px;
+  vertical-align: bottom;
+}
+
+/* a heading row across the invoices table */
+.ivGroup.ivGroup td {
+  padding-top: 10px;
+  background: #f2f2f2;
+}
+
+/* the buttons over the invoices table, and the line that says what just happened */
+.ivBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+/* ---- the editor: the paper with fields where its words go ---- */
+.ive {
+  background: #ffffff;
+  border: 1px solid #dddddd;
+  color: #111111;
+  font-size: 13px;
+}
+
+/* the class is written three times so that these fields win over the page's own field styles */
+.ive.ive.ive :is(input, textarea, select) {
+  box-sizing: border-box;
+  width: auto;
+  min-height: 0;
+  padding: 6px 8px;
+  background: #ffffff;
+  border: 1px solid #cfd8e3;
+  border-radius: 6px;
+  color: #111111;
+  font: inherit;
+}
+
+.ive.ive.ive :is(input, select) {
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.ive.ive.ive :is(input, textarea):focus {
+  border-color: #5b9cff;
+  outline: 2px solid #9ec5ff;
+}
+
+.ive.ive.ive input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+}
+
+.iveTop {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px;
+}
+
+.iveLogo img {
+  width: 170px;
+  margin-top: 10px;
+}
+
+.iveHd {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  min-width: 280px;
+  max-width: 400px;
+}
+
+.ive.ive.ive .iveHd input {
+  width: 100%;
+  text-align: right;
+}
+
+.ive.ive.ive .iveHd input.iveTitle {
+  padding: 2px 8px;
+  border-color: transparent;
+  font-size: 26px;
+}
+
+.ive.ive.ive .iveHd input.iveSum {
+  font-style: italic;
+}
+
+.iveCo {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  text-align: right;
+}
+
+.iveMid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  border-top: 1px solid #e3e3e3;
+}
+
+.iveCust {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 260px;
+  padding: 12px;
+  border: 1px solid #e1e1e1;
+  border-radius: 8px;
+}
+
+.ive.ive.ive .iveCust :is(input, select) {
+  width: 100%;
+}
+
+.iveQa {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 10px;
+  background: #fafafa;
+  border: 1px dashed #bbbbbb;
+  border-radius: 8px;
+}
+
+.iveCk {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.ive.ive.ive .iveCk input {
+  width: 18px;
+}
+
+.iveLb {
+  color: #888888;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ivePj {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: #888888;
+  font-size: 11px;
+}
+
+.iveMeta {
+  display: grid;
+  grid-template-columns: auto 170px;
+  gap: 8px 12px;
+  align-items: center;
+  align-content: start;
+  margin: 0;
+}
+
+.iveMeta dt {
+  font-weight: 600;
+  text-align: right;
+}
+
+.iveMeta dd {
+  margin: 0;
+}
+
+.ive.ive.ive .iveMeta input {
+  width: 100%;
+}
+
+.iveTab {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.iveTab.iveTab th {
+  padding: 10px 12px;
+  background: #f1f4f7;
+  border: 0;
+  color: #111111;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.iveTab.iveTab td {
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid #eeeeee;
+  vertical-align: top;
+  white-space: normal;
+}
+
+.iveTab.iveTab td:first-child {
+  width: 55%;
+}
+
+.iveTab.iveTab :is(th, td).iveN {
+  text-align: right;
+}
+
+.iveTab.iveTab :is(th, td).iveC {
+  text-align: center;
+}
+
+.ive.ive.ive .iveTab td input[type='number'] {
+  width: 100px;
+  text-align: right;
+}
+
+.ive.ive.ive .iveTab td:first-child input {
+  display: block;
+  width: 100%;
+  font-weight: 600;
+}
+
+.ive.ive.ive .iveTab textarea {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  color: #555555;
+}
+
+.iveAdd {
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  color: #1f5fd1;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.iveX {
+  background: none;
+  border: 0;
+  color: #999999;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.iveTots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 460px;
+  margin-left: auto;
+  padding: 12px 20px;
+}
+
+.iveTots > div {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 14px;
+}
+
+.iveTots b {
+  min-width: 110px;
+  text-align: right;
+}
+
+.iveTots small {
+  color: #888888;
+}
+
+.iveTots .iveBig {
+  padding-top: 8px;
+  border-top: 1px solid #e3e3e3;
+}
+
+.iveTots .iveDue {
+  font-size: 15px;
+}
+
+.ive.ive.ive .iveDisc input {
+  width: 150px;
+}
+
+.ive.ive.ive .iveDisc input[type='number'] {
+  width: 80px;
+}
+
+.ive.ive.ive .iveDisc select {
+  width: 64px;
+}
+
+.iveNt {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 20px;
+  border-top: 1px solid #eeeeee;
+}
+
+.ive.ive.ive .iveNt > :is(textarea, input) {
+  width: 100%;
+}
+
+.iveG2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.iveG2 label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ive.ive.ive .iveG2 input {
+  width: 100%;
+}
+
+.iveSig {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.iveSig img {
+  max-height: 48px;
+  background: #ffffff;
+  border: 1px solid #eeeeee;
+}
+
+.iveAct {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 14px 20px;
+  border-top: 1px solid #eeeeee;
+}
+
+.iveAct p {
+  flex-basis: 100%;
+}

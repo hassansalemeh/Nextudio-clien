@@ -30,6 +30,7 @@ import SiteVisitsPage from '../features/site-visits/pages/SiteVisitsPage'
 import SiteAccountsPage from '../features/site-accounts/pages/SiteAccountsPage'
 import { circleNavigate } from '../features/site-accounts/circleTransition'
 import AssistantPage from '../features/assistant/pages/AssistantPage'
+import BooksPage from '../features/books/pages/BooksPage'
 import AssignWorkPage from '../features/work-assignments/pages/AssignWorkPage'
 import TimeTrackingPage from '../features/time-tracking/pages/TimeTrackingPage'
 
@@ -99,8 +100,16 @@ function App() {
   // It is switched on per company: for everyone else neither the button nor the space exists (and the
   // server refuses its API regardless).
   const hasSiteAccounts = !isEmployee && user.siteAccountsEnabled
+  // Books (the accounting module) is switched on per company too, and is a full-screen space of its own in the
+  // same way. Once its history is imported, Site Accounts is archived: still reachable to read, from a quieter
+  // link, and the server refuses every change to it.
+  const hasBooks = !isEmployee && user.booksEnabled === true
+  const siteAccountsArchived = hasSiteAccounts && user.siteAccountsArchived === true
   if (hasSiteAccounts && location.pathname.startsWith('/site-accounts')) {
     return <SiteAccountsPage />
+  }
+  if (hasBooks && location.pathname.startsWith('/books')) {
+    return <BooksPage />
   }
 
   // The Assistant is a full-screen space too (like a chat app), for admins only
@@ -181,8 +190,12 @@ function App() {
             <span>Assistant</span>
             <span aria-hidden="true">→</span>
           </button>}
-          {hasSiteAccounts && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/site-accounts')}>
-            <span>Site Accounts</span>
+          {hasBooks && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/books')}>
+            <span>Books</span>
+            <span aria-hidden="true">→</span>
+          </button>}
+          {hasSiteAccounts && !siteAccountsArchived && <button type="button" className="sidebar-space-link" onClick={(event) => openSpace(event, '/site-accounts')}>
+            <span>{siteAccountsArchived ? 'Site Accounts (archived)' : 'Site Accounts'}</span>
             <span aria-hidden="true">→</span>
           </button>}
           {isEmployee && <span className="employee-name">{user.employeeName}</span>}

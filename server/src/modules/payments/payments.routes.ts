@@ -42,7 +42,7 @@ export function registerPaymentRoutes(app: Express) {
     try {
       const organizationId = organizationIdOf(req)
       const id = req.params.paymentId
-      await correctPayment(organizationId, id, req.body)
+      await correctPayment(organizationId, id, req.body, req.user!.id)
       res.json(await loadPayment(organizationId, id))
     } catch (err) {
       sendError(res, err, 'Failed to correct the payment')
