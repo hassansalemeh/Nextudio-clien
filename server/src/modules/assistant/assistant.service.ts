@@ -2,6 +2,7 @@ import { RateLimiter } from '../../middleware/security'
 import { HttpError, describeError } from '../../shared'
 import { createLlmClientFromEnv } from './llm/openAiLlmClient'
 import type { ChatMessage, LlmClient } from './llm/types'
+import { MessageRole } from './messageRole'
 import { askAssistant } from './orchestrator'
 import * as assistantRepository from './assistant.repository'
 
@@ -91,7 +92,7 @@ export async function ask(organizationId: string, userId: string, question: stri
     history = conversation.messages
       .slice(-MAX_HISTORY_MESSAGES)
       .map((message): ChatMessage =>
-        message.role === 'user' ? { role: 'user', content: message.content } : { role: 'assistant', content: message.content },
+        message.role === MessageRole.User ? { role: MessageRole.User, content: message.content } : { role: MessageRole.Assistant, content: message.content },
       )
   }
 

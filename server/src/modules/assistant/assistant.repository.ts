@@ -1,4 +1,5 @@
 import { prisma } from '../../db'
+import { MessageRole } from './messageRole'
 
 // Is the assistant switched on for this company? (organizations.assistant_enabled, off by default)
 export async function selectAssistantEnabled(organizationId: string): Promise<boolean> {
@@ -141,7 +142,7 @@ export async function selectConversation(organizationId: string, conversationId:
     created_by: names.get(row.created_by_user_id.toString()) ?? FORMER_MEMBER,
     messages: messages.map((message) => ({
       id: message.id.toString(),
-      role: message.role as 'user' | 'assistant',
+      role: message.role as MessageRole,
       content: message.content,
       sources: message.sources,
       asked_by: message.user_id ? (names.get(message.user_id.toString()) ?? FORMER_MEMBER) : null,
@@ -175,11 +176,11 @@ export async function saveExchange(entry: {
       id = created.id
     }
     await tx.assistant_messages.create({
-      data: { conversation_id: id, role: 'user', content: entry.question, user_id: BigInt(entry.userId) },
+      data: { conversation_id: id, role: MessageRole.User, content: entry.question, user_id: BigInt(entry.userId) },
       select: { id: true },
     })
     await tx.assistant_messages.create({
-      data: { conversation_id: id, role: 'assistant', content: entry.answer, sources: entry.sources as object },
+      data: { conversation_id: id, role: MessageRole.Assistant, content: entry.answer, sources: entry.sources as object },
       select: { id: true },
     })
     return id.toString()

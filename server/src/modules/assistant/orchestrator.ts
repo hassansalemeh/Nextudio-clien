@@ -1,5 +1,6 @@
 import { buildSystemPrompt } from './llm/systemPrompt'
 import type { ChatMessage, LlmClient } from './llm/types'
+import { MessageRole } from './messageRole'
 import { toolDefinitionsForModel } from './tools/index'
 import {runTool,type ToolResult} from './tools/runTool'
 
@@ -33,7 +34,7 @@ function collectSources(data: unknown, into: Map<string, Source>) {
 // The manager: talks to the AI, runs the tools it asks for, until it gives a final answer
 export async function askAssistant(llm: LlmClient, organizationId: string, question: string, history: ChatMessage[] = []): Promise<AskResult> {
   // 1. The conversation starts with our rules, then the earlier messages (follow-ups), then the question
-  const messages: ChatMessage[] = [{ role: 'system', content: buildSystemPrompt() }, ...history, { role: 'user', content: question }]
+  const messages: ChatMessage[] = [{ role: 'system', content: buildSystemPrompt() }, ...history, { role: MessageRole.User, content: question }]
   const tools = toolDefinitionsForModel()
   const usage = { promptTokens: 0, completionTokens: 0 }
   const toolCalls: AskResult['toolCalls'] = []
@@ -52,7 +53,7 @@ export async function askAssistant(llm: LlmClient, organizationId: string, quest
     }
 
     // 4. Tool request: remember it, run each tool through the guard (for THIS company), add the results
-    messages.push({ role: 'assistant', content: '', toolCalls: reply.calls })
+    messages.push({ role: MessageRole.Assistant, content: '', toolCalls: reply.calls })
     for (const call of reply.calls) {
       const result = await runTool(organizationId, call.name, call.args)
       toolCalls.push({ name: call.name, args: call.args, ok: result.ok })

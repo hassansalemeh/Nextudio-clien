@@ -1,6 +1,7 @@
 // the translator (the real AI that keeps the contract)
 
 import OpenAI, { AzureOpenAI } from 'openai'
+import { MessageRole } from '../messageRole'
 import type { ChatMessage, LlmClient, LlmReply, ToolCall, ToolDefinition } from './types'
 
 // The real AI. One class for every provider that speaks the OpenAI "chat completions" format:
@@ -43,12 +44,14 @@ export class OpenAiLlmClient implements LlmClient {
   }
 }
 
-// Our message shape -> the provider's message shape
+// Our message shape -> the provider's message shape.
+// The quoted roles on the right ('user', 'assistant', ...) are the PROVIDER's words, checked by its own types:
+// this is the one place where our MessageRole is turned into them.
 function toOpenAiMessage(message: ChatMessage): OpenAI.Chat.Completions.ChatCompletionMessageParam {
   if (message.role === 'tool') {
     return { role: 'tool', tool_call_id: message.toolCallId, content: message.content }
   }
-  if (message.role === 'assistant' && message.toolCalls?.length) {
+  if (message.role === MessageRole.Assistant && message.toolCalls?.length) {
     return {
       role: 'assistant',
       content: message.content || null,
@@ -59,7 +62,9 @@ function toOpenAiMessage(message: ChatMessage): OpenAI.Chat.Completions.ChatComp
       })),
     }
   }
-  return { role: message.role, content: message.content }
+  if (message.role === MessageRole.User) return { role: 'user', content: message.content }
+  if (message.role === MessageRole.Assistant) return { role: 'assistant', content: message.content }
+  return { role: 'system', content: message.content }
 }
 
 // The AI sends tool arguments as text. Broken text becomes {} and the tool's own check refuses it.
