@@ -1,7 +1,12 @@
 import 'dotenv/config'
 import { app } from './app'
 import { isProduction } from './middleware/security'
+import { assertJwtSecret } from './modules/auth/auth.token'
 import { startReminderScheduler } from './modules/reminders/reminders.scheduler'
+
+// Logins are signed with JWT_SECRET: in production the server refuses to start without it (or with one that
+// is too short) instead of running with logins nobody can trust
+assertJwtSecret()
 
 // The host (GoDaddy / Passenger) supplies the port in PORT; 4000 is only the local development default
 const port = process.env.PORT ?? 4000

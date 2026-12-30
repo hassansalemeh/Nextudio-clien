@@ -1,3 +1,4 @@
+import type { OrganizationRole } from "../../shared/lib/role"
 export type SiteVisit = {
   id: string
   member_id: string
@@ -39,7 +40,7 @@ export type SiteVisitSummary = {
 export type SiteVisitor = {
   id: string
   name: string
-  role: 'owner' | 'admin' | 'employee'
+  role: OrganizationRole
 }
 
 export type CreateSiteVisitInput = {

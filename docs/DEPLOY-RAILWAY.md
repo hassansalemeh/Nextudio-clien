@@ -10,10 +10,13 @@ The app runs as one Docker container (website + API + Chromium for PDFs). The da
 | Name | Value |
 |---|---|
 | `DATABASE_URL` | the existing Supabase connection string (session pooler) |
+| `JWT_SECRET` | **secret.** Signs the login token. Random text of at least 32 characters, generated once with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`. The server refuses to start without it. |
 | `PUBLIC_URL` | `https://control.nextudio.co` |
 | `STANDARD_MONTHLY_HOURS` | `176` |
 
 Do **not** set `PORT`: Railway provides it and the app listens on `process.env.PORT`.
+Add `JWT_SECRET` **before** deploying a version that needs it: without it the new version does not start, its
+health check fails and Railway keeps the previous version running. Changing its value later logs everyone out.
 `NODE_ENV`, `PDF_BROWSER_PATH` and `PDF_NO_SANDBOX` are already set inside the image.
 
 To enable "Send by Email" on quotations, set `RESEND_API_KEY` (from the [Resend](https://resend.com) dashboard)

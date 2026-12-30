@@ -26,6 +26,12 @@ async function main() {
 
   console.log('\n2. Environment variables (names only, values are never shown)')
   for (const name of REQUIRED_ENV) process.env[name] ? ok(`${name} is set`) : fail(`${name} is MISSING`)
+  // signs the login token: the server does not start in production without it (modules/auth/auth.token.ts)
+  const jwtSecret = process.env.JWT_SECRET
+  if (jwtSecret && jwtSecret.length >= 32) ok('JWT_SECRET is set')
+  else if (jwtSecret) fail('JWT_SECRET is shorter than 32 characters')
+  else if (process.env.NODE_ENV === 'production') fail('JWT_SECRET is MISSING')
+  else warn('JWT_SECRET is not set (required in production)')
   for (const name of RECOMMENDED_ENV) process.env[name] ? ok(`${name} is set`) : warn(`${name} is not set`)
   for (const name of OPTIONAL_ENV) if (process.env[name]) ok(`${name} is set (optional)`)
   if (process.env.PUBLIC_URL && !process.env.PUBLIC_URL.startsWith('https://')) warn('PUBLIC_URL should start with https://')

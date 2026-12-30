@@ -10,6 +10,7 @@
 // this user is the only admin/owner of an organization they belong to.
 import readline from 'readline/promises'
 import { pool, withTransaction } from '../db'
+import { OrganizationRole } from '../shared'
 
 async function confirm(question: string): Promise<boolean> {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout })
@@ -63,7 +64,7 @@ async function main() {
   }
 
   for (const m of memberships.rows) {
-    if (m.role !== 'admin' && m.role !== 'owner') continue
+    if (m.role !== OrganizationRole.Admin && m.role !== OrganizationRole.Owner) continue
     const others = await pool.query(
       `SELECT 1 FROM organization_members WHERE organization_id = $1 AND user_id <> $2 AND role IN ('owner', 'admin') LIMIT 1`,
       [m.organization_id, userId]
