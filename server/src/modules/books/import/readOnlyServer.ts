@@ -1,6 +1,6 @@
 import express from 'express'
 import type { AddressInfo } from 'net'
-import { Role } from '../../../shared'
+import { Role,OrganizationRole } from '../../../shared'
 import { registerEstimateRoutes } from '../../estimates/estimates.routes'
 import { registerInvoiceRoutes } from '../../invoices/invoices.routes'
 import { registerBooksRoutes } from '../books.routes'
@@ -19,7 +19,7 @@ export async function startReadOnlyBooks(organization: { id: string; name: strin
       id: '0',
       email: '',
       role: Role.Admin,
-      organizationRole: 'admin',
+      organizationRole: OrganizationRole.Admin,
       organizationId: organization.id,
       organizationName: organization.name,
       siteAccountsEnabled: false,
