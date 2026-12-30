@@ -2,6 +2,7 @@ import { useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Link } from 'react-router-dom'
+import { MessageRole } from '../messageRole'
 import type { ChatBubble } from '../types'
 import styles from '../Assistant.module.css'
 
@@ -14,7 +15,7 @@ type Props = {
 function MessageBubble({ bubble, onRetry }: Props) {
   const [copied, setCopied] = useState(false)
 
-  if (bubble.role === 'user') {
+  if (bubble.role === MessageRole.User) {
     return (
       <div className={styles.userRow}>
         <div className={`${styles.bubble} ${styles.user}`}>{bubble.content}</div>

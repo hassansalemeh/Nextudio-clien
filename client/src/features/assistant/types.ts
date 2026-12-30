@@ -1,3 +1,5 @@
+import type { MessageRole } from './messageRole'
+
 // A link under an answer to the record it came from (e.g. a project)
 export type Source = { type: string; id: string; label: string; path: string }
 
@@ -12,7 +14,7 @@ export type ConversationSummary = {
 // One message as the server saved it
 export type SavedMessage = {
   id: string
-  role: 'user' | 'assistant'
+  role: MessageRole
   content: string
   sources: Source[]
   asked_by: string | null // who asked (only on questions)
@@ -30,7 +32,7 @@ export type Conversation = {
 // One bubble on the screen: a saved message, the question being asked right now, or a failed answer
 export type ChatBubble = {
   key: string
-  role: 'user' | 'assistant'
+  role: MessageRole
   content: string
   sources?: Source[]
   askedBy?: string | null

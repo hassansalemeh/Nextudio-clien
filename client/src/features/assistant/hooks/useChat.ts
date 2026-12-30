@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getErrorMessage } from '../../../shared/lib/apiError'
 import { askAssistant, fetchConversation } from '../api'
+import { MessageRole } from '../messageRole'
 import type { ChatBubble, Conversation } from '../types'
 
 const SLOW_AFTER_MS = 20000 // after 20 s, tell the admin it's taking longer than usual
@@ -71,7 +72,7 @@ export function useChat(conversationId: string | null, onAnswered: (savedConvers
     const askedIn = conversationId
 
     // The question shows at once; the answer comes when the server replies
-    setBubbles([...previous, { key: `asking-${runId}`, role: 'user', content: question }])
+    setBubbles([...previous, { key: `asking-${runId}`, role: MessageRole.User, content: question }])
     setWaiting(true)
     setSlow(false)
     const timer = window.setTimeout(() => setSlow(true), SLOW_AFTER_MS)
@@ -79,7 +80,7 @@ export function useChat(conversationId: string | null, onAnswered: (savedConvers
     try {
       const result = await askAssistant(question, askedIn, controller.signal)
       if (runId !== runRef.current) return
-      setBubbles((current) => [...current, { key: `answer-${runId}`, role: 'assistant', content: result.answer, sources: result.sources }])
+      setBubbles((current) => [...current, { key: `answer-${runId}`, role: MessageRole.Assistant, content: result.answer, sources: result.sources }])
       setWaiting(false)
       onAnswered(result.conversationId)
       if (askedIn === result.conversationId) {
@@ -90,7 +91,7 @@ export function useChat(conversationId: string | null, onAnswered: (savedConvers
     } catch (err) {
       if (runId !== runRef.current) return
       const message = controller.signal.aborted ? 'Stopped.' : getErrorMessage(err, 'The assistant could not answer right now.')
-      setBubbles((current) => [...current, { key: `failed-${runId}`, role: 'assistant', content: message, failed: true }])
+      setBubbles((current) => [...current, { key: `failed-${runId}`, role: MessageRole.Assistant, content: message, failed: true }])
     } finally {
       window.clearTimeout(timer)
       if (runId === runRef.current) {
@@ -110,7 +111,7 @@ export function useChat(conversationId: string | null, onAnswered: (savedConvers
   function retry() {
     const failed = bubbles[bubbles.length - 1]
     const question = bubbles[bubbles.length - 2]
-    if (waiting || !failed?.failed || question?.role !== 'user') return
+    if (waiting || !failed?.failed || question?.role !== MessageRole.User) return
     void ask(question.content, bubbles.slice(0, -2))
   }
 
