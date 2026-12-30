@@ -32,7 +32,7 @@ export type AuthUser = {
 };
 
 export const SESSION_DAYS = 7;
-export const SESSION_COOKIE = "session";
+export const SESSION_COOKIE = "nx_session";
 
 // The login token (a signed JWT, see auth.token.ts) lives in an HttpOnly cookie and nowhere else: page scripts
 // can't read it, it is only sent over HTTPS in production, and SameSite=Strict keeps other websites from using it.
