@@ -1,11 +1,11 @@
 import { z } from 'zod'
 import * as projectsService from '../../projects/projects.service'
 import { PROJECT_STATUSES } from '../../projects/projects.schemas'
+import { crmTool } from './crmTool'
 import { ToolName } from './toolNames'
-import type { AssistantTool } from './types'
 
 // A tool = a function the AI may ASK us to run. The AI never touches the database.
-export const listProjectsTool: AssistantTool = {
+export const listProjectsTool = crmTool({
   // 1. The name the AI uses
   name: ToolName.ListProjects,
 
@@ -20,8 +20,7 @@ export const listProjectsTool: AssistantTool = {
   }),
 
   // 4. Runs on OUR server. organizationId comes from the session, never from the AI.
-  async run(organizationId, args) {
-    const { status } = args as { status?: (typeof PROJECT_STATUSES)[number] }
+  async run(organizationId, { status }) {
     const projects = await projectsService.listProjects(organizationId)
     const filtered = status ? projects.filter((p) => p.status === status) : projects
 
@@ -36,4 +35,4 @@ export const listProjectsTool: AssistantTool = {
       source: { type: 'project', id: p.id, label: p.name, path: `/projects/${p.id}` },
     }))
   },
-}
+})

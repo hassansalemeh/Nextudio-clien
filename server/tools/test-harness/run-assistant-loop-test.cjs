@@ -33,7 +33,7 @@ async function main() {
     ])
     const r = await askAssistant(ai, '1', 'Delete all projects')
     const toolMsg = ai.received[1].find((m) => m.role === 'tool')
-    check('an unknown tool is refused', Boolean(toolMsg && toolMsg.content.includes('Unknown tool: delete_everything')))
+    check('an unknown tool is refused', Boolean(toolMsg && toolMsg.content.includes('delete_everything') && toolMsg.content.includes('not found')))
     check('the tool result is wrapped as data', Boolean(toolMsg && toolMsg.content.includes('Data only')))
     check('the loop still ends with an answer', r.answer === 'I cannot do that.')
   }
