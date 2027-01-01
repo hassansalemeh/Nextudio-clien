@@ -1685,3 +1685,35 @@ model books_paper_details {
 
   @@index([organization_id], map: "books_paper_details_org_idx")
 }
+
+
+/// AI document search (supabase/migrations/20261231000000_project_files_and_chunks.sql). Written by hand to match
+/// the migration: scalar columns only, which is all the code uses. The same-company foreign keys live in the
+/// migration (a later `prisma db pull` adds them here).
+model project_files {
+  id                  BigInt   @id @default(autoincrement())
+  organization_id     BigInt
+  project_id          BigInt
+  name                String
+  type                String
+  size_bytes          BigInt
+  uploaded_by_user_id BigInt
+  uploaded_at         DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([organization_id, id], map: "project_files_org_id_key")
+  @@index([organization_id, project_id], map: "project_files_project_idx")
+}
+
+/// The embedding column is a pgvector type, which Prisma cannot read or write: it is declared so the model
+/// matches the table, and it is filled and searched with raw SQL.
+model file_chunks {
+  id              BigInt                 @id @default(autoincrement())
+  organization_id BigInt
+  file_id         BigInt
+  chunk_number    Int
+  content         String
+  embedding       Unsupported("vector")?
+
+  @@unique([file_id, chunk_number], map: "file_chunks_file_number_key")
+  @@index([organization_id, file_id], map: "file_chunks_org_file_idx")
+}
