@@ -79,7 +79,7 @@ async function startBooksHarness(tag, { build = process.env.BOOKS_TEST_SKIP_BUIL
   const { PGlite } = require(require.resolve('@electric-sql/pglite', { paths: [SERVER_DIR] }))
   const { btree_gist } = require(require.resolve('@electric-sql/pglite/contrib/btree_gist', { paths: [SERVER_DIR] }))
 
-  const db = new PGlite({ extensions: { btree_gist } })
+  const db = new PGlite({ extensions: { btree_gist, vector: require(require.resolve('@electric-sql/pglite-pgvector', { paths: [SERVER_DIR] })).vector } })
   await db.waitReady
   // the whole codebase assumes a UTC database clock (see run-payment-receipt-test.cjs)
   await db.exec("SET TIME ZONE 'UTC'")

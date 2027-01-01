@@ -101,7 +101,7 @@ async function main() {
   const { PGlite } = require(require.resolve('@electric-sql/pglite', { paths: [SERVER_DIR] }))
   const { btree_gist } = require(require.resolve('@electric-sql/pglite/contrib/btree_gist', { paths: [SERVER_DIR] }))
 
-  const db = new PGlite({ extensions: { btree_gist } })
+  const db = new PGlite({ extensions: { btree_gist, vector: require(require.resolve('@electric-sql/pglite-pgvector', { paths: [SERVER_DIR] })).vector } })
   await db.waitReady
   // PGlite defaults its session TimeZone to the host machine's local zone, not UTC. Supabase's real
   // Postgres defaults to UTC (the app never SETs it), and the whole codebase assumes a UTC DB/server
