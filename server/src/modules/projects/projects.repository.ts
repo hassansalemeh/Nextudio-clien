@@ -236,6 +236,7 @@ const PROJECT_CHILD_TABLES = [
   'work_entries',
   'project_services',
   'money_locations',
+  'project_files',
 ]
 
 export async function deleteProjectChildren(client: PoolClient, projectId: string) {
