@@ -88,7 +88,7 @@ async function main() {
   const { btree_gist } = require(require.resolve('@electric-sql/pglite/contrib/btree_gist', { paths: [SERVER_DIR] }))
   const jwt = require(require.resolve('jsonwebtoken', { paths: [SERVER_DIR] }))
 
-  const db = new PGlite({ extensions: { btree_gist } })
+  const db = new PGlite({ extensions: { btree_gist, vector: require(require.resolve('@electric-sql/pglite-pgvector', { paths: [SERVER_DIR] })).vector } })
   await db.waitReady
   // Supabase's Postgres runs in UTC and the code assumes it; PGlite would default to this machine's zone
   await db.exec("SET TIME ZONE 'UTC'")
