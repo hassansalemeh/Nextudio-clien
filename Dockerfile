@@ -15,7 +15,8 @@ RUN npm --prefix server ci \
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production \
     PDF_BROWSER_PATH=/usr/bin/chromium \
-    PDF_NO_SANDBOX=true
+    PDF_NO_SANDBOX=true \
+    MODELS_DIR=/home/node/models
 # chromium + fonts (Liberation = Arial-compatible, DejaVu/Noto = wide character coverage for names and text)
 RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-dejavu-core fonts-noto-core ca-certificates \

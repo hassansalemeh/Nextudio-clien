@@ -1,8 +1,9 @@
-// Document upload test (ingestion pipeline, part 1): zero production connection.
+// Document upload test (the ingestion pipeline: upload, extract, chunk, vector, save): zero production connection.
 //
 // Boots the real Express server (server/dist/app.js) against an in-memory PGlite database (same technique
 // as run-isolation-tests.cjs), then uploads the invented documents in ./fixtures through the real HTTP API
 // and checks what was saved: the document's record, its chunks, and that another company can never reach them.
+// The vectors come from the stand-in embedder (EMBEDDING_PROVIDER=fake): no model is downloaded or loaded here.
 // Nothing here ever touches DATABASE_URL from server/.env.
 //
 // Usage (from the repo root):
@@ -152,6 +153,7 @@ async function main() {
   log('patched pg.Pool to route through in-memory PGlite')
 
   process.env.DATABASE_URL = 'postgres://pglite-fake-host/pglite' // never actually dialed
+  process.env.EMBEDDING_PROVIDER = 'fake' // the stand-in embedder: instant, no model
   const migrationFiles = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort()
   for (const file of migrationFiles) {
     await db.exec(fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8'))
@@ -228,7 +230,17 @@ async function main() {
     record('every chunk carries the company of the admin who uploaded it', chunks.every((c) => String(c.organization_id) === String(orgIdA)))
     record('no chunk is longer than 500 characters', chunks.every((c) => c.content.length <= 500), `longest=${Math.max(...chunks.map((c) => c.content.length))}`)
     record('each chunk starts with the end of the one before it (the overlap)', chunks.slice(1).every((c, i) => chunks[i].content.includes(c.content.slice(0, 40))))
-    record('the vector is empty for now (part 2 fills it)', chunks.every((c) => c.embedding === null))
+    const sizes = (await db.query('select vector_dims(embedding) as size from file_chunks where file_id = $1', [word.json?.id])).rows
+    record('every chunk has its vector, 1024 numbers long', sizes.length === chunks.length && sizes.every((r) => Number(r.size) === 1024), `sizes=${[...new Set(sizes.map((r) => r.size))].join(',')}`)
+    record('no chunk was saved without a vector', (await count('select count(*) as n from file_chunks where embedding is null')) === 0)
+
+    // a search the way Flow 2 will do it: the question becomes a vector, and the database returns the nearest chunks
+    const { fakeEmbedder } = require(path.join(SERVER_DIR, 'dist', 'modules', 'project-files', 'embedder.js'))
+    const [questionVector] = await fakeEmbedder.embed(['payment terms on signing and handover'])
+    const nearest = (
+      await db.query('select content from file_chunks where organization_id = $1 and file_id = $2 order by embedding <=> $3::vector limit 1', [orgIdA, word.json?.id, `[${questionVector.join(',')}]`])
+    ).rows[0]
+    record('a vector search returns the chunk that holds the answer', Boolean(nearest) && nearest.content.includes('Payment terms'))
     record('the Arabic text is kept', chunks.some((c) => /[\u0600-\u06FF]{3,}/.test(c.content)))
 
     const rows = (await db.query('select content from file_chunks where file_id = $1 order by chunk_number', [excel.json?.id])).rows
@@ -280,6 +292,11 @@ async function main() {
       "company B's chunks carry company B, never company A",
       (await count('select count(*) as n from file_chunks where file_id = $1 and organization_id <> $2', [ownB.json?.id, orgIdB])) === 0,
     )
+
+    const seenByB = (
+      await db.query('select organization_id from file_chunks where organization_id = $1 order by embedding <=> $2::vector limit 50', [orgIdB, `[${questionVector.join(',')}]`])
+    ).rows
+    record("a vector search filtered on company B returns only company B's chunks", seenByB.length === ownB.json?.chunks && seenByB.every((r) => String(r.organization_id) === String(orgIdB)))
 
     // the database itself refuses a chunk that names another company's document
     let refused = false

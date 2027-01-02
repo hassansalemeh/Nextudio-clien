@@ -9,6 +9,9 @@ export async function projectExists(organizationId: string, projectId: string): 
   return row !== null
 }
 
+// How many chunks are written to the database in one statement
+const INSERT_BATCH = 200
+
 export type SavedFile = { id: string; name: string; type: string; size_bytes: number; uploaded_at: Date; chunks: number }
 
 // Saves the document's record AND all its chunks together (all or nothing):
@@ -21,6 +24,7 @@ export async function insertFileWithChunks(entry: {
   type: string
   sizeBytes: number
   chunks: string[]
+  vectors: number[][] // one vector per chunk, in the same order
 }): Promise<SavedFile> {
   const organization_id = BigInt(entry.organizationId)
   return prisma.$transaction(async (tx) => {
@@ -36,10 +40,19 @@ export async function insertFileWithChunks(entry: {
       },
       select: { id: true, uploaded_at: true },
     })
-    // 2. one row per chunk, numbered from 0 in reading order. The vector stays empty for now.
-    await tx.file_chunks.createMany({
-      data: entry.chunks.map((content, chunk_number) => ({ organization_id, file_id: file.id, chunk_number, content })),
-    })
+    // 2. one row per chunk, numbered from 0 in reading order, with its text AND its vector.
+    // Raw SQL, because Prisma cannot write a pgvector column. The values are still passed as parameters
+    // (never glued into the SQL text), a few hundred rows at a time.
+    for (let start = 0; start < entry.chunks.length; start += INSERT_BATCH) {
+      const contents = entry.chunks.slice(start, start + INSERT_BATCH)
+      const numbers = contents.map((_, i) => start + i)
+      // pgvector reads a vector written as text: [0.12,-0.03,...]
+      const vectors = entry.vectors.slice(start, start + INSERT_BATCH).map((vector) => `[${vector.join(',')}]`)
+      await tx.$executeRaw`
+        INSERT INTO file_chunks (organization_id, file_id, chunk_number, content, embedding)
+        SELECT ${organization_id}, ${file.id}, t.chunk_number, t.content, t.embedding::vector
+        FROM unnest(${numbers}::int[], ${contents}::text[], ${vectors}::text[]) AS t(chunk_number, content, embedding)`
+    }
     return { id: file.id.toString(), name: entry.name, type: entry.type, size_bytes: entry.sizeBytes, uploaded_at: file.uploaded_at, chunks: entry.chunks.length }
   })
 }
