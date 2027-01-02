@@ -1,13 +1,14 @@
 import { HttpError } from '../../shared'
 import { chunkText } from './chunk'
+import { EMBEDDING_DIMENSIONS, getEmbedder } from './embedder'
 import { extractText, fileTypeOf } from './extract'
 import * as projectFilesRepository from './project-files.repository'
 
-// A document longer than this is refused (2,000 chunks is about 800,000 characters, several hundred pages)
-const MAX_CHUNKS = 2000
+// A document longer than this is refused: every chunk now costs the model some time.
+// 400 chunks is about 160,000 characters, roughly 60 to 80 pages.
+const MAX_CHUNKS = 400
 
-// THE INGESTION PIPELINE, part 1: upload -> extract the text -> cut into chunks -> save.
-// (Part 2 turns each chunk into a vector.)
+// THE INGESTION PIPELINE: upload -> extract the text -> cut into chunks -> a vector per chunk -> save.
 export async function uploadFile(organizationId: string, userId: string, projectId: string, fileName: string, fileBase64: string) {
   // 1. Only the kinds of file we can read
   const type = fileTypeOf(fileName)
@@ -25,8 +26,29 @@ export async function uploadFile(organizationId: string, userId: string, project
   const chunks = await chunkText(type, text)
   if (chunks.length > MAX_CHUNKS) throw new HttpError(400, 'This document is too long. Upload it in smaller parts.')
 
-  // 5. Save the record and the chunks together
-  return projectFilesRepository.insertFileWithChunks({ organizationId, projectId, userId, name: fileName, type, sizeBytes: file.length, chunks })
+  // 5. Stage 3: every chunk gets its vector
+  const vectors = await embedChunks(chunks)
+
+  // 6. Save the record, the chunks and their vectors together
+  return projectFilesRepository.insertFileWithChunks({ organizationId, projectId, userId, name: fileName, type, sizeBytes: file.length, chunks, vectors })
+}
+
+// Turns the chunks into vectors with the embedding model, and checks what comes back before anything is saved
+async function embedChunks(chunks: string[]): Promise<number[][]> {
+  let vectors: number[][]
+  try {
+    vectors = await getEmbedder().embed(chunks)
+  } catch (err) {
+    // the model could not be loaded or run: the admin gets a clear message, the real error stays in our log
+    console.error('[project-files] embedding failed:', err)
+    throw new HttpError(503, 'The document could not be prepared for search right now. Please try again in a moment.')
+  }
+  const complete = vectors.length === chunks.length && vectors.every((vector) => vector.length === EMBEDDING_DIMENSIONS && vector.every(Number.isFinite))
+  if (!complete) {
+    console.error(`[project-files] embedding returned ${vectors.length} vectors for ${chunks.length} chunks, or a wrong size`)
+    throw new HttpError(503, 'The document could not be prepared for search right now. Please try again in a moment.')
+  }
+  return vectors
 }
 
 // The documents already uploaded for a project
